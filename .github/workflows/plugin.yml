@@ -19,7 +19,7 @@ env:
   JUCE_VERSION: "8.0.14"
   # The machines the root CMake project builds: folder (= CMake target prefix)
   # and the product name their bundles carry.
-  MACHINES: "rmx16:ReflecticonRMX16 dmx1580:ReflecticonDMX1580 dn780:ReflecticonDN780 sg323:ReflecticonSG323"
+  MACHINES: "rmx16:ReflecticonRMX16 dmx1580:ReflecticonDMX1580 dn780:ReflecticonDN780 sg323:ReflecticonSG323 sst282:ReflecticonSST282"
 
 jobs:
   macos:
