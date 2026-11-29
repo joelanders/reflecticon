@@ -57,7 +57,11 @@ public:
             if (g >= 0.999) return std::numeric_limits<double>::infinity();
             longest = std::max(longest, g <= 1e-3 ? d : d * (1.0 + 60.0 / (-20.0 * std::log10(g))));
         }
-        return longest + 1.0;   // and the pitch changer's own half second (measured: 0.6 s at 30 ms, no feedback)
+        // Plus the analog stages' settling: with them off the ring is the delay alone; with them on a
+        // burst leaves 0.1-0.95 s more (measured), from the coupling high-passes (input C14 2u2 / R29
+        // 100K, 0.72 Hz; sampler C2/C3, 5.30 Hz; output 23.5 uF). The 1 s is a margin over that
+        // measurement, not a figure derived from those parts.
+        return longest + 1.0;
     }
     bool live_readouts() const override { return true; }
 
