@@ -8,11 +8,13 @@
 //   5. knob changes while audio runs take no allocation on the audio thread, and keep the tail.
 #define KIT_COUNT_ALLOCATIONS
 #include "../plugin/sp2016_machine.hpp"
+#include "../plugin/sp2016_panel.hpp"
 #include "../core/sp2016.hpp"
 #include "../../shared/tests/host_checks.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <thread>
 
 namespace {
 
@@ -189,14 +191,21 @@ int main(int argc, char** argv) {
             at(0, {{"roomDecay", 11}, {"roomPredelay", 19500}}, "Room 10 s, pre-delay 500 ms"),
             at(1, {{"plateDecay", 11}}, "Plate 10 s"),
             at(2, {{"hdPlateDecay", 16}}, "Hi Density Plate 50 s"),   // 100 s rings past the 60 s tail (shared/README.md, Tails)
-            at(3, {{"stRoomDecay", 33}, {"stRoomPredelay", 300}}, "Stereo Room 30 s, pre-delay 300"),
+            at(3, {{"stRoomDecay", 33}, {"stRoomPredelay", 249}}, "Stereo Room 30 s, pre-delay 250 ms"),
             at(4, {{"gatedDecay", 20}}, "Gated Reverb 3.4 s"),
             at(5, {{"rmxDecay", 58}, {"rmxPredelay", 4000}}, "RMX longest"),
             at(6, {}, "Multi Tap"),
         };
         spec.tail_settle = 0.2;
-        spec.dry = std::nullopt;
-        spec.skip = {{"latency", "the output is the reverb alone: no setting passes the input through"}};
+        {   // both MIX faders at DRY: the input, delayed only by the latency
+            std::vector<float> dry;
+            for (auto& q : t.info.params) dry.push_back(q.def);
+            dry[size_t(param("mix1"))] = dry[size_t(param("mix2"))] = 0.0f;
+            spec.dry = dry;
+        }
+        // PROGRAM, PROGRAM (the next program shown), EXECUTE: the program changes
+        spec.panel_key = {{sp2016plug::KeyProgram, sp2016plug::KeyProgram, sp2016plug::KeyExecute}, param("program"), 0.0};
+        spec.panel_override = {{sp2016plug::KeyProgram, sp2016plug::KeyProgram, sp2016plug::KeyExecute}, param("program"), 3.0f, 0.0};
         fails += kit_test::run_standard_checks(t, roms, spec);
     }
 
@@ -228,6 +237,73 @@ int main(int argc, char** argv) {
         }
         check(allocs == 0, "taking 20 knob changes allocated " + std::to_string(allocs) + " times on the audio thread");
         check(after > 1e-4f, "the tail rings on through 20 knob changes: peak " + std::to_string(after));
+    }
+
+    std::printf("6. the front panel, as the manual describes it\n");
+    {
+        using namespace sp2016plug;
+        kit_test::Params p(t.info);
+        kit::Host* hp = nullptr;
+        kit_test::render(t, roms, p, 48000, 0.2, [](int) { return 256; }, &hp);
+        std::unique_ptr<kit::Host> h(hp);
+        auto shows = [&]() { h->refresh_panel(); auto a = h->panel().alpha; while (!a.empty() && a.back() == ' ') a.pop_back(); return a; };
+        auto led = [&](int i) { h->refresh_panel(); return h->panel().leds[size_t(i)] > 0; };
+        auto take = [&]() { kit_test::adopt(*h, p); h->sync(); };
+        check(shows() == "ROOM REVERB", "at boot the display shows the active program: \"" + shows() + "\"");
+        kit_test::press(*h, {KeyParameter});
+        check(shows() == "DECAY TIME   2.5S" && led(LedParameter), "PARAMETER: the first parameter and its value: \"" + shows() + "\"");
+        h->panel_input(InputAdjust, 1.0f);   // a short range follows the slider
+        h->refresh_panel();
+        take();
+        check(std::lround(p.v[size_t(param("roomDecay"))].load()) == 11 && shows() == "DECAY TIME   10S",
+              "the slider to + sets decay to its last step: \"" + shows() + "\"");
+        h->panel_input(InputAdjust, 0.5f);
+        h->refresh_panel();
+        take();
+        check(std::lround(p.v[size_t(param("roomDecay"))].load()) == 6, "and the centre to the middle step (" +
+                                                                           std::to_string(std::lround(p.v[size_t(param("roomDecay"))].load())) + ")");
+        kit_test::press(*h, {KeyParameter});   // pre-delay: 19500 steps, set by rate
+        h->panel_input(InputAdjust, 0.95f);
+        bool plus = false;
+        for (int i = 0; i < 12; i++) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(40));
+            plus = plus || led(LedPlus);
+            take();
+        }
+        h->panel_input(InputAdjust, 0.5f);
+        h->refresh_panel();
+        take();
+        const long pre = std::lround(p.v[size_t(param("roomPredelay"))].load());
+        check(plus && pre > 1000 && pre < 19500, "a wide range counts up while the slider is past the dead band, + lit: pre-delay " +
+                                                     std::to_string(pre) + " samples, \"" + shows() + "\"");
+        const long pre2 = std::lround(p.v[size_t(param("roomPredelay"))].load());
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        take();
+        check(std::lround(p.v[size_t(param("roomPredelay"))].load()) == pre2 && !led(LedPlus) && !led(LedMinus), "and stops in the dead band");
+        kit_test::press(*h, {KeySoft});
+        take();
+        check(p.v[size_t(param("inputOff"))].load() > 0.5f && shows() == "ENABLE INPUT" && led(LedCommand),
+              "SOFT KEY disables the input and shows the pair's other command: \"" + shows() + "\"");
+        kit_test::press(*h, {KeySoft});
+        take();
+        check(p.v[size_t(param("inputOff"))].load() < 0.5f && shows() == "DISABLE INPUT", "and again enables it");
+        kit_test::press(*h, {KeyProgram, KeyProgram, KeyProgram, KeyProgram});
+        check(shows() == "STEREO ROOM" && std::lround(p.v[0].load()) == 0, "PROGRAM steps the list without changing the program");
+        h->panel_key(KeyDefine, true);
+        check(shows() == "PROGRAM NAME F08" && led(LedDefineTri), "DEFINE held: the manual's program code: \"" + shows() + "\"");
+        h->panel_key(KeyDefine, false);
+        kit_test::press(*h, {KeyExecute});
+        take();
+        check(std::lround(p.v[0].load()) == 3, "EXECUTE makes it the active program");
+        kit_test::press(*h, {KeyParameter, KeyParameter});
+        check(shows() == "F         *    R", "Stereo Room's position: F * R at step 10 of 14: \"" + shows() + "\"");
+        kit_test::press(*h, {KeyCommand});
+        h->panel_input(InputAdjust, 0.9f);   // the second softkey pair
+        h->refresh_panel();
+        kit_test::press(*h, {KeyExecute, KeySoft});
+        take();
+        check(p.v[size_t(param("reverbClear"))].load() > 0.5f && shows() == "RESUME REVERB",
+              "COMMAND, the slider and EXECUTE ready CLEAR REVERB; SOFT KEY does it: \"" + shows() + "\"");
     }
 
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);

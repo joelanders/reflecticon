@@ -33,3 +33,10 @@ Checked after the change (2026-11-29):
 What the programs model and what they do not (the gate of Gated Reverb is held open; RMX
 Simulation + runs REVERSE only; Multi Tap Delay has fixed settings; Generic Reverb has no tail and
 is left out) is in the project's `emu/README.md` and notes.
+
+Later the same day, in the project first and then copied here (the two are again identical):
+- Stereo Room's knob ranges now follow the ROM's own step counts, which the manual's table agrees
+  with: position 0-13, room size 0-7, low rolloff 0-9, high rolloff 0-14 (note
+  `2026-11-29-2008-stereo-room-size-vestigial.md` there). `emu/check.sh` still matches everywhere.
+- Room size is vestigial in this ROM: its handler computes a value that no code reads, and sizes 0,
+  3 and 7 give identical run-time words. The knob is kept, as on the unit, and says so.
