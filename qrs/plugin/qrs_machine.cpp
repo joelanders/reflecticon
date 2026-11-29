@@ -330,8 +330,7 @@ public:
         c.mute_serial = mute_serial_;
         ctl_ = c;
         ctls_.post(c);
-        for (auto it = pending_.begin(); it != pending_.end();)   // the host has taken a panel setting
-            it = std::abs(v_[size_t(it->first)] - it->second) < 1e-4f ? pending_.erase(it) : std::next(it);
+        panel_.host_set(v_);   // a panel setting the host has taken, or overridden
     }
 
     kit::Readouts readouts() const override {
@@ -422,7 +421,7 @@ public:
         if (v_.size() < NumParams || !unit_) return s;
         s.valid = true;
         std::vector<float> v = v_;
-        for (auto& [i, x] : pending_) v[size_t(i)] = x;
+        panel_.overlay(v);
         const Ctl c = ctl_for(v);
         s.digits.assign(NumQrsDigits, 0);
         auto lvl = [](int k) { return k == 0 ? std::string("OFF") : "-" + std::to_string(31 - k); };
@@ -449,11 +448,7 @@ public:
             for (int i = 0; i < NumMeterLeds; i++)
                 s.leds[size_t(LedMeter0 + b * NumMeterLeds + i)] = meter_db_[b] >= thr[i] ? 255 : 0;
         }
-        if (!pending_.empty()) {
-            s.adopt.assign(NumParams, NAN);
-            for (auto& [i, x] : pending_) s.adopt[size_t(i)] = x;
-        }
-        s.adopt_serial = adopt_serial_;
+        panel_.report(s, NumParams);
         return s;
     }
 
@@ -539,7 +534,7 @@ private:
         static const int host[NumPanelParams] = {ReflDelay, ReflLevel, RevDelay, RevLevel, High, Time, Low, Room};
         const int hp = host[p];
         std::vector<float> v = v_;
-        for (auto& [i, x] : pending_) v[size_t(i)] = x;
+        panel_.overlay(v);
         int x = int(std::lround(v[size_t(hp)]));
         if (hp == Time) {
             const int room = idx(v[Room], 6);
@@ -550,14 +545,8 @@ private:
         }
         set_from_panel(hp, float(x));
     }
-    void set_from_panel(int param, float value) const {
-        pending_[param] = value;
-        adopt_serial_++;
-    }
-    float cur(int param) const {
-        auto it = pending_.find(param);
-        return it != pending_.end() ? it->second : v_[size_t(param)];
-    }
+    void set_from_panel(int param, float value) const { panel_.ask(param, value, v_); }
+    float cur(int param) const { return panel_.cur(param, v_); }
     static kit::Info make_info();
     friend const kit::MachineType& qrsplug::machine_type();
 
@@ -575,8 +564,7 @@ private:
 
     // the panel (control thread)
     static constexpr float kKnobSteps = 60.0f;   // steps per full turn of the drawn knob
-    mutable std::map<int, float> pending_;
-    mutable uint32_t adopt_serial_ = 0;
+    mutable kit::PanelSettings panel_;   // what the keys asked for (kit: panel.hpp)
     int knob_ = PTime;
     bool knob_seen_ = false;
     float knob_at_ = 0.5f, knob_acc_ = 0;
