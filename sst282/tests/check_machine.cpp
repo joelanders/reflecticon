@@ -208,6 +208,7 @@ int main(int argc, char** argv) {
 
     std::printf("5. host checks\n");
     fails += kit_test::run_host_checks(t, roms, Program, 6.0f, 0.0);
+    fails += kit_test::run_panel_adopt_check(t, roms, sst282plug::KeyProgram1 + 2, Program);
 
     std::printf("6. panel keys\n");
     {

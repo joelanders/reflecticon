@@ -118,6 +118,7 @@ public:
         if (push_to_set_ && v_.size() >= NumParams) set_from_panel(EchoMs, echo_pot_);
     }
 
+    bool adopt_through_params() const override { return true; }   // a key's setting is taken in set_params()
     kit::PanelState panel() const override {
         kit::PanelState s;
         if (v_.size() < NumParams || !m_) return s;
