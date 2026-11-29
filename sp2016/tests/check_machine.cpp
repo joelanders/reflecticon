@@ -297,6 +297,10 @@ int main(int argc, char** argv) {
         check(std::lround(p.v[0].load()) == 3, "EXECUTE makes it the active program");
         kit_test::press(*h, {KeyParameter, KeyParameter});
         check(shows() == "F         *    R", "Stereo Room's position: F * R at step 10 of 14: \"" + shows() + "\"");
+        kit_test::press(*h, {KeyParameter});
+        check(shows().rfind("PRE-DELAY", 0) == 0, "Stereo Room: PARAMETER goes from position to pre-delay (room size left out): \"" + shows() + "\"");
+        kit_test::press(*h, {KeyParameter, KeyParameter, KeyParameter, KeyParameter, KeyParameter, KeyParameter, KeyParameter});
+        check(shows().rfind("DECAY", 0) == 0, "Stereo Room: nine parameters, round to decay: \"" + shows() + "\"");
         kit_test::press(*h, {KeyCommand});
         h->panel_input(InputAdjust, 0.9f);   // the second softkey pair
         h->refresh_panel();

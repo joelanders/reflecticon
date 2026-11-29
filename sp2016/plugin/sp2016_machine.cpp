@@ -115,17 +115,30 @@ std::string fit(const std::string& s, int n) {
 // Where everything is in the parameter table: the program, every program's knobs, then the unit's
 // own mix (input, output and mix faders per channel) and the softkey functions.
 enum Tail { In1, In2, Out1, Out2, Mix1, Mix2, InputOff, ReverbClear, NumTail };
+
+// Knobs the plugin leaves out: Stereo Room's room size is in the ROM's table, but its handler's value
+// is never read and the manual lists no such parameter for the program (it belongs to Generic Reverb,
+// whose parameters the manual gives as Stereo Room's plus ROOM SIZE). It stays at its default.
+bool hidden(int p, int j) {
+    return p == 3 && std::string(sp::programs()[size_t(p)].knobs[size_t(j)].name) == "Room size";
+}
+
 struct Table {
-    std::vector<int> first;   // per program: index of its first knob
-    int tail = 0;             // index of In1
+    std::vector<std::vector<int>> slot;   // per program, per knob: its parameter index, or -1 (hidden)
+    int tail = 0;                         // index of In1
     int count = 0;
     Table() {
         int i = 1;   // 0 = program
-        for (auto& p : sp::programs()) first.push_back(i), i += int(p.knobs.size());
+        const auto& P = sp::programs();
+        for (size_t p = 0; p < P.size(); p++) {
+            slot.emplace_back();
+            for (size_t j = 0; j < P[p].knobs.size(); j++) slot.back().push_back(hidden(int(p), int(j)) ? -1 : i++);
+        }
         tail = i;
         count = i + NumTail;
     }
     int at(Tail t) const { return tail + int(t); }
+    int knob(int p, int j) const { return slot[size_t(p)][size_t(j)]; }
 };
 const Table& table() {
     static const Table t;
@@ -194,7 +207,10 @@ public:
         const auto& P = sp::programs();
         const int p = std::clamp(int(std::lround(v[0])), 0, int(P.size()) - 1);
         std::vector<int> k;
-        for (size_t j = 0; j < P[size_t(p)].knobs.size(); j++) k.push_back(int(std::lround(v[size_t(t.first[size_t(p)]) + j])));
+        for (size_t j = 0; j < P[size_t(p)].knobs.size(); j++) {
+            const int at = t.knob(p, int(j));
+            k.push_back(at < 0 ? P[size_t(p)].knobs[j].def : int(std::lround(v[size_t(at)])));
+        }
         Levels lv;
         for (int c = 0; c < 2; c++) {
             lv.in[c] = fader_gain(v[size_t(t.at(Tail(In1 + c)))]);
@@ -220,7 +236,8 @@ public:
         if (prog_ < 0 || int(v_.size()) < t.count) return o;
         const sp::ProgramDef& d = sp::programs()[size_t(prog_)];
         o.param[0] = d.name;
-        for (size_t j = 0; j < d.knobs.size(); j++) o.param[size_t(t.first[size_t(prog_)]) + j] = knob_text(prog_, int(j), knobs_[j]);
+        for (size_t j = 0; j < d.knobs.size(); j++)
+            if (t.knob(prog_, int(j)) >= 0) o.param[size_t(t.knob(prog_, int(j)))] = knob_text(prog_, int(j), knobs_[j]);
         for (int c = 0; c < 2; c++) {
             auto db = [](float g) { return g <= 1e-6f ? std::string("off") : fmt("%+.1f dB", 20.0 * std::log10(g)); };
             o.param[size_t(t.at(Tail(In1 + c)))] = db(fader_gain(v_[size_t(t.at(Tail(In1 + c)))]));
@@ -231,7 +248,8 @@ public:
         if (prog_ == 3) o.param[size_t(t.at(ReverbClear))] = v_[size_t(t.at(ReverbClear))] > 0.5f ? "cleared (held)" : "running";
         o.status = status(prog_);
         o.panel = std::string(d.name);
-        for (size_t j = 0; j < d.knobs.size(); j++) o.panel += std::string("   ") + d.knobs[j].name + " " + knob_text(prog_, int(j), knobs_[j]);
+        for (size_t j = 0; j < d.knobs.size(); j++)
+            if (t.knob(prog_, int(j)) >= 0) o.panel += std::string("   ") + d.knobs[j].name + " " + knob_text(prog_, int(j), knobs_[j]);
         return o;
     }
 
@@ -242,7 +260,7 @@ public:
         struct Row {
             const char* name;
             int program;
-            std::vector<int> knobs;   // that program's, in table order
+            std::vector<int> knobs;   // that program's, in the ROM's order (hidden ones skipped when set)
             float mix;                // effect, %
         };
         const std::vector<Row> rows = {
@@ -268,7 +286,8 @@ public:
             p.name = r.name;
             p.values = def;
             p.values[0] = float(r.program);
-            for (size_t j = 0; j < r.knobs.size(); j++) p.values[size_t(t.first[size_t(r.program)]) + j] = float(r.knobs[j]);
+            for (size_t j = 0; j < r.knobs.size(); j++)
+                if (t.knob(r.program, int(j)) >= 0) p.values[size_t(t.knob(r.program, int(j)))] = float(r.knobs[j]);
             p.values[size_t(t.at(Mix1))] = p.values[size_t(t.at(Mix2))] = r.mix / 100.0f;
             out.push_back(std::move(p));
         }
@@ -297,6 +316,7 @@ public:
             if (mode_ != Mode::Parameter) mode_ = Mode::Parameter;
             else if (n > 0) pidx_ = (pidx_ + step + n) % n;
             if (n > 0) pidx_ = std::clamp(pidx_, 0, n - 1);
+            for (int tries = 0; n > 0 && tries < n && hidden(active, pidx_); tries++) pidx_ = (pidx_ + step + n) % n;
             break;
         }
         case KeyCommand: {
@@ -342,7 +362,7 @@ public:
             if (d.knobs.empty()) return;
             const sp::Knob& k = d.knobs[size_t(pidx_)];
             if (k.hi - k.lo <= kAbsoluteSteps)   // a short range follows the slider one for one
-                ask(table().first[size_t(active)] + pidx_, float(k.lo + std::lround(adjust_ * float(k.hi - k.lo))));
+                ask(table().knob(active, pidx_), float(k.lo + std::lround(adjust_ * float(k.hi - k.lo))));
         }
     }
 
@@ -371,7 +391,7 @@ public:
                 const int whole = int(count_);
                 if (whole != 0) {
                     count_ -= whole;
-                    const int prm = t.first[size_t(active)] + pidx_;
+                    const int prm = t.knob(active, pidx_);
                     ask(prm, float(std::clamp(int(std::lround(cur(prm))) + whole, k.lo, k.hi)));
                 }
             } else {
@@ -384,7 +404,7 @@ public:
         std::string text;
         if (define_) text = define_text(active);
         else if (mode_ == Mode::Program) text = upper(sp::programs()[size_t(browse_)].name);
-        else if (mode_ == Mode::Parameter) text = d.knobs.empty() ? std::string("NO PARAMETERS") : param_display(active, pidx_, int(std::lround(cur(t.first[size_t(active)] + pidx_))));
+        else if (mode_ == Mode::Parameter) text = d.knobs.empty() ? std::string("NO PARAMETERS") : param_display(active, pidx_, int(std::lround(cur(t.knob(active, pidx_)))));
         else {
             const auto ks = softkeys(active);
             const Softkey& k = ks[size_t(std::clamp(cmd_, 0, int(ks.size()) - 1))];
@@ -402,7 +422,7 @@ public:
         // status: the input mode and bandwidth
         bool mono = d.mono_in;
         for (size_t j = 0; j < d.knobs.size(); j++)
-            if (std::string(d.knobs[j].name) == "Mono input" && cur(t.first[size_t(active)] + int(j)) > 0.5f) mono = true;
+            if (std::string(d.knobs[j].name) == "Mono input" && t.knob(active, int(j)) >= 0 && cur(t.knob(active, int(j))) > 0.5f) mono = true;
         s.leds[mono ? LedMono : LedStereo] = 255;
         s.leds[Led16k] = 255;
         // the meters: each input's peak after its fader, falling 20 dB/s
@@ -543,7 +563,6 @@ private:
             if (name == "High rolloff") return fmt("%.1f kHz", 1.0 + 0.5 * v);
             if (name == "Diffusion") return v == 0 ? "low" : v == 1 ? "medium" : "high";
             if (name == "Position") return fmt("step %.0f of 14 (front to rear)", v + 1);
-            if (name == "Room size") return fmt("%.0f (no effect, as on the unit)", v + 1);
         }
         if (p == 5 && name == "Diffusion") return fmt("%.0f", 2.0 * v);   // shown 0-98
         if (unit == "samples" || unit == "ms") return fmt("%.0f ms", predelay_ms(k, v));
@@ -568,7 +587,6 @@ private:
                             : name == "Mono input"   ? "INPUT"
                                                      : upper(name);
         std::string val = upper(knob_text(p, j, v));
-        if (name == "Room size") val = fmt("%.0f", v + 1);
         if (name == "Decay" && std::string(k.unit) != "rmx") {
             const double sec = decay_shown(p, v);
             val = sec < 10 ? fmt("%.1fS", sec) : fmt("%.0fS", sec);
@@ -593,7 +611,6 @@ private:
         if (name == "Decay") return unit == "rmx" ? "DECAY IN MS" : "RT60 IN SECONDS";
         if (name == "Pre-delay") return "DELAY BEFORE REV";
         if (name == "Position") return "ROOM POSITION";
-        if (name == "Room size") return "1-SMALL  LARGE-8";   // the ROM's own legend
         if (name == "Low factor") return "LO FREQ SCALING";
         if (name == "High factor") return "HI FREQ SCALING";
         if (name == "Low rolloff" || name == "High rolloff") return "ROLLOFF POINT";
@@ -604,7 +621,7 @@ private:
 
     static std::string status(int p) {
         switch (p) {
-        case 3: return "Room size is vestigial in this ROM: its handler's value is never read, so it changes nothing (as on the unit).";
+        case 3: return "Room size is left out: it is in the ROM's table but its value is never read, and the manual lists no such control for this program.";
         case 4: return "The gate is held open: this is the program's reverb without its gate.";
         case 5: return "Reverse mode only.";
         case 6: return "Fixed settings: the program's taps at their defaults.";
@@ -658,7 +675,9 @@ std::vector<kit::Param> Sp2016Machine::make_info_params() {
     std::vector<kit::Param> ps;
     ps.push_back({"program", "Program", K::Choice, 0, float(P.size() - 1), 0, names, ""});
     for (size_t i = 0; i < P.size(); i++)
-        for (auto& k : P[i].knobs) {
+        for (size_t j = 0; j < P[i].knobs.size(); j++) {
+            if (hidden(int(i), int(j))) continue;
+            const sp::Knob& k = P[i].knobs[j];
             const std::string name = k.name;
             K p{kPrefix[i] + camel(k.name), std::string(P[i].name) + " " + name, name == "Mono input" ? K::Bool : K::Int,
                 float(k.lo), float(k.hi), float(k.def), {}, ""};
@@ -723,8 +742,6 @@ kit::Info make_info() {
             p.help = "Reverb time, in the steps the unit offers; the readout is what its display showed.";
         else if (p.short_name == "Pre-delay")
             p.help = "Delay before the reverb starts.";
-        else if (p.short_name == "Room size")
-            p.help = "Room size: shown by the unit but vestigial in this ROM (its handler's value is never read), so it changes nothing.";
         else if (p.short_name == "Mono input")
             p.help = "Mono: the processor hears channel 1 only.";
         else if (!p.group.empty())
