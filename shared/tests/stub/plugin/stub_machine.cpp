@@ -43,6 +43,11 @@ public:
             it = std::abs(v_[size_t(it->first)] - it->second) < 1e-4f ? pending_.erase(it) : std::next(it);
     }
 
+    // the feedback delay falls 60 dB in 3 / -log10(feedback) passes; mute stops the input, not the ring
+    double tail_seconds() const override {
+        if (ctl_.feedback <= 0.0f) return double(ctl_.delay) / kRate;
+        return double(ctl_.delay) / kRate * (1.0 + 3.0 / -std::log10(double(ctl_.feedback)));
+    }
     kit::Readouts readouts() const override {
         kit::Readouts o;
         o.param.assign(NumParams, "");
