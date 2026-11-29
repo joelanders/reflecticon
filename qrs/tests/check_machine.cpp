@@ -358,6 +358,11 @@ int main(int argc, char** argv) {
     std::printf("5. host checks\n");
     fails += kit_test::run_host_checks(t, roms, Room, 5.0f, 0.0);
     fails += kit_test::run_panel_adopt_check(t, roms, 2 * qrsplug::PRoom + 2, Room);
+    fails += kit_test::run_panel_override_check(t, roms, 2 * qrsplug::PRoom + 2, Room, 0.0f);
+    fails += kit_test::run_tail_check(t, roms, {{"largest room, 10 s", {6, 60, 5, 5}},
+                                                 {"largest room, low end x10", {6, 46, 5, 10}},
+                                                 {"smallest room, 10 s, high end longest", {0, 60, 7, 5}}});
+    fails += kit_test::run_session_start_check(t, roms, Room, 5.0f);
 
     std::printf("6. a live change while audio runs\n");
     {
