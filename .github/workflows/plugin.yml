@@ -327,12 +327,13 @@ jobs:
           path: package
           merge-multiple: true
 
-      # Five machines on three platforms: 15 archives, each with its .sha256.
+      # The 224 and every machine in MACHINES, on three platforms: one archive each, with its .sha256.
       - name: Check every archive is here
         run: |
           ls package
           n=$(ls package | grep -cvE '\.sha256$')
-          if [ "$n" != 15 ]; then echo "expected 15 archives, found $n" >&2; exit 1; fi
+          want=$(( ($(echo $MACHINES | wc -w) + 1) * 3 ))
+          if [ "$n" != "$want" ]; then echo "expected $want archives, found $n" >&2; exit 1; fi
 
       - name: Publish the prerelease
         uses: softprops/action-gh-release@v2
@@ -341,7 +342,7 @@ jobs:
           files: package/*
           fail_on_unmatched_files: true
           body: |
-            Plugins for six machines, each its own archive per platform. Pick the ones you want:
+            One archive per machine and platform. Pick the ones you want:
 
             | Archive | Plugin (as hosts show it) | Your ROMs |
             |---|---|---|
