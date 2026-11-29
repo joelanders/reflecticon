@@ -366,16 +366,11 @@ public:
         if (cop_) cop_from_host();
     }
 
-    // The ring in these settings: REVERB TIME, times the larger of the LOW and HIGH factors when
-    // one lengthens its band, with half as much again (the rooms' decays sit up to 30 % over their
-    // labels, and the large rooms end in a slower second slope), plus the reverb delay. Frozen: for good.
+    // Frozen, the unit holds for good. Otherwise the host is told Info::tail_seconds: one fixed figure
+    // (see "Tails" in shared/README.md for why, and for what it does not cover).
     double tail_seconds() const override {
         if (v_.size() < NumParams) return -1;
-        if (v_[Freeze] > 0.5f) return std::numeric_limits<double>::infinity();
-        static const double factor[11] = {0.1, 0.16, 0.25, 0.4, 0.63, 1, 1.6, 2.5, 4, 6.3, 10};
-        const double rt = 0.01 * std::pow(10.0, time_r(v_) / 20.0);
-        const double band = std::max({1.0, factor[idx(v_[Low], 10)], factor[idx(v_[High], 7)]});
-        return 1.5 * rt * band + 0.5;
+        return v_[Freeze] > 0.5f ? std::numeric_limits<double>::infinity() : -1.0;
     }
     kit::Readouts readouts() const override {
         kit::Readouts o;
@@ -873,7 +868,7 @@ kit::Info QrsMachine::make_info() {
     i.settings_name = "ReflecticonQRS";
     i.rom_env = "QRS_ROMPATH";
     i.inputs = 2;
-    i.tail_seconds = 20;
+    i.tail_seconds = 60;   // the factory programs ring 46 s at most (Large dome)
     using K = kit::Param;
     std::vector<std::string> rooms(std::begin(kRoomName), std::end(kRoomName));
     std::vector<std::string> high(kFactor, kFactor + 8), low(kFactor, kFactor + 11);
