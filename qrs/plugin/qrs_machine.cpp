@@ -333,6 +333,17 @@ public:
         panel_.host_set(v_);   // a panel setting the host has taken, or overridden
     }
 
+    // The ring in these settings: REVERB TIME, times the larger of the LOW and HIGH factors when
+    // one lengthens its band, with half as much again (the rooms' decays sit up to 30 % over their
+    // labels, and the large rooms end in a slower second slope), plus the reverb delay. Frozen: for good.
+    double tail_seconds() const override {
+        if (v_.size() < NumParams) return -1;
+        if (v_[Freeze] > 0.5f) return std::numeric_limits<double>::infinity();
+        static const double factor[11] = {0.1, 0.16, 0.25, 0.4, 0.63, 1, 1.6, 2.5, 4, 6.3, 10};
+        const double rt = 0.01 * std::pow(10.0, time_r(v_) / 20.0);
+        const double band = std::max({1.0, factor[idx(v_[Low], 10)], factor[idx(v_[High], 7)]});
+        return 1.5 * rt * band + 0.5;
+    }
     kit::Readouts readouts() const override {
         kit::Readouts o;
         o.param.assign(NumParams, "");
