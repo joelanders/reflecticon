@@ -17,6 +17,7 @@ shared/
   juce/    kit::Processor and kit::Editor (generic, built from the machine's parameter table),
            kit.cmake (add_machine_plugin), ad-hoc signing, the editor-shot tool
   tests/   host_checks.hpp: checks every machine must pass
+           check_kit.cpp + stub/: the kit's own check on a test machine that needs no ROMs
 <name>/                  one folder per machine, at the repository root
   CMakeLists.txt         the plugin and the check tool
   core/                  the emulator (copied from its research project; core/SOURCE.md says from where)
@@ -49,6 +50,23 @@ build/dmx1580/dmx1580_check_machine <folder with DMX23-3 and DMX-10-SHL-406-1/2/
 build/sg323/sg323_check_machine <folder with the 0803-0808 PROM images, binary>
 build/sst282/sst282_check_machine <folder with the U35 and U19 PROM images, binary or the text dumps>
 ```
+
+## Checks on a pull request
+
+`.github/workflows/checks.yml` runs what needs no ROMs: every machine's check tool compiles, the
+kit's own check runs on its test machine (`shared/tests/stub`, a feedback delay with a 16-byte table
+the test writes itself), every web module builds, and the test machine runs in Node set up as the
+page's AudioWorklet is. The same, locally:
+
+```
+cmake -S . -B build-checks -G Ninja -DKIT_CHECKS_ONLY=ON   # no JUCE
+cmake --build build-checks && ctest --test-dir build-checks --output-on-failure
+sh web/build.sh stub && build-checks/shared/tests/check_kit --write-rom /tmp/stubrom   # an existing folder
+node web/tests/node_check.mjs stub /tmp/stubrom
+```
+
+A machine's own check tool still needs that machine's ROMs, so it runs only on your computer: run
+it before opening a pull request that touches the machine or the kit.
 
 ## In the browser
 
