@@ -8,7 +8,7 @@ Copied on 2026-11-29 from the private SP2016 project (`~/code/00-next-verilog-si
 | `core/sp2016.hpp`, `core/sp2016.cpp` | `emu/sp2016.hpp`, `emu/sp2016.cpp` | none: the C++ port of the project's Python model (`tools/sim9.py`, the datapath; `tools/bcvm2.py`, the ROM's control bytecode) |
 | `plugin/sp2016_machine.cpp` | — | new: the kit adapter (the rate bridge at 39,051 Hz, the program and knob parameters, readouts, the ROM table) |
 
-The plugin holds no ROM bytes: only sizes and SHA-256 hashes of the six 4 KB program ROM dumps. The
+The plugin holds no ROM bytes: only sizes and SHA-256 hashes of the 4 KB program ROM dumps (seven since Generic Reverb was added). The
 decay readouts are what the unit's display shows for each step, decoded from the ROMs' own lookup
 by the project's `tools/decay_display.py` (note `2026-11-29-1932-decay-display-decoded.md` there):
 facts about the ROMs, no bytes.
