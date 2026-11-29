@@ -40,3 +40,12 @@ Later the same day, in the project first and then copied here (the two are again
   `2026-11-29-2008-stereo-room-size-vestigial.md` there). `emu/check.sh` still matches everywhere.
 - Room size is vestigial in this ROM: its handler computes a value that no code reads, and sizes 0,
   3 and 7 give identical run-time words. The plugin leaves the knob out (it stays at its default); the core keeps it.
+
+Then (2026-11-29/30), again in the project first (note `2026-11-29-2230-gate-rmx-modes-multitap-knobs.md`
+there), and copied:
+- the bytecode VM: FOR bounds signed, GOSUB offsets signed, compare `e3` = equality. `emu/check.sh`
+  matches all seven programs after each;
+- Gated Reverb's gate: the host's loop modelled (`Setup::Gate`, `Machine::set_gate`); threshold,
+  attack, release knobs; the ROM's ranges; decay to step 23;
+- RMX Simulation +: the ROM's mono ranges and a Program knob (REVERSE, NONLIN, NATURAL);
+- Multi Tap Delay: taps, last tap, envelope, spacing and the two pre-delays as knobs.

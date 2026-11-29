@@ -43,6 +43,10 @@ struct ProgramDef {
     bool rings;                         // two 64K rings (stereo modes that run flag op 21)
     std::vector<int> no_strobe;
     const char* status;                 // how well it matches the IR pack
+    // The host-run gate (Gated Reverb): the two output-gain words the host ramps, and the bytecode
+    // parameters for threshold, attack and release. Empty = no gate. (note 2026-11-29-2230)
+    std::vector<int> gate_words;
+    int gate_params[3] = {0, 1, 2};
 };
 
 const std::vector<ProgramDef>& programs();
@@ -85,7 +89,22 @@ struct Setup {
     std::vector<int> knobs;
     std::vector<Word> W, R;
     Layout L;
+    // The host's gate loop (Gated Reverb 0x80e-0x85f): each tick it compares the input level with
+    // close = (t+1)^2 and open = 3 (t+1)^2 and ramps both output gains down by 2r+20 or up by 2a+20.
+    struct Gate {
+        int w[2] = {-1, -1};            // the output-gain words (-1 = no gate)
+        int close = 0, open = 0, up = 0, down = 0;
+    } gate;
 };
+
+// The gate's guesses (no recording of the unit's gate exists):
+// - it listens to the reverb just ahead of the two output gains (the signal those words carry; the
+//   program sheet says the threshold depends on the decay time);
+// - the level scale: full scale reads as 400,000, set so that the factory default threshold (50) cuts a
+//   drum hit peaking at -6 dB, at the factory default 4.0 s decay, about 300 ms after the hit;
+// - a step every 8 samples (about 4.9 kHz), so a full ramp takes 30 ms (99) to 335 ms (0).
+constexpr int GATE_TICK = 8;
+constexpr double GATE_FULL = 400000.0;
 
 // The program's default knob values, clamped values, and the built setup. Returns false and sets err on failure.
 std::vector<int> default_knobs(int program);
@@ -105,6 +124,7 @@ public:
     // must outlive its use. reset = clear the state too (a program change).
     void use(const Setup* s, bool reset);
     void clear();                       // silence the delay memory and registers (no allocation)
+    void set_gate(bool on) { gate_on_ = on; }   // off: the gate stays open (the reference vectors)
     void process(const float* inL, const float* inR, float* outL, float* outR, int n);
     const std::string& error() const { return err_; }
     const std::vector<Word>& words() const { return cur_->W; }
@@ -120,6 +140,11 @@ private:
     std::vector<int32_t> X_, XV_;
     std::vector<int32_t> dram_[2], sram_;
     uint32_t ptr_ = 0;
+    std::vector<int32_t> k_;            // the running k fields: the setup's, with the gate's gains
+    bool gate_on_ = true;
+    int32_t gate_g_ = 0x7fff;
+    int gate_t_ = 0;
+    float gate_peak_ = 0;
 };
 
 }  // namespace sp

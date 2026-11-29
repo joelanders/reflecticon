@@ -67,7 +67,10 @@ inline float fader_gain(float v) {
 }
 
 // The factory program codes the owner's manual gives (DEFINE on a program name); -1 = not listed.
-const char* const kCode[] = {"F10", "F20", "", "F08", "", "", "F24"};
+const char* const kCode[] = {"F10", "F20", "", "F08", "F06", "", "F24"};   // Gated: its program sheet
+// The STATUS lamp's input mode per program (the manual and Gated Reverb's sheet; Stereo Room follows its knob,
+// Multi Tap runs with stereo input).
+const bool kMonoLamp[] = {true, true, true, false, true, true, false};
 
 std::string camel(const char* name) {
     std::string s;
@@ -159,7 +162,8 @@ struct Softkey {
 };
 std::vector<Softkey> softkeys(int program) {
     std::vector<Softkey> k = {{InputOff, "DISABLE INPUT", "ENABLE INPUT"}};
-    if (program == 3) k.push_back({ReverbClear, "CLEAR REVERB", "RESUME REVERB"});   // Stereo Room (the manual)
+    if (program == 3 || program == 4)   // Stereo Room (the manual), Gated Reverb (its sheet)
+        k.push_back({ReverbClear, "CLEAR REVERB", "RESUME REVERB"});
     return k;
 }
 
@@ -218,7 +222,7 @@ public:
             lv.mix[c] = std::clamp(v[size_t(t.at(Tail(Mix1 + c)))], 0.0f, 1.0f);
         }
         lv.input_off = v[size_t(t.at(InputOff))] > 0.5f;
-        lv.clear = v[size_t(t.at(ReverbClear))] > 0.5f && p == 3;
+        lv.clear = v[size_t(t.at(ReverbClear))] > 0.5f && (p == 3 || p == 4);
         levels_.post(lv);
         if (p != prog_) pidx_ = 0;
         if (p == prog_ && k == knobs_) return;
@@ -245,7 +249,7 @@ public:
             o.param[size_t(t.at(Tail(Mix1 + c)))] = fmt("%.0f%% effect", 100.0 * std::clamp(double(v_[size_t(t.at(Tail(Mix1 + c)))]), 0.0, 1.0));
         }
         o.param[size_t(t.at(InputOff))] = v_[size_t(t.at(InputOff))] > 0.5f ? "input disabled" : "input enabled";
-        if (prog_ == 3) o.param[size_t(t.at(ReverbClear))] = v_[size_t(t.at(ReverbClear))] > 0.5f ? "cleared (held)" : "running";
+        if (prog_ == 3 || prog_ == 4) o.param[size_t(t.at(ReverbClear))] = v_[size_t(t.at(ReverbClear))] > 0.5f ? "cleared (held)" : "running";
         o.status = status(prog_);
         o.panel = std::string(d.name);
         for (size_t j = 0; j < d.knobs.size(); j++)
@@ -273,8 +277,11 @@ public:
             {"Stereo room 1.4 s", 3, {10, 9, 4, 12, 4, 4, 4, 8, 2, 0}, 25},
             {"Stereo hall 3.4 s", 3, {20, 9, 4, 40, 4, 4, 4, 8, 2, 0}, 25},
             {"Dark hall 5 s", 3, {26, 9, 4, 30, 2, 4, 2, 4, 2, 0}, 25},
-            {"Long gate 2.4 s", 4, {15, 1, 4, 4, 4, 8}, 30},
-            {"RMX simulation", 5, {6, 0, 39}, 30},
+            {"Gated snare 4 s", 4, {50, 75, 50, 23, 1, 4, 4, 6, 14}, 30},   // the program sheet's defaults
+            {"Long gate 2.6 s", 4, {35, 75, 30, 16, 1, 4, 4, 4, 8}, 30},
+            {"RMX reverse", 5, {6, 0, 39, 0}, 30},
+            {"RMX nonlin", 5, {12, 0, 39, 1}, 30},
+            {"RMX natural", 5, {16, 0, 39, 2}, 30},
             {"Multi tap", 6, {}, 30},
         };
         const Table& t = table();
@@ -420,7 +427,7 @@ public:
         if (mode_ == Mode::Command) s.leds[LedSoftTri] = cmd_ == ready_ ? (blink ? 255 : 0) : 255;
         s.leds[LedDefineTri] = define_ ? 255 : 0;
         // status: the input mode and bandwidth
-        bool mono = d.mono_in;
+        bool mono = kMonoLamp[size_t(active)];
         for (size_t j = 0; j < d.knobs.size(); j++)
             if (std::string(d.knobs[j].name) == "Mono input" && t.knob(active, int(j)) >= 0 && cur(t.knob(active, int(j))) > 0.5f) mono = true;
         s.leds[mono ? LedMono : LedStereo] = 255;
@@ -556,7 +563,7 @@ private:
         const std::string name = k.name, unit = k.unit;
         if (name == "Decay" && unit == "rmx") return fmt("%.0f ms", (v + 2) * 25.0);
         if (name == "Decay") return fmt("%g s", decay_shown(p, v));
-        if (p == 3) {
+        if (p == 3 || p == 4) {   // Stereo Room and Gated Reverb share these displays (their ROMs' handlers)
             if (name == "Pre-delay") return fmt("%.0f ms", v + 1);
             if (name == "Low factor" || name == "High factor") return fmt("%+.0f", v - 8);
             if (name == "Low rolloff") return fmt("%.0f Hz", 50.0 + 50.0 * v);
@@ -565,6 +572,16 @@ private:
             if (name == "Position") return fmt("step %.0f of 14 (front to rear)", v + 1);
         }
         if (p == 5 && name == "Diffusion") return fmt("%.0f", 2.0 * v);   // shown 0-98
+        if (p == 5 && name == "Pre-delay") return fmt("%.0f ms", double(v / 39));   // the ROM: samples / 39
+        if (p == 5 && name == "Program") return v == 0 ? "reverse" : v == 1 ? "nonlin" : "natural";
+        if (p == 6) {   // Multi Tap Delay, as its ROM's handlers display them
+            static const char* const env[] = {"exp decrease", "lin decrease", "flat", "lin increase", "exp increase", "triangular"};
+            if (name == "Taps") return fmt("%.0f per channel", v + 1);
+            if (name == "Last tap") return fmt("%.0f ms", (v + 2) * 5.0);
+            if (name == "Envelope") return env[std::clamp(v, 0, 5)];
+            if (name == "Spacing") return v == 5 ? "constant" : v < 5 ? fmt("decreasing %.0f", 5.0 - v) : fmt("increasing %.0f", v - 5.0);
+            if (name.rfind("Pre-delay", 0) == 0) return fmt("%.0f ms", v * 5.0);
+        }
         if (unit == "samples" || unit == "ms") return fmt("%.0f ms", predelay_ms(k, v));
         if (name == "Mono input") return v ? "mono (ch 1)" : "stereo";
         return fmt("%.0f", v);
@@ -616,15 +633,22 @@ private:
         if (name == "Low rolloff" || name == "High rolloff") return "ROLLOFF POINT";
         if (name == "Diffusion") return "WALL TEXTURE";
         if (name == "Mono input") return "STEREO OR MONO";
+        // the ROMs' own legends
+        if (name == "Gate attack" || name == "Gate release") return "0<SLOW---FAST>99";
+        if (name == "Threshold") return "GATE THRESHOLD";
+        if (name == "Taps") return "TAPS PER CHANNEL";
+        if (name == "Envelope") return "ENVELOPE SHAPE";
+        if (name == "Spacing") return "TYPE OF SPACING";
+        if (name == "Pre-delay 1") return "1 PRE DELAY";
+        if (name == "Pre-delay 2") return "2 PRE DELAY";
         return upper(name);
     }
 
     static std::string status(int p) {
         switch (p) {
         case 3: return "Room size is left out: it is in the ROM's table but its value is never read, and the manual lists no such control for this program.";
-        case 4: return "The gate is held open: this is the program's reverb without its gate.";
-        case 5: return "Reverse mode only.";
-        case 6: return "Fixed settings: the program's taps at their defaults.";
+        case 4: return "The gate follows the ROM's own loop; how fast it steps and its level scale are assumed (no recording of the unit's gate exists). Decay stops at 4.0 s: longer steps run away in this model.";
+        case 6: return "Feedback stays at zero, and the last tap starts at 300 ms (shorter settings misbehave in this model).";
         default: return "";
         }
     }

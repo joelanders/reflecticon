@@ -3,6 +3,7 @@
 #include "sp2016.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <stdexcept>
@@ -26,17 +27,17 @@ const std::vector<ProgramDef>& programs() {
          {{0x4b, 0x5a}, {0x6f, 0x8c}, {0xa1, 0xfa}, {0xfb, 0x122}, {0x13e, 0x1af}},
          {{0, 5}, {1, 0}, {2, 4}, {3, 0}, {4, 0}}, {},
          {{"Decay", 0, -1, 0, 11, 5, ""}, {"Pre-delay", 1, -1, 0, 19500, 0, SMP}, {"Position", 2, -1, 0, 6, 4, ""}},
-         false, false, {}, "IR pack: corr 0.89-0.97"},
+         false, false, {}, "IR pack: corr 0.89-0.97", {}},
         {"Plate Reverb", "Room Reverb Plate Reverb.bin", 1, Kind::Segments,
          {{0x35e, 0x36d}, {0x382, 0x39f}, {0x3b4, 0x40d}, {0x40e, 0x42a}},
          {{0, 6}, {1, 0}, {2, 0}, {3, 0}, {4, 0}}, {},
          {{"Decay", 0, -1, 0, 11, 6, ""}, {"Pre-delay", 1, -1, 0, 19500, 0, SMP}},
-         false, false, {}, "IR pack: corr 0.80-0.96"},
+         false, false, {}, "IR pack: corr 0.80-0.96", {}},
         {"Hi Density Plate", "Hi density plate.bin", 0, Kind::Segments,
          {{0x45, 0x54}, {0x69, 0x86}, {0x9b, 0x105}, {0x109, 0x125}},
          {{0, 9}, {1, 0}, {2, 0}, {3, 0}, {4, 0}}, {},
          {{"Decay", 0, -1, 0, 17, 9, ""}, {"Pre-delay", 1, -1, 0, 19500, 0, SMP}},
-         false, false, {}, "IR pack: corr 0.82-0.96"},
+         false, false, {}, "IR pack: corr 0.82-0.96", {}},
         {"Stereo Room", "Stereo Room.bin", 0, Kind::Segments,
          {{0xd3, 0xde}, {0xfe, 0x104}, {0x15c, 0x1af}, {0x1af, 0x21c}, {0x237, 0x2b9}, {0x347, 0x38c},
           {0x3f7, 0x475}, {0x4e3, 0x4fa}, {0x53f, 0x583}, {0x5cb, 0x6a1}},
@@ -47,21 +48,37 @@ const std::vector<ProgramDef>& programs() {
           {"Pre-delay", 3, -1, 0, 249, 24, MS}, {"Low factor", 4, -1, 0, 12, 4, ""}, {"Low rolloff", 5, -1, 0, 9, 4, ""},
           {"High factor", 6, -1, 0, 8, 4, ""}, {"High rolloff", 7, -1, 0, 14, 8, ""}, {"Diffusion", 8, -1, 0, 2, 2, ""},
           {"Mono input", 9, -1, 0, 1, 0, ""}},
-         false, false, {}, "IR pack: corr 0.73-0.93 (room size is vestigial in this ROM: its handler's value is never read)"},
+         false, false, {}, "IR pack: corr 0.73-0.93 (room size is vestigial in this ROM: its handler's value is never read)", {}},
         {"Gated Reverb", "Gated Reverb.bin", 0, Kind::Segments,
          {{0x41f, 0x425}, {0x6b8, 0x6ef}, {0x48d, 0x4aa}, {0x4aa, 0x517}, {0x532, 0x5b5}},
          {{0, 0}, {1, 50}, {2, 50}, {3, 16}, {4, 1}, {5, 4}, {6, 4}, {7, 4}, {8, 8}, {9, 0}},
          {8, 10},
-         {{"Decay", 3, -1, 0, 20, 16, ""}, {"Pre-delay", 4, -1, 0, 300, 1, MS}, {"Low factor", 5, -1, 0, 8, 4, ""},
-          {"Low rolloff", 6, -1, 0, 8, 4, ""}, {"High factor", 7, -1, 3, 8, 4, ""}, {"High rolloff", 8, -1, 0, 15, 8, ""}},
-         false, false, {}, "IR pack (Long Hall): corr 0.87-0.92; gate held open (its handlers are not decoded)"},
+         // ranges: the ROM's step counts (`n fb 1e`), except decay (32 steps, 0.2-9.9 s): above step 23
+         // (4.0 s, the factory default) this model rings on (note 2026-11-29-2230). Threshold, attack and
+         // release defaults are the program sheet's (50, 75, 50).
+         {{"Threshold", 0, -1, 0, 99, 50, ""}, {"Gate attack", 1, -1, 0, 99, 75, ""}, {"Gate release", 2, -1, 0, 99, 50, ""},
+          {"Decay", 3, -1, 0, 23, 16, ""}, {"Pre-delay", 4, -1, 0, 249, 1, MS}, {"Low factor", 5, -1, 0, 12, 4, ""},
+          {"Low rolloff", 6, -1, 0, 9, 4, ""}, {"High factor", 7, -1, 0, 8, 4, ""}, {"High rolloff", 8, -1, 0, 14, 8, ""}},
+         // the program sheet says MONO input, but this model reads both converters (the Long Hall match runs so)
+         false, false, {}, "IR pack (Long Hall): corr 0.87-0.92; gate from the ROM's host loop (tick and level scale assumed)",
+         {78, 122}},
         {"RMX Simulation +", "RMX Simulation plus.bin", 0, Kind::RMX, {},
          {{0, 6}, {1, 6}, {2, 0}, {3, 0}, {4, 39}, {5, 39}, {6, 0}, {7, 0}, {8, 0}}, {},
-         {{"Decay", 0, 1, 0, 58, 6, RMXMS}, {"Pre-delay", 2, 3, 0, 4000, 0, SMP}, {"Diffusion", 4, 5, 0, 49, 39, ""}},
-         true, false, {11}, "IR pack (Famous Simulation): corr 0.76-0.82 at defaults; REVERSE only"},
+         // ranges: the ROM's for mono input (param 8 = 0): decay 29 steps, pre-delay 31,201 samples (note 2026-11-29-2230)
+         // Program: 0 REVERSE (taps rising), 1 NONLIN (equal taps, alternating sign), 2 NATURAL (falling)
+         {{"Decay", 0, 1, 0, 28, 6, RMXMS}, {"Pre-delay", 2, 3, 0, 31200, 0, SMP}, {"Diffusion", 4, 5, 0, 49, 39, ""},
+          {"Program", 6, 7, 0, 2, 0, ""}},
+         true, false, {11}, "IR pack (Famous Simulation): corr 0.76-0.82 at defaults", {}},
         {"Multi Tap Delay", "Multi tap delay.bin", 0, Kind::MultiTap, {},
-         {{1, 198}, {2, 0}, {3, 8}, {4, 0}, {5, 1}, {6, 0}, {7, 0}, {8, 0}, {9, 98}, {10, 0}, {11, 1}}, {},
-         {}, false, true, {}, "IR pack: 13 of 15 taps per channel; fixed settings"},
+         {{0, 14}, {1, 198}, {2, 0}, {3, 8}, {4, 0}, {5, 1}, {6, 0}, {7, 0}, {8, 0}, {9, 98}, {10, 0}, {11, 1}}, {},
+         // stereo input (param 11 = 1). Last tap runs to the mono range (10-1200 ms): the IR pack's
+         // 1000 ms fits in stereo. Envelope: 0 exp decr, 1 lin decr, 2 flat, 3 lin incr, 4 exp incr, 5 triangular.
+         // Spacing: 5 constant, below 5 decreasing (5-1), above increasing (1-5). (note 2026-11-29-2230)
+         // Last tap from 58 (300 ms): below that this model's tap addresses wrap (open, note 2026-11-29-2230).
+         // Pre-delays: 41 steps of 5 ms (the ROM's range variable 26).
+         {{"Taps", 0, -1, 0, 24, 14, ""}, {"Last tap", 1, -1, 58, 238, 198, ""}, {"Envelope", 2, -1, 0, 5, 0, ""},
+          {"Spacing", 3, -1, 0, 10, 8, ""}, {"Pre-delay 1", 6, -1, 0, 40, 0, ""}, {"Pre-delay 2", 7, -1, 0, 40, 0, ""}},
+         false, true, {}, "IR pack: 13 of 15 taps per channel; feedback fixed at zero", {}},
     };
     return P;
 }
@@ -190,7 +207,7 @@ struct VM {
         case 0xcb: return a == b;
         case 0xeb: return a >= b;
         case 0xf3: return a <= b;
-        case 0xe3: return a < b;
+        case 0xe3: return a == b;   // equal: the "skip if unchanged" guards (Multi Tap)
         }
         known = false;
         return false;
@@ -290,6 +307,9 @@ struct VM {
                     continue;
                 }
                 int64_t step = pop(), e = pop(), s = pop();
+                // the bounds are signed: `0 to count - 1` with count 0 runs no times (RMX NONLIN / NATURAL)
+                auto s16 = [](int64_t v) { v &= 0xffff; return v >= 0x8000 ? v - 0x10000 : v; };
+                s = s16(s), e = s16(e);
                 int n = vv >> 3;
                 int64_t body = i + 5;
                 if (alias >= 0) {
@@ -299,7 +319,11 @@ struct VM {
                 if ((step > 0 && s > e) || (step < 0 && s < e)) i = body + skip;
                 else { loops[n] = Loop{s, e, step, body, alias}; i = body; }
             }
-            else if (op == 0x1b && st.empty()) { calls.push_back(i + 3); i += 3 + be(i + 1, 2); }
+            else if (op == 0x1b && st.empty()) {   // GOSUB, signed: subroutines may sit before the call
+                calls.push_back(i + 3);
+                int64_t off = be(i + 1, 2);
+                i += 3 + (off >= 0x8000 ? off - 0x10000 : off);
+            }
             else if (op == 0x83) { st.push_back((-pop()) & 0xffff); i += 1; }
             else if (op == 0x33) { int64_t v = pop(); st.push_back((v & 0x8000) ? (((v ^ 0xffff) + 1) & 0xffff) : v); i += 1; }
             else if (op == 0x8b) {
@@ -378,8 +402,12 @@ bool program_words(const Rom& rom, const ProgramDef& def, const std::vector<int>
     case Kind::MultiTap:
         try {
             vm.run(0x9b, 0xd2);
-            vm.V[1] = 15;
+            vm.V[1] = vm.P[0] + 1;          // TAPS PER CHANNEL's handler: count = setting + 1
             vm.run(0xd3, 0x53b);
+            vm.V[30] = 0;                   // LAST TAP's handler (var 30 holds the last value it applied)
+            vm.run(0x64c, 0x65d);
+            vm.run(0x85c, 0x86d);           // 1 PRE DELAY and 2 PRE DELAY (vars 7 and 8)
+            vm.run(0x890, 0x8a1);
         } catch (const VMError& e) { err = std::string("Multi Tap handlers: ") + e.what(); return false; }
         break;
     }
@@ -474,12 +502,24 @@ bool build(const Rom& rom, int p, const std::vector<int>& knobs, Setup& out, std
     if (!program_words(rom, d, s.knobs, s.W, s.R, err)) return false;
     s.L = layout(s.W, s.R, d.rings, d.no_strobe);
     if (s.L.n > MAX_ROWS) { err = "program too long"; return false; }
+    if (d.gate_words.size() == 2) {
+        auto knob = [&](int param) {
+            for (size_t i = 0; i < d.knobs.size(); i++)
+                if (d.knobs[i].param == param) return s.knobs[i];
+            for (auto& kv : d.params) if (kv.first == param) return kv.second;
+            return 0;
+        };
+        const int t = knob(d.gate_params[0]), a = knob(d.gate_params[1]), r = knob(d.gate_params[2]);
+        s.gate.w[0] = d.gate_words[0], s.gate.w[1] = d.gate_words[1];
+        s.gate.close = (t + 1) * (t + 1), s.gate.open = 3 * (t + 1) * (t + 1);
+        s.gate.up = 2 * a + 20, s.gate.down = 2 * r + 20;
+    }
     out = std::move(s);
     return true;
 }
 
 Machine::Machine() {
-    X_.assign(MAX_ROWS, 0); XV_.assign(MAX_ROWS, 0);
+    X_.assign(MAX_ROWS, 0); XV_.assign(MAX_ROWS, 0); k_.assign(MAX_ROWS, 0);
     dram_[0].assign(65536, 0); dram_[1].assign(65536, 0);
     sram_.assign(1024, 0);
 }
@@ -513,7 +553,10 @@ void Machine::use(const Setup* s, bool reset) {
     static const Setup none;
     const int oldn = cur_->L.n;
     cur_ = s ? s : &none;
-    if (reset) clear();
+    std::copy(cur_->L.k.begin(), cur_->L.k.end(), k_.begin());
+    if (reset) { clear(); gate_g_ = 0x7fff, gate_t_ = 0, gate_peak_ = 0; }
+    for (int w : cur_->gate.w)   // the gain, at most the ROM's own (0x7fff and 0x7ffd: open)
+        if (w >= 0 && w < cur_->L.n) k_[size_t(w)] = std::min<int32_t>(gate_g_, cur_->L.k[size_t(w)]);
     else if (cur_->L.n != oldn) { std::fill(X_.begin(), X_.end(), 0); std::fill(XV_.begin(), XV_.end(), 0); }
 }
 
@@ -533,6 +576,7 @@ void Machine::process(const float* inL, const float* inR, float* outL, float* ou
         return;
     }
     const bool mono = programs()[cur_->program].mono_in;
+    const Setup::Gate& G = cur_->gate;
     const int ps = 8, ph = ps - 2;
     int32_t* R = reg_;
     int32_t* X = X_.data();
@@ -544,11 +588,21 @@ void Machine::process(const float* inL, const float* inR, float* outL, float* ou
         float fl = inL ? inL[t] : 0.f, fr = inR ? inR[t] : fl;
         if (mono) { fl = 0.5f * (fl + fr); fr = 0.f; }
         int32_t xl = (int32_t)(double(fl) * ONE), xr = (int32_t)(double(fr) * ONE);   // int() truncates, as Python
+        if (gate_on_ && G.w[0] >= 0) {   // the host's gate loop, once per tick, on the reverb ahead of the gains
+            gate_peak_ = std::max(gate_peak_, float(std::max(std::abs(X[G.w[0]]), std::abs(X[G.w[1]]))) / float(ONE));
+            if (++gate_t_ >= GATE_TICK) {
+                const double lv = double(gate_peak_) * GATE_FULL;
+                if (lv < G.close) gate_g_ = std::max(0, gate_g_ - G.down);
+                else if (lv > G.open) gate_g_ = std::min(0x7fff, gate_g_ + G.up);
+                for (int w : G.w) k_[size_t(w)] = std::min<int32_t>(gate_g_, L_.k[size_t(w)]);
+                gate_t_ = 0, gate_peak_ = 0;
+            }
+        }
         int32_t oL = 0, oR = 0;
         bool pL = false, pR = false;
         for (int s = 0; s < n; s++) {
             int j8 = s - ps; if (j8 < 0) j8 += n;
-            int64_t P = (int64_t(X[j8]) * (L_.xr[j8] ? XV[j8] : L_.k[j8])) >> 15;
+            int64_t P = (int64_t(X[j8]) * (L_.xr[j8] ? XV[j8] : k_[j8])) >> 15;
             int sm1 = s ? s - 1 : n - 1;
             int o = L_.op[sm1];
             int Ti = L_.rb[s];
