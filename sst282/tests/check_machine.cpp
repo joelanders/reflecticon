@@ -132,6 +132,39 @@ int main(int argc, char** argv) {
             }
             check(d == 0.0f, "text dumps and binaries give the same output");
         }
+        // the same dumps as a Windows editor or a download may leave them: CR LF line ends, no last line end
+        auto variant = [&](bool crlf, bool no_last) {
+            std::vector<kit::RomFile> fs = files;
+            for (auto& f : fs) {
+                std::vector<uint8_t> o;
+                for (uint8_t c : f.bytes) {
+                    if (c == '\n' && crlf) o.push_back('\r');
+                    o.push_back(c);
+                }
+                if (no_last) o.resize(o.size() - (crlf ? 2 : 1));
+                f.bytes = o;
+            }
+            auto r = kit::recognise(t.info.roms, fs);
+            std::string e;
+            auto m = r.complete() ? t.boot(r, "", &e) : nullptr;
+            if (!m) return false;
+            std::vector<float> v(t.info.params.size());
+            for (size_t i = 0; i < v.size(); i++) v[i] = t.info.params[i].def;
+            m->set_params(v);
+            return m->readouts().status.empty();   // the known PROMs, by their bytes
+        };
+        check(variant(true, false), "text dumps with CR LF line ends: taken, and known");
+        check(variant(false, true) && variant(true, true), "and without the last line end");
+        {   // a damaged dump is refused, not run on a guess
+            auto bad = files;
+            std::string s(bad[1].bytes.begin(), bad[1].bytes.end());
+            const size_t at = s.find("[0");
+            s[at + 1] = '2';   // same size, a bit that is neither 0 nor 1
+            bad[1].bytes.assign(s.begin(), s.end());
+            std::string e;
+            check(at != std::string::npos && !t.boot(kit::recognise(t.info.roms, bad), "", &e) && !e.empty(),
+                  "a text dump with a bit that is not 0 or 1 is refused: " + e);
+        }
     }
 
     std::printf("3. readouts\n");
@@ -206,6 +239,41 @@ int main(int argc, char** argv) {
                                                         " samples (latency " + std::to_string(lat) + ")");
     }
 
+    {
+        // How long the unit rings at full FEEDBACK: a 0.2 s noise burst, then the time for the output
+        // to fall 60 dB. The plugin's tail (Info::tail_seconds) has to cover the longest.
+        auto ring = [&](std::vector<std::pair<int, float>> set) {
+            std::string err;
+            auto m = t.boot(roms, "", &err);
+            std::vector<float> v(t.info.params.size());
+            for (size_t i = 0; i < v.size(); i++) v[i] = t.info.params[i].def;
+            for (auto& [i, x] : set) v[size_t(i)] = x;
+            m->prepare(48000, 480);
+            m->set_params(v);
+            std::mt19937 rng(1);
+            std::normal_distribution<float> nd(0, 0.1f);
+            std::vector<float> in(480), l(480), r(480);
+            const float* ins[1] = {in.data()};
+            double ref = 0;
+            for (int k = 0; k < 3000; k++) {   // 30 s at most
+                for (auto& x : in) x = k < 20 ? nd(rng) : 0.0f;
+                m->process(ins, l.data(), r.data(), 480);
+                double e = 0;
+                for (int i = 0; i < 480; i++) e += double(l[i]) * l[i] + double(r[i]) * r[i];
+                if (k >= 20 && k < 30) ref = std::max(ref, e);
+                if (k >= 30 && e < ref * 1e-6) return (k - 20) * 0.01;
+            }
+            return 30.0;
+        };
+        const double half = ring({{Feedback, 0.5f}}), full = ring({{Feedback, 1.0f}, {Decay, 1.0f}, {Program, 3.0f}}),
+                     echo = ring({{Feedback, 1.0f}, {Mode, 1.0f}, {EchoMs, 255.0f}});
+        std::printf("  60 dB down: feedback 50 %% %.2f s; full, Room 4 %.2f s; full, echo 255 ms %.2f s\n", half, full, echo);
+        check(full > 2.5 && full < 4.5, "full FEEDBACK rings 3 to 4 s in a room (the project's fit to a real unit: 3.2-5.2 s)");
+        check(half < 0.6 * full, "and half as much feedback much less");
+        check(std::max(full, echo) < t.info.tail_seconds, "the longest ring is inside the plugin's tail (" +
+                                                              std::to_string(int(t.info.tail_seconds)) + " s)");
+    }
+
     std::printf("5. host checks\n");
     fails += kit_test::run_host_checks(t, roms, Program, 6.0f, 0.0);
     fails += kit_test::run_panel_adopt_check(t, roms, sst282plug::KeyProgram1 + 2, Program);
@@ -235,8 +303,13 @@ int main(int argc, char** argv) {
         check(adopt(Mixed) == 0.0f, "MIXED/DRY key: dry");
         press(KeyMode);
         check(adopt(Mode) == 1.0f, "REVERB/ECHO key: echo");
+        const float decay0 = t.info.params[Decay].def;
         press(KeyDecayA);
-        check(!std::isnan(adopt(Decay)), "decay key sets the reverb program");
+        check(adopt(Decay) == 1.0f - decay0, "the decay key switches the reverb program");
+        v[Decay] = 1.0f - decay0;   // the host takes it
+        m->set_params(v);
+        press(KeyDecayA);
+        check(adopt(Decay) == decay0, "and back");
         m->panel_input(kEchoPotInput, 180.0f);
         check(std::isnan(adopt(EchoMs)), "the echo pot alone does nothing (PUSH TO SET not held)");
         m->panel_key(KeyPushToSet, true);

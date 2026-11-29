@@ -43,11 +43,15 @@ std::vector<uint8_t> prom_bytes(const std::vector<uint8_t>& file, size_t size) {
     while (std::getline(in, line)) {
         unsigned addr = 0;
         int b[8];
-        if (std::sscanf(line.c_str(), " Memory Address: %u Value (LSB-MSB) : [%d, %d, %d, %d, %d, %d, %d, %d]", &addr,
-                        &b[0], &b[1], &b[2], &b[3], &b[4], &b[5], &b[6], &b[7]) != 9 || addr >= size)
-            continue;
+        char close = 0;
+        if (std::sscanf(line.c_str(), " Memory Address: %u Value (LSB-MSB) : [%d, %d, %d, %d, %d, %d, %d, %d%c", &addr,
+                        &b[0], &b[1], &b[2], &b[3], &b[4], &b[5], &b[6], &b[7], &close) != 10 || close != ']' || addr >= size)
+            continue;   // not a data line (a trailing carriage return after the bracket is fine)
         int x = 0;
-        for (int k = 0; k < 8; k++) x |= (b[k] & 1) << k;
+        for (int k = 0; k < 8; k++) {
+            if (b[k] != 0 && b[k] != 1) return {};   // a bit is 0 or 1: anything else is a damaged dump
+            x |= b[k] << k;
+        }
         if (v[addr] >= 0 && v[addr] != x) return {};   // conflicting reads
         v[addr] = x;
     }
@@ -90,8 +94,7 @@ public:
         v_ = v;
         ctl_ = controls_for(v);
         ctls_.post(ctl_);
-        for (auto it = pending_.begin(); it != pending_.end();)   // the host has taken a panel setting
-            it = std::abs(v_[size_t(it->first)] - it->second) < 1e-4f ? pending_.erase(it) : std::next(it);
+        panel_.host_set(v_);   // a panel setting the host has taken, or overridden
     }
 
     // ---- hardware panel (sst282_panel.hpp): the knobs are parameters; the keys set parameters ----
@@ -151,11 +154,7 @@ public:
         if (cur(Mixed) < 0.5f) s.held.push_back(KeyMixed);                 // DRY: in
         if (cur(Mode) > 0.5f) s.held.push_back(KeyMode);                   // ECHO: in
         if (push_to_set_) s.held.push_back(KeyPushToSet);
-        if (!pending_.empty()) {
-            s.adopt.assign(NumParams, NAN);
-            for (auto& [i, x] : pending_) s.adopt[size_t(i)] = x;
-        }
-        s.adopt_serial = adopt_serial_;
+        panel_.report(s, NumParams);
         return s;
     }
 
@@ -289,16 +288,9 @@ private:
 
     // the panel (control thread; panel() is const but runs there too)
     using Clock = std::chrono::steady_clock;
-    void set_from_panel(int param, float value) const {
-        pending_[param] = value;
-        adopt_serial_++;
-    }
-    float cur(int param) const {
-        auto it = pending_.find(param);
-        return it != pending_.end() ? it->second : v_[size_t(param)];
-    }
-    mutable std::map<int, float> pending_;
-    mutable uint32_t adopt_serial_ = 0;
+    void set_from_panel(int param, float value) const { panel_.ask(param, value, v_); }
+    float cur(int param) const { return panel_.cur(param, v_); }
+    mutable kit::PanelSettings panel_;   // what the keys asked for (kit: panel.hpp)
     mutable Clock::time_point peak_until_[4];
     bool two_decay_keys_ = false;
     bool push_to_set_ = false;
@@ -374,10 +366,11 @@ kit::Info make_info() {
     // MOM-1 U35 (74S471, tap delays) and ADS-1 U19 (74S288, modulation gating): the binary images, or
     // the text dumps they were published as (obsoletetechnology, 2017).
     i.roms = {
-        {"U35 delay PROM (0012-1)", {256, 16018},
+        // text dump sizes: as published (LF line ends), with CR LF, and each without the last line end
+        {"U35 delay PROM (0012-1)", {256, 16018, 16274, 16017, 16272},
          {{kU35Sha, "0012-1"}, {"2073cae7268e495fc0269b3381a70e0969791ea4dec3e129d1d8f47ed9c205fb", "0012-1 (text dump)"}},
          {"U35", "12_1", "0012"}},
-        {"U19 modulation PROM (0002-7)", {32, 1974},
+        {"U19 modulation PROM (0002-7)", {32, 1974, 2006, 1973, 2004},
          {{kU19Sha, "0002-7"}, {"bcd7e14a5b70b914c0cd2a17ce0ee50efbec2cf898407f8be60ab774a1e9ba40", "0002-7 (text dump)"}},
          {"U19", "2_7", "0002", "288"}},
     };
