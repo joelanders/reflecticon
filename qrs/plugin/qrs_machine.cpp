@@ -416,6 +416,7 @@ public:
         while (knob_acc_ <= -1.0f) step(knob_, -1), knob_acc_ += 1.0f;
     }
 
+    bool adopt_through_params() const override { return true; }   // a key's setting is taken in set_params()
     kit::PanelState panel() const override {
         kit::PanelState s;
         if (v_.size() < NumParams || !unit_) return s;
