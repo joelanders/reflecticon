@@ -39,10 +39,14 @@ public:
         v_ = v;
         ctl_ = ctl_for(v);
         ctls_.post(ctl_);
-        for (auto it = pending_.begin(); it != pending_.end();)   // the host has taken a panel setting
-            it = std::abs(v_[size_t(it->first)] - it->second) < 1e-4f ? pending_.erase(it) : std::next(it);
+        panel_.host_set(v_);   // a panel setting the host has taken, or overridden
     }
 
+    // the feedback delay falls 60 dB in 3 / -log10(feedback) passes; mute stops the input, not the ring
+    double tail_seconds() const override {
+        if (ctl_.feedback <= 0.0f) return double(ctl_.delay) / kRate;
+        return double(ctl_.delay) / kRate * (1.0 + 3.0 / -std::log10(double(ctl_.feedback)));
+    }
     kit::Readouts readouts() const override {
         kit::Readouts o;
         o.param.assign(NumParams, "");
@@ -60,6 +64,7 @@ public:
     void panel_key(int id, bool down) override {
         if (v_.size() < NumParams) return;
         if (id == KeyMute && down) set_from_panel(Mute, cur(Mute) > 0.5f ? 0.0f : 1.0f);
+        if (id == KeyTime && down) set_from_panel(Time, float((int(std::lround(cur(Time))) + 1) & 3));
     }
     kit::PanelState panel() const override {
         kit::PanelState s;
@@ -70,11 +75,7 @@ public:
         // twice a second, by the wall clock (in the web worklet: the clock worklet.mjs supplies)
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         s.leds[LedClock] = (ms / 250) % 2 ? 255 : 0;
-        if (!pending_.empty()) {
-            s.adopt.assign(NumParams, NAN);
-            for (auto& [i, x] : pending_) s.adopt[size_t(i)] = x;
-        }
-        s.adopt_serial = adopt_serial_;
+        panel_.report(s, NumParams);
         return s;
     }
 
@@ -110,14 +111,8 @@ private:
         c.mute = v[Mute] > 0.5f;
         return c;
     }
-    void set_from_panel(int param, float value) const {
-        pending_[param] = value;
-        adopt_serial_++;
-    }
-    float cur(int param) const {
-        auto it = pending_.find(param);
-        return it != pending_.end() ? it->second : v_[size_t(param)];
-    }
+    void set_from_panel(int param, float value) const { panel_.ask(param, value, v_); }
+    float cur(int param) const { return panel_.cur(param, v_); }
 
     std::vector<uint8_t> table_;
     kit::RateBridgeT<32> bridge_;
@@ -126,8 +121,7 @@ private:
     std::vector<float> v_;
     std::vector<float> line_[2];
     long at_ = 0;
-    mutable std::map<int, float> pending_;
-    mutable uint32_t adopt_serial_ = 0;
+    mutable kit::PanelSettings panel_;   // what the keys asked for (kit: panel.hpp)
 };
 
 std::unique_ptr<kit::Machine> boot(const kit::RomSet& roms, const std::string&, std::string* err) {
@@ -170,6 +164,10 @@ kit::Info make_info() {
     {
         E& k = add(E::Key, 60, 16, 12, 12);
         k.id = KeyMute, k.text = "MUTE", k.hotkey = "m";
+    }
+    {
+        E& k = add(E::Key, 44, 16, 12, 12);
+        k.id = KeyTime, k.text = "TIME", k.hotkey = "t";
     }
     add(E::Led, 80, 20, 3, 3).id = LedMute;
     add(E::Led, 90, 20, 3, 3).id = LedClock;

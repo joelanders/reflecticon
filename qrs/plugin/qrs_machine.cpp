@@ -362,11 +362,21 @@ public:
         if (c.cop_enter) c.s.input_on = true;
         ctl_ = c;
         ctls_.post(c);
-        for (auto it = pending_.begin(); it != pending_.end();)   // the host has taken a panel setting
-            it = std::abs(v_[size_t(it->first)] - it->second) < 1e-4f ? pending_.erase(it) : std::next(it);
+        panel_.host_set(v_);   // a panel setting the host has taken, or overridden
         if (cop_) cop_from_host();
     }
 
+    // The ring in these settings: REVERB TIME, times the larger of the LOW and HIGH factors when
+    // one lengthens its band, with half as much again (the rooms' decays sit up to 30 % over their
+    // labels, and the large rooms end in a slower second slope), plus the reverb delay. Frozen: for good.
+    double tail_seconds() const override {
+        if (v_.size() < NumParams) return -1;
+        if (v_[Freeze] > 0.5f) return std::numeric_limits<double>::infinity();
+        static const double factor[11] = {0.1, 0.16, 0.25, 0.4, 0.63, 1, 1.6, 2.5, 4, 6.3, 10};
+        const double rt = 0.01 * std::pow(10.0, time_r(v_) / 20.0);
+        const double band = std::max({1.0, factor[idx(v_[Low], 10)], factor[idx(v_[High], 7)]});
+        return 1.5 * rt * band + 0.5;
+    }
     kit::Readouts readouts() const override {
         kit::Readouts o;
         o.param.assign(NumParams, "");
@@ -481,7 +491,7 @@ public:
             const_cast<QrsMachine*>(this)->cop_panel(s);
         } else {
             std::vector<float> v = v_;
-            for (auto& [i, x] : pending_) v[size_t(i)] = x;
+            panel_.overlay(v);
             const Ctl c = ctl_for(v);
             auto lvl = [](int k) { return k == 0 ? std::string("OFF") : "-" + std::to_string(31 - k); };
             put(s.digits, 3 * PReflDelay, 3, std::to_string(c.s.refl_delay + 1));
@@ -507,11 +517,7 @@ public:
             for (int i = 0; i < NumMeterLeds; i++)
                 s.leds[size_t(LedMeter0 + b * NumMeterLeds + i)] = meter_db_[b] >= thr[i] ? 255 : 0;
         }
-        if (!pending_.empty()) {
-            s.adopt.assign(NumParams, NAN);
-            for (auto& [i, x] : pending_) s.adopt[size_t(i)] = x;
-        }
-        s.adopt_serial = adopt_serial_;
+        panel_.report(s, NumParams);
         return s;
     }
 
@@ -623,7 +629,7 @@ private:
         static const int host[NumPanelParams] = {ReflDelay, ReflLevel, RevDelay, RevLevel, High, Time, Low, Room};
         const int hp = host[p];
         std::vector<float> v = v_;
-        for (auto& [i, x] : pending_) v[size_t(i)] = x;
+        panel_.overlay(v);
         int x = int(std::lround(v[size_t(hp)]));
         if (hp == Time) {
             const int room = idx(v[Room], 6);
@@ -634,14 +640,8 @@ private:
         }
         set_from_panel(hp, float(x));
     }
-    void set_from_panel(int param, float value) const {
-        pending_[param] = value;
-        adopt_serial_++;
-    }
-    float cur(int param) const {
-        auto it = pending_.find(param);
-        return it != pending_.end() ? it->second : v_[size_t(param)];
-    }
+    void set_from_panel(int param, float value) const { panel_.ask(param, value, v_); }
+    float cur(int param) const { return panel_.cur(param, v_); }
 
     // ---- the COP panel (control thread) ----
     // The controller and panel boards run in machine time that follows the audio processed (64 COP
@@ -756,7 +756,7 @@ private:
     // host values (with the panel's not yet taken) into the machine: an edit lands in location 1
     void cop_from_host() {
         std::vector<float> v = v_;
-        for (auto& [i, x] : pending_) v[size_t(i)] = x;
+        panel_.overlay(v);
         int rec[8], now[8];
         record_of(v, rec);
         cop_->read_page(cop_->page(), now);
@@ -826,8 +826,7 @@ private:
 
     // the panel (control thread)
     static constexpr float kKnobSteps = 60.0f;   // steps per full turn of the drawn knob
-    mutable std::map<int, float> pending_;
-    mutable uint32_t adopt_serial_ = 0;
+    mutable kit::PanelSettings panel_;   // what the keys asked for (kit: panel.hpp)
     int knob_ = PTime;
     bool knob_seen_ = false;
     float knob_at_ = 0.5f, knob_acc_ = 0;

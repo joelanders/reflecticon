@@ -215,6 +215,51 @@ int main(int argc, char** argv) {
                                      " agree with the project's Python measurement within 6 % (block sizes differ)");
     }
 
+    std::printf("   the tail the plugin reports, against the ring of each factory program\n");
+    {
+        // a 0.2 s noise burst through the machine, then the time for the output to fall 50 dB (the
+        // model's own floor is not far below that); the machine's tail_seconds() has to cover it
+        std::string err;
+        auto probe = t.boot(roms, "", &err);
+        int covered = 0, n = 0;
+        double worst = 0;
+        for (auto& pr : probe->presets()) {
+            auto m = t.boot(roms, "", &err);
+            m->prepare(48000, 480);
+            std::vector<float> pv(t.info.params.size());   // a preset gives the panel's parameters: the rest at their defaults
+            for (size_t i = 0; i < pv.size(); i++) pv[i] = i < pr.values.size() ? pr.values[i] : t.info.params[i].def;
+            m->set_params(pv);
+            const double tail = m->tail_seconds();
+            std::mt19937 rng(1);
+            std::normal_distribution<float> nd(0, 0.2f);
+            std::vector<float> in(480), l(480), r(480);
+            const float* ins[2] = {in.data(), in.data()};
+            double ref = 0, ring = -1;
+            const int blocks = int((tail + 1) * 100);
+            for (int k = 0; k < blocks && ring < 0; k++) {
+                for (auto& x : in) x = k < 20 ? nd(rng) : 0.0f;
+                m->process(ins, l.data(), r.data(), 480);
+                double e = 0;
+                for (int i = 0; i < 480; i++) e += double(l[i]) * l[i] + double(r[i]) * r[i];
+                if (k >= 20 && k < 40) ref = std::max(ref, e);
+                if (k >= 40 && e < ref * 1e-5) ring = (k - 20) * 0.01;
+            }
+            std::printf("    %-34s ring %6.2f s  tail %6.2f s\n", pr.name.c_str(), ring, tail);
+            n++;
+            if (ring >= 0 && ring <= tail) covered++, worst = std::max(worst, ring / tail);
+        }
+        check(covered == n, std::to_string(covered) + " of " + std::to_string(n) + " factory programs ring out inside their tail (the closest uses " +
+                                std::to_string(int(100 * worst)) + " % of it)");
+        std::vector<float> v(t.info.params.size());
+        for (size_t i = 0; i < v.size(); i++) v[i] = t.info.params[i].def;
+        probe->set_params(v);
+        const double plain = probe->tail_seconds();
+        v[Freeze] = 1.0f;
+        probe->set_params(v);
+        check(plain > 2 && plain < 5 && std::isinf(probe->tail_seconds()), "the default 2 s program: tail " + std::to_string(plain) +
+                                                                               " s; frozen: for good");
+    }
+
     std::printf("3. an impulse through the host at 48 kHz\n");
     {
         kit_test::Params p20(t.info), p120(t.info), prefl(t.info);
