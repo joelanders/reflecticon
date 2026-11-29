@@ -221,6 +221,10 @@ public:
         auto it = asked_.find(param);
         return it != asked_.end() ? it->second.value : host[size_t(param)];
     }
+    // Every open request laid over a copy of the host's values: the settings the panel shows.
+    void overlay(std::vector<float>& values) const {
+        for (auto& [i, a] : asked_) values[size_t(i)] = a.value;
+    }
     // The host's values have arrived. A request is done when the host holds what was asked, and
     // dropped when the host has moved that parameter somewhere else since (automation, a preset):
     // the host's value stands.
