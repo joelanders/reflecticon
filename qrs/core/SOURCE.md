@@ -21,8 +21,8 @@ The plugin holds no PROM bytes. It keeps only:
   the bytes;
 - the SIP's seven repair masks.
 
-`qrs/tests/no_rom_bytes.py` (CI: `.github/workflows/rom-guard.yml`, on every pull request) fails on
-any binary file, long hex string or byte table in `qrs/`.
+`shared/tests/no_rom_bytes.py` (CI: `.github/workflows/checks.yml`, on every pull request) fails on
+any binary file, long hex string or byte table in a machine's folder, `shared/` or `web/`.
 
 The user supplies three images as binary files: MY (U426), SIP (U508) and DY (U633). At load:
 - **The SIP dump.** The only known dump has seven rotted bytes (the project's notes 2026-11-12). The
