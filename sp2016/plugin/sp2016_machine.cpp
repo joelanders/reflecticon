@@ -35,11 +35,13 @@ const RomRow kRoms[] = {
      "b0f09935ed97535d8bf3df664dcc5b55c179072a9326f8400dc7261e7c079a7c", "rmx"},
     {"Multi tap delay.bin", "Multi Tap Delay ROM",
      "0f8327f64c034fbcb7718930a3e69e622de1da64d10d0910c7cc550033ed536a", "multi tap"},
+    {"Generic Reverb General Programs.bin", "Generic Reverb ROM",
+     "e4d09f97944067fa9dcfbb19cfd52597621dbecaace83e7ad1a9a1663b6d6c3c", "generic"},
 };
 constexpr int kNumRoms = int(sizeof kRoms / sizeof kRoms[0]);
 
 // Parameter id prefixes, one per program in sp::programs() order.
-const char* const kPrefix[] = {"room", "plate", "hdPlate", "stRoom", "gated", "rmx", "multiTap"};
+const char* const kPrefix[] = {"room", "plate", "hdPlate", "stRoom", "gated", "rmx", "multiTap", "generic"};
 
 // What the unit's display shows for each decay step, in seconds (the ROM's own lookup, decoded by
 // the SP2016 project's tools/decay_display.py; note 2026-11-29-1932 there). Indexed by program.
@@ -53,6 +55,8 @@ const std::vector<double> kDecayShown[] = {
      2.8, 3, 3.2, 3.4, 3.6, 3.8, 4, 4, 4.5, 5, 6, 7, 8, 9, 9.9},
     {},
     {},
+    // Generic Reverb: its table at 0x99f read as tenths of a second (its display call is not decoded)
+    {0.1, 0.2, 0.3, 0.4, 0.6, 0.8, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 8, 10},
 };
 
 // The wet output is quiet (peaks about 0.2 for a 0.7 input): this brings it near the input's level
@@ -67,10 +71,10 @@ inline float fader_gain(float v) {
 }
 
 // The factory program codes the owner's manual gives (DEFINE on a program name); -1 = not listed.
-const char* const kCode[] = {"F10", "F20", "", "F08", "F06", "", "F24"};   // Gated: its program sheet
+const char* const kCode[] = {"F10", "F20", "", "F08", "F06", "", "F24", "F26"};   // Gated: its program sheet
 // The STATUS lamp's input mode per program (the manual and Gated Reverb's sheet; Stereo Room follows its knob,
 // Multi Tap runs with stereo input).
-const bool kMonoLamp[] = {true, true, true, false, true, true, false};
+const bool kMonoLamp[] = {true, true, true, false, true, true, false, false};
 
 std::string camel(const char* name) {
     std::string s;
@@ -279,6 +283,7 @@ public:
             {"Dark hall 5 s", 3, {26, 9, 4, 30, 2, 4, 2, 4, 2, 0}, 25},
             {"Gated snare 4 s", 4, {50, 75, 50, 23, 1, 4, 4, 6, 14}, 30},   // the program sheet's defaults
             {"Long gate 2.6 s", 4, {35, 75, 30, 16, 1, 4, 4, 4, 8}, 30},
+            {"Generic hall 4 s", 7, {12, 5, 6, 10, 4, 5, 2, 14}, 25},
             {"RMX reverse", 5, {6, 0, 39, 0}, 30},
             {"RMX nonlin", 5, {12, 0, 39, 1}, 30},
             {"RMX natural", 5, {16, 0, 39, 2}, 30},
@@ -563,7 +568,9 @@ private:
         const std::string name = k.name, unit = k.unit;
         if (name == "Decay" && unit == "rmx") return fmt("%.0f ms", (v + 2) * 25.0);
         if (name == "Decay") return fmt("%g s", decay_shown(p, v));
-        if (p == 3 || p == 4) {   // Stereo Room and Gated Reverb share these displays (their ROMs' handlers)
+        if (p == 7 && name == "Pre-delay") return fmt("%.0f ms", 2.0 * v);   // Generic: 2 ms steps (the manual)
+        if (p == 7 && name == "Room size") return fmt("%.0f", v + 1.0);       // 1-10 (the manual)
+        if (p == 3 || p == 4 || p == 7) {   // Stereo Room, Gated and Generic share these displays (their ROMs' handlers)
             if (name == "Pre-delay") return fmt("%.0f ms", v + 1);
             if (name == "Low factor" || name == "High factor") return fmt("%+.0f", v - 8);
             if (name == "Low rolloff") return fmt("%.0f Hz", 50.0 + 50.0 * v);
@@ -647,7 +654,8 @@ private:
     static std::string status(int p) {
         switch (p) {
         case 3: return "Room size is left out: it is in the ROM's table but its value is never read, and the manual lists no such control for this program.";
-        case 4: return "The gate follows the ROM's own loop; how fast it steps and its level scale are assumed (no recording of the unit's gate exists). Decay stops at 4.0 s: longer steps run away in this model.";
+        case 4: return "The gate follows the ROM's own loop; how fast it steps and its level scale are assumed (no recording of the unit's gate exists).";
+        case 7: return "No recording of this program exists to compare with; it runs the ROM's handlers. Decay labels read from its table.";
         case 6: return "Feedback stays at zero, and the last tap starts at 300 ms (shorter settings misbehave in this model).";
         default: return "";
         }

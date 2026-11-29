@@ -49,3 +49,5 @@ there), and copied:
   attack, release knobs; the ROM's ranges; decay to step 23;
 - RMX Simulation +: the ROM's mono ranges and a Program knob (REVERSE, NONLIN, NATURAL);
 - Multi Tap Delay: taps, last tap, envelope, spacing and the two pre-delays as knobs.
+- then: Gated Reverb's decay (a handler segment ended one statement early), three Stereo Room
+  segment ends, Generic Reverb (an unrun handler, and XPROD rows scaled 128x too hard).

@@ -14,8 +14,7 @@ namespace sp {
 // Program table. Knob meanings come from the ROM's display strings and the notes; the base
 // parameter sets are the ones the IR-pack comparisons used (tools/scoreboard9.py).
 // Decay ranges are the ROM's own step counts (the `n fb 1e` call ahead of each decay handler); what each
-// step shows on the unit is in tools/decay_display.py (note 2026-11-29-1932). Gated Reverb has 32 steps
-// but stays at 0..20 here: above that the model rings on.
+// step shows on the unit is in tools/decay_display.py (note 2026-11-29-1932).
 // ===========================================================================================
 static const char* SMP = "samples";   // shown as ms at the machine rate
 static const char* MS = "ms";         // one step = 40 samples (~1 ms)
@@ -40,9 +39,11 @@ const std::vector<ProgramDef>& programs() {
          false, false, {}, "IR pack: corr 0.82-0.96", {}},
         {"Stereo Room", "Stereo Room.bin", 0, Kind::Segments,
          {{0xd3, 0xde}, {0xfe, 0x104}, {0x15c, 0x1af}, {0x1af, 0x21c}, {0x237, 0x2b9}, {0x347, 0x38c},
-          {0x3f7, 0x475}, {0x4e3, 0x4fa}, {0x53f, 0x583}, {0x5cb, 0x6a1}},
+          {0x3f7, 0x476}, {0x4e3, 0x4fd}, {0x53f, 0x583}, {0x5cb, 0x6a2}},
          {{0, 13}, {1, 9}, {2, 4}, {3, 24}, {4, 4}, {5, 4}, {6, 4}, {7, 8}, {8, 2}, {9, 0}},
          {8, 10, 12, 22, 24, 26},
+         // segments end after their last statement's store (0x476, 0x4fd, 0x6a2; they stopped 1-3 bytes
+         // short and left bytecode words 0x2a, 0x3c and 0x7d at their ROM values; IR score unchanged, note 2026-11-29-2230)
          // ranges: the ROM's own step counts (`n fb 1e`), which the manual's table agrees with (note 2026-11-29-2008)
          {{"Decay", 0, -1, 0, 33, 13, ""}, {"Position", 1, -1, 0, 13, 9, ""}, {"Room size", 2, -1, 0, 7, 4, ""},
           {"Pre-delay", 3, -1, 0, 249, 24, MS}, {"Low factor", 4, -1, 0, 12, 4, ""}, {"Low rolloff", 5, -1, 0, 9, 4, ""},
@@ -50,14 +51,15 @@ const std::vector<ProgramDef>& programs() {
           {"Mono input", 9, -1, 0, 1, 0, ""}},
          false, false, {}, "IR pack: corr 0.73-0.93 (room size is vestigial in this ROM: its handler's value is never read)", {}},
         {"Gated Reverb", "Gated Reverb.bin", 0, Kind::Segments,
-         {{0x41f, 0x425}, {0x6b8, 0x6ef}, {0x48d, 0x4aa}, {0x4aa, 0x517}, {0x532, 0x5b5}},
+         // 0x532 runs to 0x5be: its last statement (0x5b0) sets word 78's k, the right channel's twin of
+         // word 59; stopping at 0x5b5 left it at the ROM default and the loop gain went over 1 above step 23
+         {{0x41f, 0x425}, {0x6b8, 0x6ef}, {0x48d, 0x4aa}, {0x4aa, 0x517}, {0x532, 0x5be}},
          {{0, 0}, {1, 50}, {2, 50}, {3, 16}, {4, 1}, {5, 4}, {6, 4}, {7, 4}, {8, 8}, {9, 0}},
          {8, 10},
-         // ranges: the ROM's step counts (`n fb 1e`), except decay (32 steps, 0.2-9.9 s): above step 23
-         // (4.0 s, the factory default) this model rings on (note 2026-11-29-2230). Threshold, attack and
+         // ranges: the ROM's step counts (`n fb 1e`); decay 32 steps, 0.2-9.9 s. Threshold, attack and
          // release defaults are the program sheet's (50, 75, 50).
          {{"Threshold", 0, -1, 0, 99, 50, ""}, {"Gate attack", 1, -1, 0, 99, 75, ""}, {"Gate release", 2, -1, 0, 99, 50, ""},
-          {"Decay", 3, -1, 0, 23, 16, ""}, {"Pre-delay", 4, -1, 0, 249, 1, MS}, {"Low factor", 5, -1, 0, 12, 4, ""},
+          {"Decay", 3, -1, 0, 31, 16, ""}, {"Pre-delay", 4, -1, 0, 249, 1, MS}, {"Low factor", 5, -1, 0, 12, 4, ""},
           {"Low rolloff", 6, -1, 0, 9, 4, ""}, {"High factor", 7, -1, 0, 8, 4, ""}, {"High rolloff", 8, -1, 0, 14, 8, ""}},
          // the program sheet says MONO input, but this model reads both converters (the Long Hall match runs so)
          false, false, {}, "IR pack (Long Hall): corr 0.87-0.92; gate from the ROM's host loop (tick and level scale assumed)",
@@ -79,6 +81,15 @@ const std::vector<ProgramDef>& programs() {
          {{"Taps", 0, -1, 0, 24, 14, ""}, {"Last tap", 1, -1, 58, 238, 198, ""}, {"Envelope", 2, -1, 0, 5, 0, ""},
           {"Spacing", 3, -1, 0, 10, 8, ""}, {"Pre-delay 1", 6, -1, 0, 40, 0, ""}, {"Pre-delay 2", 7, -1, 0, 40, 0, ""}},
          false, true, {}, "IR pack: 13 of 15 taps per channel; feedback fixed at zero", {}},
+        // Program 4 of its ROM (microcode 0xc4f). Ranges: the ROM's `n fb 1e` step counts; defaults: the
+        // ROM's parameter table. Decay shows 0.1-10 s (table 1,2,3,4,6,8,10,15,20,...,100 / 10); pre-delay
+        // 2 ms steps (V10 = 80 p + 1); size shown p+1; low factor p-8 (the handler clamps it, min(V30, p));
+        // low rolloff 50(p+1) Hz; high factor p-8; high rolloff (p+2)/2 kHz.
+        {"Generic Reverb", "Generic Reverb General Programs.bin", 4, Kind::Generic, {}, {}, {},
+         {{"Decay", 0, -1, 0, 16, 8, ""}, {"Position", 1, -1, 0, 13, 5, ""}, {"Room size", 2, -1, 0, 9, 4, ""},
+          {"Pre-delay", 3, -1, 0, 50, 0, ""}, {"Low factor", 4, -1, 0, 12, 4, ""}, {"Low rolloff", 5, -1, 0, 9, 5, ""},
+          {"High factor", 6, -1, 0, 8, 2, ""}, {"High rolloff", 7, -1, 0, 14, 14, ""}},
+         false, false, {}, "no IR in the pack; Schroeder reverb, RT60 runs ~0.6x the shown decay at long settings", {}},
     };
     return P;
 }
@@ -375,8 +386,9 @@ bool program_words(const Rom& rom, const ProgramDef& def, const std::vector<int>
         vm.V[10] = vm.P[3] * 80 + 1;
         vm.halt_ret = true;
         int end = pc.off + 2 + (int)pc.body.size() - 1;
-        run_seg(vm, 0x827, end);
-        run_seg(vm, 0x9f7, end);
+        run_seg(vm, 0x827, end);            // DECAY / ROOM SIZE / PRE-DELAY chain, ends in LOW FACTOR / ROLLOFF
+        run_seg(vm, 0xb31, end);            // HIGH FACTOR / HIGH ROLLOFF: the comb filters' k words (zero in ROM)
+        run_seg(vm, 0x9f7, end);            // ROOM POSITION
         vm.halt_ret = false;
         for (int j : {62, 76}) { W[j][2] = 0x7f; W[j][3] = 0xff; }
         break;
@@ -602,7 +614,8 @@ void Machine::process(const float* inL, const float* inR, float* outL, float* ou
         bool pL = false, pR = false;
         for (int s = 0; s < n; s++) {
             int j8 = s - ps; if (j8 < 0) j8 += n;
-            int64_t P = (int64_t(X[j8]) * (L_.xr[j8] ? XV[j8] : k_[j8])) >> 15;
+            // XPROD: the latched bus value (1.0 = 2^22) takes the Q15 coefficient's place
+            int64_t P = (int64_t(X[j8]) * (L_.xr[j8] ? (XV[j8] >> 7) : k_[j8])) >> 15;
             int sm1 = s ? s - 1 : n - 1;
             int o = L_.op[sm1];
             int Ti = L_.rb[s];

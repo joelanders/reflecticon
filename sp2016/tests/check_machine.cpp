@@ -192,9 +192,11 @@ int main(int argc, char** argv) {
             at(1, {{"plateDecay", 11}}, "Plate 10 s"),
             at(2, {{"hdPlateDecay", 16}}, "Hi Density Plate 50 s"),   // 100 s rings past the 60 s tail (shared/README.md, Tails)
             at(3, {{"stRoomDecay", 33}, {"stRoomPredelay", 249}}, "Stereo Room 30 s, pre-delay 250 ms"),
-            at(4, {{"gatedDecay", 23}, {"gatedThreshold", 0}, {"gatedPredelay", 249}}, "Gated Reverb 4 s, gate open, pre-delay 250 ms"),
+            at(4, {{"gatedDecay", 31}, {"gatedThreshold", 0}, {"gatedPredelay", 249}}, "Gated Reverb 9.9 s, gate open, pre-delay 250 ms"),
             at(5, {{"rmxDecay", 28}, {"rmxPredelay", 31200}}, "RMX 750 ms, pre-delay 800 ms"),
             at(6, {{"multiTapLastTap", 238}, {"multiTapPredelay1", 40}, {"multiTapPredelay2", 40}}, "Multi Tap 1200 ms, pre-delays 200 ms"),
+            at(7, {{"genericDecay", 16}, {"genericLowFactor", 12}, {"genericHighFactor", 8}, {"genericRoomSize", 9}, {"genericPredelay", 50}},
+               "Generic 10 s, flat-to-boosted EQ, size 10, pre-delay 100 ms"),
         };
         spec.tail_settle = 0.2;
         {   // both MIX faders at DRY: the input, delayed only by the latency
