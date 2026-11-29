@@ -218,7 +218,7 @@ int main(int argc, char** argv) {
     std::printf("   the tail the plugin reports, against the ring of each factory program\n");
     {
         // a 0.2 s noise burst through the machine, then the time for the output to fall 50 dB (the
-        // model's own floor is not far below that); the machine's tail_seconds() has to cover it
+        // model's own floor is not far below that); the tail the host is told has to cover it
         std::string err;
         auto probe = t.boot(roms, "", &err);
         int covered = 0, n = 0;
@@ -229,7 +229,7 @@ int main(int argc, char** argv) {
             std::vector<float> pv(t.info.params.size());   // a preset gives the panel's parameters: the rest at their defaults
             for (size_t i = 0; i < pv.size(); i++) pv[i] = i < pr.values.size() ? pr.values[i] : t.info.params[i].def;
             m->set_params(pv);
-            const double tail = m->tail_seconds();
+            const double tail = m->tail_seconds() >= 0 ? m->tail_seconds() : t.info.tail_seconds;
             std::mt19937 rng(1);
             std::normal_distribution<float> nd(0, 0.2f);
             std::vector<float> in(480), l(480), r(480);
@@ -256,8 +256,8 @@ int main(int argc, char** argv) {
         const double plain = probe->tail_seconds();
         v[Freeze] = 1.0f;
         probe->set_params(v);
-        check(plain > 2 && plain < 5 && std::isinf(probe->tail_seconds()), "the default 2 s program: tail " + std::to_string(plain) +
-                                                                               " s; frozen: for good");
+        check(plain < 0 && std::isinf(probe->tail_seconds()), "not frozen: the fixed tail (" + std::to_string(int(t.info.tail_seconds)) +
+                                                                  " s); frozen: for good");
     }
 
     std::printf("3. an impulse through the host at 48 kHz\n");
