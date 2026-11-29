@@ -523,10 +523,11 @@ public:
         }
         Ctl c;
         if (ctls_.take(c)) {
+            // the settings the machine boots with (a session's, a preset's) are not a room change;
             // with the COP panel a room-size key fires Kill (below); a room change from the host mutes as
             // the unit's would have, for Kill's 0.45 s
             const long room_mute = long((c.cop ? kKillSeconds : kMuteSeconds) * qrs::FS4);
-            if (c.s.room != cur_.s.room) mute_left_ = std::max(mute_left_, room_mute);
+            if (c.s.room != cur_.s.room && !first_ctl_) mute_left_ = std::max(mute_left_, room_mute);
             if (c.mute_serial != cur_.mute_serial || c.recall_serial != cur_.recall_serial) {
                 unit_->clear();
                 mute_left_ = long(kMuteSeconds * qrs::FS4);
@@ -537,6 +538,7 @@ public:
             }
             unit_->set(c.s);
             cur_ = c;
+            first_ctl_ = false;
         }
         qrs::Unit* u = unit_.get();
         const Ctl& k = cur_;
@@ -815,6 +817,7 @@ private:
     kit::Mailbox<Ctl> ctls_;
     Ctl ctl_, cur_;            // control thread / audio thread
     long mute_left_ = 0;       // audio thread: samples (80 kHz) of muted output left
+    bool first_ctl_ = true;    // audio thread: no settings taken yet
     std::vector<float> v_;
     std::string rom_note_;
     uint32_t mute_serial_ = 0;

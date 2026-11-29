@@ -246,6 +246,15 @@ int main(int argc, char** argv) {
               "freeze holds: 1.0-1.5 s vs 2.5-3.0 s " + std::to_string(10 * std::log10(e2 / e1)) + " dB");
         check(energy(f.l, 3.1, 4.0) < 1e-9 * e1, "mute clears the memory (and the output stays silent)");
     }
+    {   // a session saved in another room than the default: the settings a machine boots with are not a
+        // room change, so nothing is muted (an offline bounce starts at its first sample)
+        kit_test::Params pd(t.info), p5(t.info);
+        p5.v[Room].store(5.0f);
+        auto d = impulse(t, roms, pd, 0.5), s = impulse(t, roms, p5, 0.5);
+        const double ed = energy(d.l, 0.0, 0.4) + energy(d.r, 0.0, 0.4), es = energy(s.l, 0.0, 0.4) + energy(s.r, 0.0, 0.4);
+        check(ed > 0 && es > 1e-3 * ed, "booted at 10^5 m3: the first 0.4 s are heard (" +
+                                            std::to_string(10 * std::log10(std::max(es, 1e-30) / ed)) + " dB re the default room)");
+    }
 
     std::printf("4. the hardware panel\n");
     fails += kit_test::run_panel_layout_checks(t, roms);
