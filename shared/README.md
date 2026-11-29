@@ -1,6 +1,6 @@
 # Shared code
 
-The plugin and web framework every machine folder (`rmx16/`, `dmx1580/`, `dn780/`, `sg323/`) is
+The plugin and web framework every machine folder (`rmx16/`, `dmx1580/`, `dn780/`, `sg323/`, `sp2016/`) is
 built on. Imported 2026-11-20 from the private gear-plugins repo, where it was
 `shared/plugin-kit/`; the code still calls itself the kit (`kit::`, `kit_*.cpp`,
 `add_machine_plugin`). Their plugin names and codes are listed in the top-level README. The 224's own plugin (`224/juce-plugin/`) is not built on this yet.
@@ -72,6 +72,7 @@ build/dn780/dn780_check_machine <folder with the v2.2 EPROM image>
 build/rmx16/rmx16_check_machine <folder with R316 and IC1-IC4 of v3.2>
 build/dmx1580/dmx1580_check_machine <folder with DMX23-3 and DMX-10-SHL-406-1/2/3>
 build/sg323/sg323_check_machine <folder with the 0803-0808 PROM images, binary>
+build/sp2016/sp2016_check_machine <folder with the six 4 KB program ROM dumps>
 ```
 
 ## Checks on a pull request
@@ -104,6 +105,7 @@ kept in the browser). See `web/README.md`.
 | RMX16 (v3.2 firmware) | plugin builds; kit checks, typed-settings checks on all 17 programs and pluginval (strictness 10) pass. The whole machine runs live (32x real time); settings are typed on its keys and read back from its display. Hardware panel (2026-11-18): a vector front panel whose keys, pots and power switch go straight to the firmware, with what they set adopted as parameters; stores live in the battery RAM, saved with the session. Not yet: ECHO's B side, the input/output level stage and o/flo LEDs; the plugin's name and the output labelling (A/B) are open |
 | DMX 15-80 (DMX23-3 + SHL-406 extender) | plugin builds; kit checks, typed-settings checks (delay and pitch per channel, clamps, RAM fits, one pitch board), delays heard at the typed times and pluginval (strictness 10) pass. The core matches the DMX project's engine byte for byte. The whole machine runs live (8-11x real time); delay and pitch are typed on its keypad and read back from its display; the knobs and switches apply directly (regen as the drawn F/B GAIN and F/B FILTER pots, 2026-11-18); a machine-option change builds a new machine with the settings typed in. Hardware panel (2026-11-18): a vector front panel whose keypad and nudge keys go straight to the firmware (delay/pitch typed there are adopted as parameters), knobs and switches bound to the parameters, h/room LEDs from the output level. Not yet: stores saved with the session, loop mode, power/reset; the plugin's name is open |
 | StarGate 323 (PROMs 0803-0808) | plugin builds; kit checks, readout checks (all 16 predelay times from the PROMs), an impulse heard at the set predelay and pluginval (strictness 10) pass. The core is the StarGate project's C++ port of its Python model, byte for byte with the same float flags. Runs at 192 kHz inside (45x real time). Panel labels and order, with Input mute (2026-11-18). Not yet: clock drift and source level are not modelled; the plugin's name is open |
+| SP2016 (six program ROMs) | plugin builds; kit checks, readout checks (decay as the unit's display shows it, pre-delay in ms), an impulse heard in every program, pre-delay moving the reverb by the set time, live knob changes without allocation, and pluginval (strictness 10) pass. The core is the SP2016 project's C++ port of its Python model, bit for bit; each knob change re-runs the program's own ROM handlers on the control thread and hands the result to the audio thread. Runs at 39,051 Hz inside (30x real time). Programs: Room, Plate, Hi Density Plate, Stereo Room, Gated Reverb (gate held open), RMX Simulation + (REVERSE only), Multi Tap Delay (fixed settings). Not yet: Stereo Room's room size has no effect; one parameter list for all programs (the others' knobs read blank); no hardware panel; all six ROMs are needed |
 
 Planned: the others (the two Ursa Majors next).
 
@@ -139,6 +141,7 @@ What the fixed figures do not cover, and what is not known:
 | QRS | 60 s; FREEZE endless | The factory programs ring 46 s at most (Large dome). REVERB TIME goes to 100 s in the largest room, which 60 s does not cover. Open: the rooms ring up to about 27 % longer than their REVERB TIME labels, with a slower second slope in the large rooms. The ROM's gain table is built for the labelled times (20 steps per decade), so the cause is not known; the project's notes have the real-unit clips matching the model's decays, which suggests the unit does it too. |
 | DN780 | 20 s | Every program on its longest settings rings 18.2 s at most. |
 | StarGate 323 | 10 s | Every room on its longest decay rings 7.8 s at most. |
+| SP2016 | 60 s | Every program's every decay step rings 32 s at most (Hi Density Plate at 50 s), except Hi Density Plate at 100 s, which decays over about 100 s until the fixed-point loop's noise stops it, 41 dB down, at 47 s. The rings follow the decay the unit's display shows. |
 | SST-282 | 10 s | Full feedback with the longest echo rings 8.5 s. |
 
 An alternative considered and not built: each machine timing its own ring on an impulse whenever a
