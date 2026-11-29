@@ -8,6 +8,7 @@ I've since added five more early reverbs and delay units:
 * Klark Teknik DN780
 * Ursa Major StarGate 323
 * Quantec QRS
+* Ursa Major Space Station SST-282
 
 The Lexicon 224 has a web demo (you still need to supply the ROMs): https://joelanders.github.io/reflecticon/
 
@@ -46,13 +47,13 @@ The plugin:
   isa-level-cpp        The fast version
   schematics
   web-demo
-rmx16/  dmx1580/  dn780/  sg323/  qrs/
+rmx16/  dmx1580/  dn780/  sg323/  qrs/  sst282/
   core/         the emulator
   plugin/       the plugin's machine definition and front panel
   tests/        check_machine: the machine against its ROMs
 shared/         code the machines above share: the plugin framework (JUCE), ROM recognition,
                 threading, the hardware-panel API, host checks
-web/            one web page for rmx16, dmx1580, dn780, sg323 and qrs
+web/            one web page for rmx16, dmx1580, dn780, sg323, qrs and sst282
 notes/          notes that span machines
 ```
 
