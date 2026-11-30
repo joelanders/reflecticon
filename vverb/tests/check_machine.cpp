@@ -9,12 +9,16 @@
 //   4. the kit's checks every machine runs (shared/tests/host_checks.hpp run_standard_checks);
 //   5. the front panel: the LCD and LEDs the firmware drives, keys and encoders into its panel
 //      chain, a memory chosen on the panel offered back to the host;
-//   6. CPU use at 48 and 96 kHz, translated and interpreted.
+//   6. skipping the ARM's waiting loops (vv_system.cpp run_until) against running every step: the
+//      same outputs, link words, LEDs, LCD, MIDI out, ARM state and RAM through power-on, loads,
+//      MIDI and panel use;
+//   7. CPU use at 48 and 96 kHz, translated and interpreted.
 // --quick leaves out 4.
 #define KIT_COUNT_ALLOCATIONS
 #include "../plugin/vverb_machine.hpp"
 #include "../plugin/vverb_panel.hpp"
 #include "../../shared/tests/host_checks.hpp"
+#include "../core/vverb_unit.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -314,7 +318,88 @@ int main(int argc, char** argv) {
         check(mm->readouts().status.empty(), "the DSP kept running");
     }
 
-    std::printf("6. CPU use (one thread, process() only, 10 s of noise, 512-sample blocks)\n");
+    std::printf("6. skipping the ARM's waiting loops changes nothing\n");
+    {
+        using vverb::Unit;
+        const auto& flash = roms.bytes(0);
+        Unit a, b;   // a skips, b runs every step
+        b.sys.set_skip_idle(false);
+        std::string err;
+        const bool up = a.power_on(flash, true, &err) && b.power_on(flash, true, &err);
+        check(up, "both units power on" + (up ? std::string() : ": " + err));
+        auto same = [](Unit& x, Unit& y, bool full) {
+            if (x.sys.now() != y.sys.now() || x.sys.link_words != y.sys.link_words || x.board.out_n != y.board.out_n ||
+                x.board.spi_tx_count != y.board.spi_tx_count || x.sys.glue.leds != y.sys.glue.leds ||
+                x.sys.lcd.writes != y.sys.lcd.writes || x.sys.uart_tx != y.sys.uart_tx)
+                return false;
+            for (size_t i = 0; i < x.board.out_n; i++)
+                if (x.board.out_a[i] != y.board.out_a[i] || x.board.out_b[i] != y.board.out_b[i]) return false;
+            if (!full) return true;
+            vv_arm7_state sx, sy;
+            vv_arm7_get_state(x.sys.cpu(), &sx);
+            vv_arm7_get_state(y.sys.cpu(), &sy);
+            return !std::memcmp(&sx, &sy, sizeof sx) && vv_arm7_icycles(x.sys.cpu()) == vv_arm7_icycles(y.sys.cpu()) &&
+                   x.sys.sdram == y.sys.sdram && x.sys.sram == y.sys.sram && !std::memcmp(&x.sys.lcd, &y.sys.lcd, sizeof x.sys.lcd) &&
+                   x.sys.log == y.sys.log;
+        };
+        long blocks = 0, differ = 0;
+        uint32_t seed = 1;
+        auto run2 = [&](double sec) {
+            const int fpb = a.frames_per_block();
+            for (int k = 0, n = int(sec * a.rate_hz() / fpb); k < n; k++) {
+                a.board.in_n = b.board.in_n = size_t(fpb);
+                for (int i = 0; i < fpb; i++) {
+                    seed = seed * 1664525u + 1013904223u;
+                    const uint32_t l = seed & 0xFFFFFF00u;
+                    seed = seed * 1664525u + 1013904223u;
+                    a.board.in_a[size_t(i)] = b.board.in_a[size_t(i)] = {l, seed & 0xFFFFFF00u};
+                }
+                a.board.in_pos = a.board.out_n = b.board.in_pos = b.board.out_n = 0;
+                a.run_block();
+                b.run_block();
+                blocks++;
+                if (!same(a, b, k % 512 == 0)) differ++;
+            }
+        };
+        auto both = [&](auto f) { f(a), f(b); };
+        if (up) {
+            const bool boot_same = same(a, b, true);
+            const uint64_t s0 = a.sys.skipped_steps, t0 = a.sys.now();
+            run2(2);
+            const double idle = 100.0 * double(a.sys.skipped_steps - s0) / double(a.sys.now() - t0);
+            both([](Unit& u) { u.program(0, 160); });
+            run2(3);
+            both([](Unit& u) { u.program(1, 9); });
+            run2(3);
+            const uint8_t pc[] = {0xB0, 0, 0, 0xC0, 41};
+            both([&](Unit& u) { u.midi(pc, sizeof pc); });
+            run2(3);
+            auto tap = [&](int key) {
+                both([&](Unit& u) { u.key(key, true); });
+                run2(0.1);
+                both([&](Unit& u) { u.key(key, false); });
+                run2(0.5);
+            };
+            tap(vverbplug::KeyEngineB);
+            both([](Unit& u) { u.turn(0, 3); });
+            run2(0.5);
+            tap(vverbplug::KeyOk);
+            run2(2);
+            tap(vverbplug::KeyEdit);
+            both([](Unit& u) { u.turn(4, 5); });
+            run2(1);
+            both([](Unit& u) { u.turn(4, -7); });
+            run2(1);
+            check(boot_same, "after power-on: the same ARM state, RAM, LCD and link words");
+            check(differ == 0 && same(a, b, true),
+                  "loads A 160 and B 9, a MIDI program change, ENGINE B, PRESET + 3, OK, EDIT, EDIT A turned: " +
+                      std::to_string(blocks) + " DSP blocks, " + std::to_string(differ) + " differing");
+            std::printf("       skipped %.0f %% of the ARM's steps with the unit idle, %.0f %% overall\n", idle,
+                        100.0 * double(a.sys.skipped_steps) / double(a.sys.now()));
+        }
+    }
+
+    std::printf("7. CPU use (one thread, process() only, 10 s of noise, 512-sample blocks)\n");
     for (int rate : {48000, 96000})
         for (int interp = 0; interp < 2; interp++) {
             auto v = defaults(t);

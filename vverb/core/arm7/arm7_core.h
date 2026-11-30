@@ -47,6 +47,18 @@ uint64_t vv_arm7_run(vv_arm7 *c, uint64_t n, const volatile int *irq_line, uint3
                      const volatile int *stop_flag);
 /* is the core at an instruction boundary with a full pipeline (no pending refill / block op)? */
 int vv_arm7_settled(vv_arm7 *c);
+/* The core state that decides what it does next: the register file, the pipeline and a phased
+ * operation in progress. Equal states with equal memory and devices give equal futures. Left out:
+ * what the core only counts or records for a debugger (i_cycles, its branch and SWI rings). */
+typedef struct vv_arm7_state {
+	uint32_t r[37];
+	uint32_t prefetch_pc, prefetch_opcode[5], phased_opcode, phased_op_id, phase, block[6];
+	uint32_t seq, wfi;
+} vv_arm7_state;
+void vv_arm7_get_state(vv_arm7 *c, vv_arm7_state *s);
+/* the core's i-cycle count (counted, not used here); advanced when the system skips steps */
+uint32_t vv_arm7_icycles(vv_arm7 *c);
+void vv_arm7_add_icycles(vv_arm7 *c, uint32_t n);
 /* disassemble one instruction (core's own disassembler; for traces) */
 void vv_arm7_disasm(vv_arm7 *c, uint32_t addr, char *out, int n);
 

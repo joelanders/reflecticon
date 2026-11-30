@@ -57,6 +57,7 @@ System::~System() { vv_arm7_free(core); }
 
 void System::note(const char *fmt, ...) {
 	if (log.size() >= 200) return;
+	if (pr.on) pr.bad = true;
 	char buf[256];
 	va_list ap;
 	va_start(ap, fmt);
@@ -123,17 +124,17 @@ uint8_t System::b_r8(void *ud, uint32_t a) {
 }
 void System::b_w32(void *ud, uint32_t a, uint32_t v) {
 	System *s = (System *)ud;
-	if (uint8_t *p = s->ram_ptr(a, 4)) { memcpy(p, &v, 4); return; }
+	if (uint8_t *p = s->ram_ptr(a, 4)) { if (s->pr.on) s->pr_write(a, p, 4); memcpy(p, &v, 4); return; }
 	s->io_write(a, v, 4);
 }
 void System::b_w16(void *ud, uint32_t a, uint16_t v) {
 	System *s = (System *)ud;
-	if (uint8_t *p = s->ram_ptr(a, 2)) { memcpy(p, &v, 2); return; }
+	if (uint8_t *p = s->ram_ptr(a, 2)) { if (s->pr.on) s->pr_write(a, p, 2); memcpy(p, &v, 2); return; }
 	s->io_write(a, v, 2);
 }
 void System::b_w8(void *ud, uint32_t a, uint8_t v) {
 	System *s = (System *)ud;
-	if (uint8_t *p = s->ram_ptr(a, 1)) { *p = v; return; }
+	if (uint8_t *p = s->ram_ptr(a, 1)) { if (s->pr.on) s->pr_write(a, p, 1); *p = v; return; }
 	s->io_write(a, v, 1);
 }
 
@@ -192,16 +193,20 @@ bool System::midi_in(const uint8_t *bytes, size_t n) {
 }
 
 // ------------------------------------------------------------------------ events
-void System::events() {
+// returns whether anything happened (an event can change what the core does next)
+bool System::events() {
+	bool any = false;
 	if (t >= timer0.next) {
 		timer0.pending = true;
 		uint64_t period = (uint64_t)(timer0.load + 1) * cfg.steps_per_timer_count;
 		timer0.next += period ? period : 1;
 		update_irq();
+		any = true;
 	}
 	while (t >= glue.dsp_next) {
 		glue.dsp_flag = !glue.dsp_flag;
 		glue.dsp_next += cfg.dsp_flag_half_period;
+		any = true;
 	}
 	if (!uart0.rx_wire.empty() && t >= uart0.next_rx) {
 		if (uart0.rx.size() < 16) uart0.rx.push_back(uart0.rx_wire.front());
@@ -209,20 +214,108 @@ void System::events() {
 		uart0.rx_wire.pop_front();
 		uart0.next_rx = t + steps_per_rx_byte;
 		update_irq();
+		any = true;
 	}
+	return any;
+}
+
+// The run loop calls events() every cfg.chunk steps from the start of the call; the core runs in
+// between. Skipping (cfg.skip_idle): much of the firmware's time goes to loops that only wait for
+// an interrupt or for the DSP flag. Such a loop is found as it runs, with nothing known about the
+// firmware: from a state s0 at pc0 the core runs on, and each time it is at pc0 again its state is
+// compared with s0. Equal, with every RAM byte written meanwhile back at its old value and no I/O
+// written, nothing time-dependent or side-effecting read and no event in between, the period P is
+// pure: the core would repeat it until an event changes something. So the run jumps whole periods,
+// up to the call's end or the first chunk boundary where events() would act, and runs the rest as
+// usual; the core's state, RAM and devices are then those of running every step (the core's i-cycle
+// counter is advanced too; its debugger rings are not kept). check_machine compares runs with and
+// without skipping.
+static constexpr uint64_t PROBE_MAX = 4096;   // steps a probe may follow the core
+static constexpr int PROBE_COOL = 4;          // chunk boundaries without a probe after one fails
+
+void System::pr_write(uint32_t a, const uint8_t *p, int n) {
+	if (pr.bad) return;
+	for (int i = 0; i < n; i++) {
+		bool seen = false;
+		for (int k = 0; k < pr.n && !seen; k++) seen = pr.addr[k] == a + i;
+		if (seen) continue;
+		if (pr.n == 64) { pr.bad = true; return; }
+		pr.addr[pr.n] = a + i, pr.old[pr.n] = p[i], pr.n++;
+	}
+}
+bool System::pr_restored() const {
+	for (int k = 0; k < pr.n; k++) {
+		const uint8_t *p = const_cast<System *>(this)->ram_ptr(pr.addr[k], 1);
+		if (!p || *p != pr.old[k]) return false;
+	}
+	return true;
+}
+void System::pr_check(uint64_t start, uint64_t end) {
+	if (pr.bad) { pr.on = false, pr.cool = PROBE_COOL; return; }
+	vv_arm7_state s;
+	vv_arm7_get_state(core, &s);
+	if (memcmp(&s, &pr.s0, sizeof s) != 0 || !pr_restored()) return;
+	const uint64_t P = t - pr.t0;
+	const uint32_t di = vv_arm7_icycles(core) - pr.ic0;
+	uint64_t ev = timer0.next < glue.dsp_next ? timer0.next : glue.dsp_next;
+	if (!uart0.rx_wire.empty() && uart0.next_rx < ev) ev = uart0.next_rx;
+	uint64_t lim = end;
+	if (ev < end) {   // the first chunk boundary at or after the event
+		const uint64_t c = cfg.chunk;
+		const uint64_t g = ev <= start ? start : start + (ev - start + c - 1) / c * c;
+		if (g < lim) lim = g;
+	}
+	if (lim > t) {
+		const uint64_t k = (lim - t) / P;
+		t += k * P;
+		skipped_steps += k * P;
+		vv_arm7_add_icycles(core, (uint32_t)(k * di));
+	}
+	pr.on = false, pr.cool = 0;
 }
 
 bool System::run_until(uint32_t stop_pc, uint64_t max_steps) {
-	uint64_t end = t + max_steps;
+	const uint64_t start = t, end = t + max_steps, c = cfg.chunk;
+	const bool skip = cfg.skip_idle && stop_pc == 1;
+	uint64_t last_ev = ~0ull;
 	stop_req = 0;
+	pr.on = false;
 	while (t < end) {
-		events();
-		uint64_t n = end - t;
-		if (n > cfg.chunk) n = cfg.chunk;
-		uint64_t done = vv_arm7_run(core, n, &irq_line, stop_pc, &stop_req);
+		if ((t - start) % c == 0 && t != last_ev) {
+			last_ev = t;
+			if (events()) pr.on = false;
+			if (pr.cool > 0) pr.cool--;
+			else if (skip && !pr.on && vv_arm7_settled(core)) {
+				pr.on = true, pr.bad = false, pr.n = 0;
+				vv_arm7_get_state(core, &pr.s0);
+				pr.pc0 = pr.s0.r[15], pr.t0 = t, pr.ic0 = vv_arm7_icycles(core);
+			}
+		}
+		uint64_t g = start + ((t - start) / c + 1) * c;
+		if (g > end) g = end;
+		const uint64_t n = g - t;
+		if (!pr.on) {
+			const uint64_t done = vv_arm7_run(core, n, &irq_line, stop_pc, &stop_req);
+			t += done;
+			if (done < n) return !stop_req || vv_arm7_reg(core, 15) == stop_pc;
+			continue;
+		}
+		// probing: step off pc0, then run until the core is at pc0 again
+		const uint64_t m = t == pr.t0 ? 1 : n;
+		const uint64_t done = vv_arm7_run(core, m, &irq_line, t == pr.t0 ? 1 : pr.pc0, &stop_req);
 		t += done;
-		if (done < n) return !stop_req || vv_arm7_reg(core, 15) == stop_pc;
+		if (stop_req) { pr.on = false; return false; }
+		if (pr.bad) { pr.on = false, pr.cool = PROBE_COOL; continue; }
+		if (done == m) continue;
+		pr_check(start, end);
+		if (pr.on && t - pr.t0 > PROBE_MAX) pr.on = false, pr.cool = PROBE_COOL;
+		if (pr.on) {
+			const uint64_t d1 = vv_arm7_run(core, 1, &irq_line, 1, &stop_req);
+			t += d1;
+			if (stop_req) { pr.on = false; return false; }
+		}
 	}
+	pr.on = false;
 	return false;
 }
 
@@ -317,6 +410,7 @@ uint32_t System::io_read(uint32_t a, int size) {
 		case TIMER0_LOAD: return timer0.load;
 		case TIMER0_CONTROL: return timer0.ctrl;
 		case TIMER0_VALUE: {
+			pr.bad = true;   // depends on the time
 			if (timer0.next == ~0ull) return timer0.load;
 			uint64_t left = (timer0.next - t) / cfg.steps_per_timer_count;
 			return (uint32_t)left;
@@ -328,6 +422,7 @@ uint32_t System::io_read(uint32_t a, int size) {
 		case DMA0_CUR_TRANS_CNT: return dma0.cur_cnt;
 		case UART0_CONTROL: return uart0.control;
 		case UART0_RBR:
+			pr.bad = true;   // pops the FIFO
 			if (uart0.lcr & 0x80) return uart0.dll;
 			if (!uart0.rx.empty()) {
 				uint8_t b = uart0.rx.front();
@@ -365,6 +460,7 @@ uint32_t System::io_read(uint32_t a, int size) {
 }
 
 void System::io_write(uint32_t a, uint32_t v, int size) {
+	pr.bad = true;
 	if (a - FLASH_BASE < 0x100000 || (a < 0x100000 && (alias_enable & 2))) {
 		// the bootloader's RAM-or-flash probe writes a word to 0xd0000000; byte commands only
 		if (size != 1) { note("flash write%d %08x=%x ignored", size * 8, a, v); return; }

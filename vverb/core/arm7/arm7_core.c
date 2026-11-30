@@ -2,6 +2,7 @@
  * vendor/skyemu/README.md). Only the ARMv4T (ARM7TDMI) path is used. */
 #include <stdbool.h>
 #include <stdlib.h>
+#include <string.h>
 #include "sb_types.h"
 #include "arm7.h"
 #include "arm7_core.h"
@@ -70,3 +71,20 @@ uint64_t vv_arm7_run(vv_arm7 *c, uint64_t n, const volatile int *irq, uint32_t s
 void vv_arm7_disasm(vv_arm7 *c, uint32_t addr, char *out, int n) {
 	arm9_get_disasm(&c->cpu, addr, out, (size_t)n); /* the core only defines the v5 disassembler; text only */
 }
+
+void vv_arm7_get_state(vv_arm7 *c, vv_arm7_state *s) {
+	const arm7_t *p = &c->cpu;
+	memset(s, 0, sizeof *s);
+	memcpy(s->r, p->registers, sizeof s->r);
+	s->prefetch_pc = p->prefetch_pc;
+	memcpy(s->prefetch_opcode, p->prefetch_opcode, sizeof s->prefetch_opcode);
+	s->phased_opcode = p->phased_opcode;
+	s->phased_op_id = p->phased_op_id;
+	s->phase = p->phase;
+	s->block[0] = p->block.addr, s->block[1] = p->block.r15_off, s->block[2] = p->block.last_bank;
+	s->block[3] = p->block.base_addr, s->block[4] = p->block.cycle, s->block[5] = p->block.num_regs;
+	s->seq = p->next_fetch_sequential;
+	s->wfi = p->wait_for_interrupt;
+}
+uint32_t vv_arm7_icycles(vv_arm7 *c) { return c->cpu.i_cycles; }
+void vv_arm7_add_icycles(vv_arm7 *c, uint32_t n) { c->cpu.i_cycles += n; }

@@ -47,6 +47,7 @@ struct Config {
 	uint32_t steps_per_timer_count = 8;
 	uint32_t dsp_flag_half_period = 333;  // [?] 0x1000101C bit 3 toggles once per DSP block (~20 us)
 	uint32_t chunk = 64;                  // event granularity of the run loop
+	bool skip_idle = true;                // skip whole periods of a pure loop (see run_until)
 };
 
 class System {
@@ -75,6 +76,7 @@ public:
 	// run for n steps (stop_pc disabled)
 	void run(uint64_t n) { run_until(1, n); }
 	volatile int stop_req = 0;
+	void set_skip_idle(bool on) { cfg.skip_idle = on; }
 
 	// ---- host inputs
 	// queued onto the MIDI wire into UART0's receiver, one byte per 320 us; false (nothing queued)
@@ -90,6 +92,7 @@ public:
 	uint32_t cp15_c2 = 0, cp15_c6 = 0;
 	std::function<void(uint32_t a, uint32_t v)> on_glue_write;  // optional tap
 	uint64_t link_words = 0;
+	uint64_t skipped_steps = 0;         // steps skipped in pure loops (Config::skip_idle)
 
 	// ---- A7S state (public for tests)
 	struct {
@@ -157,7 +160,22 @@ private:
 	uint64_t t = 0;
 	volatile int irq_line = 0;
 	void update_irq();
-	void events();
+	bool events();
+	// pure-loop skipping (run_until): a probe follows the core from a state s0 at pc0 while it
+	// records the old value of every RAM byte written; any I/O write, time-dependent or
+	// side-effecting read, or log note spoils it
+	struct Probe {
+		bool on = false, bad = false;
+		int n = 0, cool = 0;
+		uint32_t pc0 = 0, ic0 = 0;
+		uint64_t t0 = 0;
+		vv_arm7_state s0;
+		uint32_t addr[64];
+		uint8_t old[64];
+	} pr;
+	void pr_write(uint32_t a, const uint8_t *p, int n);
+	bool pr_restored() const;
+	void pr_check(uint64_t start, uint64_t end);
 	uint32_t uart_lsr();
 	uint32_t panel_bits();
 	uint32_t raw_status();

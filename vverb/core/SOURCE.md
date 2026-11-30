@@ -7,8 +7,8 @@ built from the firmware's contents stay there.
 
 | Here | There | Changes |
 |---|---|---|
-| `arm7/arm7_core.c/.h` | `model/arm7/` | none |
-| `arm7/vv_system.cpp/.hpp` | `model/arm7/` | fixed-size UART queues (nothing allocates while running); the LCD's two KS0108-style controllers and the LED word on the panel chain, new |
+| `arm7/arm7_core.c/.h` | `model/arm7/` | the core's state and i-cycle count readable, for skipping (below) |
+| `arm7/vv_system.cpp/.hpp` | `model/arm7/` | fixed-size UART queues (nothing allocates while running); the LCD's two KS0108-style controllers and the LED word on the panel chain, new; skipping pure loops, new |
 | `arm7/vendor/skyemu/` | `model/arm7/vendor/skyemu/` | none: SkyEmu's `arm7.h` and `sb_types.h` (MIT), with its `LICENSE`, `README.md` (source, commit) and `SHA256SUMS` |
 | `sharc/sharc*.cpp/.hpp` | `model/sharc/` | fixed audio and SPI buffers; no snapshot or poke loaders; the translator can be switched off while running and falls back to the interpreter without executable memory; decoding allocates nothing once running; A6 below; `sharc_port.hpp` (new): portable fallbacks for MSVC |
 | `sharc/third_party/` | `model/sharc/third_party/` | none: AsmJit 1.21.0 (zlib licence), core and AArch64 only (its `README.md`) |
@@ -27,7 +27,15 @@ Change on the firmware's own MIDI channels into the emulated UART (320 us a byte
 panel's keys and encoders are bits in the firmware's panel chain, the LCD is what it writes to
 its controllers, the LEDs the word it shifts out. Nothing writes the firmware's or the DSP's
 memory. Power-on runs before the plugin plays: the firmware's own loads end at about 6.7 s of unit
-time, then 2 s without a DSP write; 3-4 s on an M2 Pro.
+time, then 2 s without a DSP write; about 2.5 s on an M2 Pro.
+
+Skipping. Most of the ARM's steps go to loops that wait: the firmware's scheduler finding no task
+ready, and waits on the DSP flag. `vv_system.cpp` (`run_until`) finds such a loop while running,
+from nothing but the core: a state that comes back after P steps with RAM as it was, no I/O
+written and nothing time-dependent read. It then jumps whole periods up to the next event (timer,
+MIDI byte, end of the DSP block). The result is the state that running every step gives;
+`check_machine` 6 compares the two through power-on, loads, MIDI and panel use. It skips about 60 %
+of the ARM's steps; the ARM's share of a core went from about 12 % to 4 %.
 
 Tags: [S] from the firmware's code, [D] datasheet, [E] measured, [I] inferred, [?] assumed.
 - A1 ARM speed: 16 steps per us (32 MHz bus from the UART divisor [D]). Only pacing depends on it.
@@ -49,10 +57,10 @@ Tags: [S] from the firmware's code, [D] datasheet, [E] measured, [I] inferred, [
   input. The 44.1/48/88.2 kHz and EXTERNAL LEDs' bits are inferred [I]; LIMITER's is not known.
 
 CPU, one M2 Pro core, `process()` only (`check_machine` 6; the unit runs at its 96 kHz, so the
-host rate changes only the resampling): translated 43-46 %, interpreted 66-72 % at 48 and 96 kHz.
+host rate changes only the resampling): translated 35-37 %, interpreted 58-60 % at 48 and 96 kHz.
 The translator is built for arm64 only. Elsewhere (x86-64, Windows) the interpreter runs alone;
 under MSVC with `sharc_port.hpp`'s fallbacks (forced on macOS with `SH_PORTABLE`: the same output
-bit for bit as the native build on seven settings) it took 75 % here.
+bit for bit as the native build on seven settings) it took 64-65 % here.
 
 Trade-offs. The translator compiles code first reached after audio starts on the audio thread,
 which allocates (about 1800 times loading memories 160 and 200). The interpreter never allocates
