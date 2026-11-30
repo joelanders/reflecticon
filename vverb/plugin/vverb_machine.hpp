@@ -1,0 +1,21 @@
+// The Behringer REV2496 V-Verb as a kit::Machine: vverb::Unit (core/vverb_unit.hpp), the whole unit
+// running live from the user's flash image, the ARM control firmware and the SHARC DSP program both.
+//
+// Parameters: engine A's and engine B's memory (1-200), a combi (0 = none, 1-200), which DSP serial
+// ports the plugin's audio goes in and out of, and whether the SHARC program runs translated (JIT) or
+// interpreted. Memories and combis are chosen as the unit chooses them from MIDI: Bank Select and
+// Program Change on the firmware's own channel for each engine and for the combis, played into the
+// emulated UART at MIDI speed. The firmware then loads the DSP over its host link as it does on the
+// hardware (about a second of unit time per change, with the unit's own mute).
+//
+// Not offered yet (NOTES.md): editing a memory's parameters and the routing outside a combi (the
+// unit does those on its front panel, whose LCD is not modelled), the clock rate (the firmware's own
+// setting from the flash image is used), Windows builds.
+#pragma once
+#include "../../shared/core/machine.hpp"
+
+namespace vverbplug {
+
+const kit::MachineType& machine_type();
+
+}  // namespace vverbplug
