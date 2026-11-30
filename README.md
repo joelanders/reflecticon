@@ -53,7 +53,6 @@ rmx16/  dmx1580/  dn780/  sg323/  qrs/
 shared/         code the machines above share: the plugin framework (JUCE), ROM recognition,
                 threading, the hardware-panel API, host checks
 web/            one web page for rmx16, dmx1580, dn780, sg323 and qrs
-notes/          notes that span machines
 ```
 
 
