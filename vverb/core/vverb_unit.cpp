@@ -82,7 +82,11 @@ Unit::Unit() : sys([] {
 }
 
 bool Unit::jit_active() const {
+#ifdef SH_JIT
     return board.core.jit && !board.core.jit->refused();
+#else
+    return false;   // no translator in this build
+#endif
 }
 
 bool Unit::power_on(const std::vector<uint8_t>& flash, bool jit, std::string* err, double quiet_ms, double max_ms) {
