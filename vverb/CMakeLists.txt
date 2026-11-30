@@ -13,7 +13,7 @@ target_compile_options(vverb_arm7 PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/O2 /w,-O2 
 
 # AsmJit (zlib licence, core/sharc/third_party/asmjit), only for an arm64 target
 set(VVERB_JIT OFF)
-if(CMAKE_OSX_ARCHITECTURES MATCHES "arm64" OR (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$"))
+if(NOT MSVC AND (CMAKE_OSX_ARCHITECTURES MATCHES "arm64" OR (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")))
     set(VVERB_JIT ON)
 endif()
 set(VVERB_ASMJIT_DEFS ASMJIT_STATIC ASMJIT_NO_X86 ASMJIT_NO_COMPILER ASMJIT_NO_BUILDER)
@@ -46,6 +46,8 @@ target_compile_options(vverb_unit PRIVATE
 target_link_libraries(vverb_unit PUBLIC vverb_arm7)
 if(VVERB_JIT)
     target_link_libraries(vverb_unit PRIVATE vverb_asmjit)
+else()
+    target_compile_definitions(vverb_unit PUBLIC SH_NO_JIT)
 endif()
 
 add_machine_plugin(vverb
