@@ -47,6 +47,8 @@ ARGS="$*"
 [ -z "$ARGS" ] || want rmx16 && build rmx16 rmx16plug $ROOT/rmx16/core/rmx16_core.c
 [ -z "$ARGS" ] || want dmx1580 && build dmx1580 dmx1580plug
 [ -z "$ARGS" ] || want sg323 && build sg323 sg323plug
+[ -z "$ARGS" ] || want qrs && build qrs qrsplug
+[ -z "$ARGS" ] || want sst282 && build sst282 sst282plug
 # the SP2016 core runs the ROM's handlers in a small VM that throws on a bad step and catches it
 [ -z "$ARGS" ] || want sp2016 && XFLAGS=-fexceptions build sp2016 sp2016plug $ROOT/sp2016/core/sp2016.cpp
 if want stub && [ -n "$ARGS" ]; then DIR=$ROOT/shared/tests/stub build stub stubplug; fi
