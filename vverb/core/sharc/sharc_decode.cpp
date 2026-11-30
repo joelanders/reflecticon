@@ -11,6 +11,7 @@
 // BDCST1/BDCST9, CBUFEN, and whether floating point is in the modelled mode (RND32 = TRUNC = 1,
 // ALUSAT = 0).
 #include "sharc.hpp"
+#include <array>
 #include <atomic>
 #if defined(__aarch64__) && !defined(SH_NO_PAIR) && !defined(SH_SOFT_FLOAT)
 #include <arm_neon.h>
@@ -80,21 +81,17 @@ void c_multi_float(Core&, PE& p, const Op& o) { multi_float(p, o.cop, o.crm, o.c
 inline void shift_imm(PE& p, const Op& o) { shift_op(p, o.cop, o.crn, o.crx, o.imm); }
 
 // index = 8-bit shifter opcode, value = 6-bit Type 6 numbering + 1 (0 = not a shifter op)
-struct ShiftRegOps {
-    int v[256] = {};
-    constexpr ShiftRegOps()
-    {
-        constexpr int ops[][2] = {
-            {0x00, 0x00}, {0x20, 0x08}, {0x04, 0x01}, {0x24, 0x09}, {0x08, 0x02}, {0xC4, 0x31},
-            {0xC0, 0x30}, {0xC8, 0x32}, {0xCC, 0x33}, {0x44, 0x11}, {0x4C, 0x13}, {0x64, 0x19},
-            {0x6C, 0x1B}, {0x40, 0x10}, {0x48, 0x12}, {0x80, 0x20}, {0x84, 0x21}, {0x88, 0x22},
-            {0x8C, 0x23},
-        };
-        for (const auto& o : ops) v[o[0]] = o[1] + 1;
-    }
-    constexpr int operator[](int i) const { return v[i]; }
-};
-constexpr ShiftRegOps SHIFT_REG_OPS;
+const std::array<int, 256> SHIFT_REG_OPS = [] {
+    const int ops[][2] = {
+        {0x00, 0x00}, {0x20, 0x08}, {0x04, 0x01}, {0x24, 0x09}, {0x08, 0x02}, {0xC4, 0x31},
+        {0xC0, 0x30}, {0xC8, 0x32}, {0xCC, 0x33}, {0x44, 0x11}, {0x4C, 0x13}, {0x64, 0x19},
+        {0x6C, 0x1B}, {0x40, 0x10}, {0x48, 0x12}, {0x80, 0x20}, {0x84, 0x21}, {0x88, 0x22},
+        {0x8C, 0x23},
+    };
+    std::array<int, 256> v{};
+    for (const auto& o : ops) v[size_t(o[0])] = o[1] + 1;
+    return v;
+}();
 
 struct FixedMulti { int mulop, aluop; };
 bool fixed_multi(int mop, FixedMulti& f)
