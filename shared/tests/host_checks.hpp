@@ -524,7 +524,8 @@ inline int run_panel_layout_checks(const kit::MachineType& t, const kit::RomSet&
             for (int k = 0; k < (e.style == 1 ? 3 : 2); k++) keys.push_back(e.id + k);
         if (e.kind == kit::PanelElement::Led && e.id >= L.leds) in_range = false;
         if (e.kind == kit::PanelElement::Digit && (e.id < 0 || e.id >= L.digits)) in_range = false;
-        if ((e.kind == kit::PanelElement::Pot || e.kind == kit::PanelElement::Switch) && !e.param.empty()) {
+        if ((e.kind == kit::PanelElement::Pot || e.kind == kit::PanelElement::Switch || e.kind == kit::PanelElement::Fader) &&
+            !e.param.empty()) {
             bool found = false;
             for (auto& prm : t.info.params) found = found || prm.id == e.param;
             params_ok = params_ok && found;
@@ -533,7 +534,7 @@ inline int run_panel_layout_checks(const kit::MachineType& t, const kit::RomSet&
     std::sort(keys.begin(), keys.end());
     check(std::adjacent_find(keys.begin(), keys.end()) == keys.end(), std::to_string(keys.size()) + " keys (encoders' detents and pushes too), ids unique");
     check(in_range, "LED and digit ids in range");
-    check(params_ok, "every bound knob and switch names a parameter");
+    check(params_ok, "every bound knob, fader and switch names a parameter");
     h->panel_key(keys.empty() ? 0 : keys[0], false);   // an up with no down is harmless
     run_audio(*h, 0.1);
     check(h->panel().valid, "a stray key-up is harmless");
