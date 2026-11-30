@@ -35,6 +35,7 @@ struct PanelElement {
         Window,   // a display window (filter glass): `colour` = its tint (0 = dark red), `style` 1 = round ends
         Text,     // a printed legend: `text`, `size` = cap height (mm, 0 = 2.1), `style` = Justify
         Key,      // a momentary key: `id` = key id for Machine::panel_key, `text` = legend on the cap
+                  // (`size` = its cap height in mm, 0 = 35 % of the key's height)
                   // (`colour` = its colour, 0 = dark ink),
                   // `style` = KeyStyle, `hotkey` = computer keys that press it
         Led,      // an indicator: `id` = index into PanelState::leds, `colour` = its lit colour.
@@ -249,6 +250,44 @@ private:
     };
     std::map<int, Asked> asked_;
     uint32_t serial_ = 0;
+};
+
+// The settings a machine's own firmware took from its keys (the RMX16, DMX 15-80 and DN780 type
+// on the unit's keys and read the result back), offered to the host as PanelState::adopt. The
+// host's own value wins: if the host moves an offered parameter itself (automation, a preset)
+// before the plugin has taken the offer, the offer is withdrawn, or the plugin would put the key's
+// setting back over the host's when it comes to adopt. All on the control thread.
+//
+//   set_params():  offer_.host_set(v);
+//   panel():       ... s.adopt and s.adopt_serial from the firmware ...; offer_.report(s);
+class FirmwareOffer {
+public:
+    // The host's values have arrived.
+    void host_set(const std::vector<float>& host) {
+        host_ = host;
+        if (serial_ != 0 && serial_ != withdrawn_ && moved()) withdrawn_ = serial_;
+    }
+    // The firmware's offer, filled in: a new one is noted with what the host held then; a
+    // withdrawn one goes out empty (the serial still moves on, so the plugin sees it once).
+    void report(PanelState& s) {
+        if (s.adopt_serial != serial_) {
+            serial_ = s.adopt_serial;
+            offered_ = s.adopt;
+            was_ = host_;
+        }
+        if (serial_ != 0 && serial_ == withdrawn_) s.adopt.clear();
+    }
+
+private:
+    bool moved() const {
+        for (size_t i = 0; i < offered_.size() && i < host_.size() && i < was_.size(); i++) {
+            if (std::isnan(offered_[i])) continue;
+            if (std::abs(host_[i] - was_[i]) > 1e-4f && std::abs(host_[i] - offered_[i]) > 1e-4f) return true;
+        }
+        return false;
+    }
+    std::vector<float> host_, was_, offered_;
+    uint32_t serial_ = 0, withdrawn_ = 0;
 };
 
 }  // namespace kit
