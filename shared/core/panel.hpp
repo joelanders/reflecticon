@@ -50,6 +50,12 @@ struct PanelElement {
         Hole,     // a rack-ear slot or a screw head (`style` 0 slot, 1 screw)
         Path,     // printed artwork (a logo): `text` = SVG path data in panel millimetres (M L H V C Q A Z,
                   // absolute or relative), filled with `colour` (non-zero winding); x/y/w/h = its bounds
+        Pixels,   // a dot-matrix display (a graphic LCD) showing PanelState::pixels, PanelLayout::pixel_w x
+                  // pixel_h dots over x/y/w/h: `colour` = a dark dot, `style` = the backlit glass's colour
+                  // (ARGB as a number; 0 = a green backlight)
+        Encoder,  // an endless knob in detents: one detent counter-clockwise is a press of key `id`, one
+                  // clockwise a press of `id` + 1 (Machine::panel_key); `style` 1 = it can be pushed, and
+                  // pushing it is key `id` + 2. `colour` = a coloured cap (0 = black), `text` = its legend
     };
     enum Justify { Centre = 0, Left = 1, Right = 2 };
     enum KeyStyle { DarkSquare = 0, KeypadCream = 1, LightSquare = 2 };
@@ -84,6 +90,7 @@ struct PanelLayout {
     std::vector<PanelElement> elements;
     std::vector<PanelInput> inputs;
     int leds = 0, digits = 0, alpha = 0;   // sizes of the PanelState vectors
+    int pixel_w = 0, pixel_h = 0;          // a Pixels display's dots (PanelState::pixels: pixel_w * pixel_h)
     std::string notes;             // what the drawing does not show or drive (for the editor's tooltip)
     bool empty() const { return elements.empty(); }
 };
@@ -93,6 +100,7 @@ struct PanelState {
     std::vector<uint8_t> digits;      // per digit: bit 0 a .. bit 6 g, bit 7 dp (1 = lit)
     std::vector<uint8_t> leds;        // per LED: 0 dark .. 255 fully lit
     std::string alpha;                // alphanumeric display text
+    std::vector<uint8_t> pixels;      // a Pixels display, row by row from the top-left: 0 clear, 1 dark
     std::vector<int> held;            // keys the machine's own driver (easy mode) is holding now
     // Settings the panel has put the machine in, as plain values for the first adopt.size()
     // parameters (NaN = leave that one); the host adopts them when adopt_serial changes.

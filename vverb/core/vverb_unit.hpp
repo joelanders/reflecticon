@@ -2,14 +2,16 @@
 // Triscend A7S model) and the ADSP-21161 DSP board (sharc/), joined by the host link the way the
 // hardware joins them. Both processors run the user's firmware: the ARM boots from the 512 KB
 // flash image, and the SHARC boots from the stream the ARM sends it. No firmware bytes are in
-// this source; see ../NOTES.md for what is read from where and what is assumed.
+// this source; see SOURCE.md for what is read from where and what is assumed.
 //
 // Threads: power_on() allocates and takes seconds (control thread). run_block() and midi() never
 // allocate (audio thread), except where the JIT translates SHARC code the first time it runs
-// (NOTES.md, "JIT on the audio thread").
+// (SOURCE.md, "JIT").
 #pragma once
 #include "arm7/vv_system.hpp"
 #include "sharc/sharc_board.hpp"
+#include <array>
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -84,12 +86,34 @@ public:
     int frames_per_block() const { return frames_per_block_; }
     uint32_t steps_per_block() const { return steps_per_block_; }
 
+    // ---- the front panel, through the firmware's own panel chain (SOURCE.md)
+    // Keys: `bit` is the key's position in the chain as the firmware assembles it (vverbplug's
+    // panel names them). Encoders: 0 PRESET, 1-4 EDIT D, C, B, A; detents are queued (+ clockwise)
+    // and played as quadrature, one state every 2 ms of unit time. Thread running the unit.
+    void key(int bit, bool down);
+    void turn(int encoder, int detents);
+    bool turning() const;
+    // The LCD (128 x 64 dots, 1 = dark) and the LED word, as of the last ~10 ms of unit time.
+    // Any thread: a copy published by run_block().
+    void panel_view(uint8_t* dots, uint32_t* leds) const;
+
     // the memories' names, read from the flash as the firmware keeps it (12 characters; "" for an
     // empty memory). single: 1..200; combi: 1..200
     std::string single_name(int n);
     std::string combi_name(int n);
 
 private:
+    void encoders();
+    void publish();
+    struct Enc {
+        int pending = 0, phase = 0;
+    };
+    std::array<Enc, 5> enc_{};
+    uint32_t keys_ = 0;
+    int quad_blocks_ = 12, quad_left_ = 0, pub_left_ = 0;
+    std::atomic<uint32_t> pub_seq_{0};
+    std::array<std::atomic<uint32_t>, 2 * 8 * 64 / 4> pub_lcd_{};
+    std::atomic<uint32_t> pub_leds_{0}, pub_lcd_state_{0};
     int rate_hz_ = 0, frames_per_block_ = 0;
     uint32_t steps_per_block_ = 0;
     uint32_t last_ctl_ = 0;

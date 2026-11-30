@@ -118,6 +118,7 @@ public:
 		uint32_t in100c = 0;        // converter status inputs, bits 2.. (host-driven)
 		uint32_t panel_in = 0;      // keys/encoders, firmware layout (see panel_bits)
 		uint32_t panel_k = 0;
+		uint32_t led_shift = 0, leds = 0;   // the LED word shifted out on the chain; as latched
 		uint32_t link_ctl = 0;
 		uint32_t link_word = 0, link_reply = 0;
 		int link_byte = 0;
@@ -125,6 +126,22 @@ public:
 		bool dsp_flag = false;
 		uint64_t dsp_next = 0;
 	} glue;
+	// ---- the LCD: two KS0108-style controllers, 64 x 64 pixels each (left, right). What they hold
+	// is what the firmware wrote through 0x1000_1020/1024; byte `col` of page `p` is column col,
+	// rows 8p (bit 0) .. 8p+7 (bit 7). Display on/off and the start line are kept; the display is
+	// drawn by the plugin's panel.
+	struct Lcd {
+		uint8_t ram[2][8][64] = {};
+		uint8_t page[2] = {}, col[2] = {}, start[2] = {};
+		bool on[2] = {};
+		uint64_t writes = 0;
+		bool pixel(int x, int y) const {   // x 0..127, y 0..63, as shown (start line applied)
+			const int c = x >> 6;
+			if (!on[c]) return false;
+			const int r = (y + start[c]) & 63;
+			return (ram[c][r >> 3][x & 63] >> (r & 7)) & 1;
+		}
+	} lcd;
 	uint32_t steps_per_rx_byte = 5120;  // MIDI byte time at 31250 baud (320 us) at 16 steps/us
 
 	// ---- flash (JEDEC, SST-style 39SF040 command set) state

@@ -574,7 +574,7 @@ struct Tr {
     void bcast(uint16_t mask)
     {
         while (mask) {
-            int r = __builtin_ctz(mask);
+            int r = ctz32(mask);
             a.ldr(w9, ptr(x19, rr(r)));
             a.str(w9, ptr(x19, rr(r) + 4));
             mask &= mask - 1;

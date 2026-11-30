@@ -7,10 +7,13 @@
 //      firmware then holds, against the flash image's records; allocation while a load runs;
 //   3. the interpreter against the translator (JIT): bit for bit, also when switched while running;
 //   4. the kit's checks every machine runs (shared/tests/host_checks.hpp run_standard_checks);
-//   5. CPU use at 48 and 96 kHz, translated and interpreted.
+//   5. the front panel: the LCD and LEDs the firmware drives, keys and encoders into its panel
+//      chain, a memory chosen on the panel offered back to the host;
+//   6. CPU use at 48 and 96 kHz, translated and interpreted.
 // --quick leaves out 4.
 #define KIT_COUNT_ALLOCATIONS
 #include "../plugin/vverb_machine.hpp"
+#include "../plugin/vverb_panel.hpp"
 #include "../../shared/tests/host_checks.hpp"
 #include <chrono>
 #include <cstdio>
@@ -177,14 +180,14 @@ int main(int argc, char** argv) {
             if (interp) check(total == 0, "  and the audio thread allocated nothing");
             else
                 std::printf("  info the audio thread allocated %ld times (the translator compiling SHARC code first run after "
-                            "audio started; NOTES.md)\n", total);
+                            "audio started; core/SOURCE.md)\n", total);
         }
     }
 
     {
         // the delay algorithms (memories 9, 10, 160 among them) run their delay lines in the SDRAM
         // through DMA; once a line has gone round, a tap's address is made outside the SDRAM
-        // (NOTES.md A6). 10 s each, on A and on B: the DSP keeps running and the output is not silent.
+        // (core/SOURCE.md A6). 10 s each, on A and on B: the DSP keeps running and the output is not silent.
         std::string got;
         bool all = true;
         for (int engine = 0; engine < 2; engine++)
@@ -230,11 +233,88 @@ int main(int argc, char** argv) {
         s.change_to = 50;
         s.settle_seconds = 3.0;   // the firmware loads the memory in about a second of unit time
         s.tail_settings = {{"A 50 VINTAGE 250, B 120", {50, 120}}};
+        // PRESET one detent clockwise, then OK: engine A loads memory 2, offered to the host
+        s.panel_key = {{vverbplug::kEncoderIds + 1, vverbplug::KeyOk}, ProgA, 1.5};
+        s.panel_override = {{vverbplug::kEncoderIds + 1, vverbplug::KeyOk}, ProgA, 50.0f, 1.5};
         s.skip["latency"] = "no memory is known to pass the input through unchanged (the kit's Mix gives the dry path)";
         fails += kit_test::run_standard_checks(t, roms, s);
     }
 
-    std::printf("5. CPU use (one thread, process() only, 10 s of noise, 512-sample blocks)\n");
+    std::printf("5. front panel\n");
+    {
+        using namespace vverbplug;
+        auto v = defaults(t);
+        v[Dsp] = 1;   // interpreted: the translator would allocate compiling memory 3's code (2.)
+        std::string err;
+        auto mm = t.boot(roms, "", &err);
+        mm->prepare(48000, 512);
+        mm->set_params(v);
+        std::vector<float> z(512, 0.0f), ol(512), orr(512);
+        const float* zi[2] = {z.data(), z.data()};
+        long allocs = 0;
+        auto play = [&](double sec) {
+            for (int k = 0; k < int(sec * 48000 / 512); k++) {
+                kit_test::allocations = 0;
+                kit_test::counting = true;
+                mm->process(zi, ol.data(), orr.data(), 512);
+                kit_test::counting = false;
+                allocs += kit_test::allocations;
+            }
+        };
+        auto tap = [&](int id) {
+            mm->panel_key(id, true);
+            play(0.15);
+            mm->panel_key(id, false);
+            play(0.8);
+        };
+        auto dots = [](const kit::PanelState& p) {
+            long n = 0;
+            for (auto d : p.pixels) n += d;
+            return n;
+        };
+        play(0.5);
+        auto p0 = mm->panel();
+        check(p0.valid && p0.pixels.size() == 128 * 64 && dots(p0) > 500 && dots(p0) < 128 * 64 - 500,
+              "the LCD shows what the firmware drew (" + std::to_string(dots(p0)) + " dark dots of 8192)");
+        check(p0.leds[LedEngineA] && !p0.leds[LedEngineB] && p0.leds[Led96], "LEDs: ENGINE A and 96 kHz lit, ENGINE B dark");
+        tap(KeyEngineB);
+        auto p1 = mm->panel();
+        check(p1.leds[LedEngineB] && !p1.leds[LedEngineA] && p1.pixels != p0.pixels, "ENGINE B: its LED lights and the LCD changes");
+        // PRESET one detent clockwise, then OK: engine B loads memory 3, and the panel offers it
+        mm->panel_key(kEncoderIds + 1, true);
+        mm->panel_key(kEncoderIds + 1, false);
+        bool ok_lit = false;
+        for (int k = 0; k < 20; k++) {
+            play(0.05);
+            ok_lit = ok_lit || mm->panel().leds[LedOk] != 0;
+        }
+        check(ok_lit, "a turned PRESET wheel lights OK / TAP (the memory waits for OK)");
+        tap(KeyOk);
+        play(1.5);
+        auto r = mm->readouts();
+        auto p2 = mm->panel();
+        check(r.param[ProgB].rfind("3 ", 0) == 0, "PRESET + OK on engine B: the firmware holds memory 3 (" + r.param[ProgB] + ")");
+        check(p2.adopt.size() >= 2 && p2.adopt[ProgB] == 3.0f && p2.adopt[ProgA] == 1.0f && p2.adopt_serial != 0,
+              "and offers it to the host (memory B = 3)");
+        v[ProgB] = 3;
+        mm->set_params(v);   // the host takes it
+        play(0.3);
+        check(mm->panel().adopt.empty(), "taken: nothing more offered");
+        auto before = mm->panel().pixels;
+        mm->panel_key(kEncoderIds + 40 + 1, true);   // EDIT A, two detents
+        mm->panel_key(kEncoderIds + 40 + 1, false);
+        mm->panel_key(kEncoderIds + 40 + 1, true);
+        mm->panel_key(kEncoderIds + 40 + 1, false);
+        play(0.5);
+        check(mm->panel().pixels != before, "EDIT A turned: the LCD shows the new value");
+        tap(KeyEdit);
+        auto p3 = mm->panel();
+        check(p3.leds[LedEdit] != 0, "EDIT: its LED lights");
+        check(allocs == 0, "the audio thread allocated nothing for the panel (" + std::to_string(allocs) + ")");
+        check(mm->readouts().status.empty(), "the DSP kept running");
+    }
+
+    std::printf("6. CPU use (one thread, process() only, 10 s of noise, 512-sample blocks)\n");
     for (int rate : {48000, 96000})
         for (int interp = 0; interp < 2; interp++) {
             auto v = defaults(t);

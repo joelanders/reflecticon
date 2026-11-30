@@ -514,10 +514,14 @@ inline int run_panel_layout_checks(const kit::MachineType& t, const kit::RomSet&
     check(int(s.digits.size()) == L.digits && int(s.leds.size()) == L.leds && int(s.alpha.size()) == L.alpha,
           "digits/LEDs/alpha sizes match the layout (" + std::to_string(s.digits.size()) + "/" + std::to_string(s.leds.size()) + "/" +
               std::to_string(s.alpha.size()) + ")");
+    check(s.pixels.size() == size_t(L.pixel_w) * size_t(L.pixel_h),
+          "the dot-matrix display's size matches the layout (" + std::to_string(s.pixels.size()) + " dots)");
     std::vector<int> keys;
     bool in_range = true, params_ok = true;
     for (auto& e : L.elements) {
         if (e.kind == kit::PanelElement::Key) keys.push_back(e.id);
+        if (e.kind == kit::PanelElement::Encoder)
+            for (int k = 0; k < (e.style == 1 ? 3 : 2); k++) keys.push_back(e.id + k);
         if (e.kind == kit::PanelElement::Led && e.id >= L.leds) in_range = false;
         if (e.kind == kit::PanelElement::Digit && (e.id < 0 || e.id >= L.digits)) in_range = false;
         if ((e.kind == kit::PanelElement::Pot || e.kind == kit::PanelElement::Switch) && !e.param.empty()) {
@@ -527,7 +531,7 @@ inline int run_panel_layout_checks(const kit::MachineType& t, const kit::RomSet&
         }
     }
     std::sort(keys.begin(), keys.end());
-    check(std::adjacent_find(keys.begin(), keys.end()) == keys.end(), std::to_string(keys.size()) + " keys, ids unique");
+    check(std::adjacent_find(keys.begin(), keys.end()) == keys.end(), std::to_string(keys.size()) + " keys (encoders' detents and pushes too), ids unique");
     check(in_range, "LED and digit ids in range");
     check(params_ok, "every bound knob and switch names a parameter");
     h->panel_key(keys.empty() ? 0 : keys[0], false);   // an up with no down is harmless

@@ -244,7 +244,8 @@ void System::dma_start() {
 // 0x1000_1008 bit 2 latches the panel inputs, bit 3 clocks the chain; 0x1000_100C bits 0..1
 // are the two serial lanes. panel_in is in the layout the firmware assembles (c0000bf4 and the
 // bootloader's copy): read k (k = 0..15 after the latch) puts lane j at bit 2*(15-k)+j, except
-// that the bit 1 position comes from lane 0 of a 17th read. 1 = pressed (firmware view [I]).
+// that the bit 1 position comes from lane 0 of a 17th read. Keys: 1 = pressed; bits 22..31 are
+// the five encoders' quadrature pairs [S].
 uint32_t System::panel_bits() {
 	uint32_t k = glue.panel_k, P = glue.panel_in, r = 0;
 	if (k < 16) {
@@ -419,14 +420,36 @@ void System::io_write(uint32_t a, uint32_t v, int size) {
 		switch (o) {
 		case G_OUT4: glue.out1004 = v; return;
 		case G_PANEL:
-			if (v & 4) glue.panel_k = 0;                                         // latch
-			else if ((v & 8) && !(glue.panel1008 & 8)) glue.panel_k++;          // clock rising edge
+			if (v & 4) { glue.panel_k = 0; glue.leds = glue.led_shift; }        // latch
+			else if ((v & 8) && !(glue.panel1008 & 8)) {                        // clock rising edge
+				// bits 0..1: the two lanes out (LEDs), shifted with the inputs, two bits a clock
+				// from bit 0 [S]; shown from the next latch
+				if (glue.panel_k < 16) glue.led_shift = (glue.led_shift & ~(3u << (2 * glue.panel_k))) | ((v & 3) << (2 * glue.panel_k));
+				glue.panel_k++;
+			}
 			glue.panel1008 = v;
 			return;
 		case G_CTL: glue.ctl1010 = v; return;
 		case G_SPI: glue.spi1014 = v; return;
 		case G_LCDCTL: glue.lcd_ctl = v; return;
-		case G_LCDDATA: return;  // LCD controller not modelled (display only)
+		case G_LCDDATA: {
+			// 0x1000_1020 bit 0: data (1) or command; bits 2 and 3: the left and right controller's
+			// select, both at once for the set-up commands [S: the firmware writes 0x0c/0x1c while
+			// setting up, 0x34/0x38 before commands, 0x15/0x19 before data]
+			const uint8_t b = (uint8_t)v;
+			for (int c = 0; c < 2; c++) {
+				if (!((glue.lcd_ctl >> (2 + c)) & 1)) continue;
+				if (glue.lcd_ctl & 1) {
+					lcd.ram[c][lcd.page[c]][lcd.col[c]] = b;
+					lcd.col[c] = (lcd.col[c] + 1) & 63;
+					lcd.writes++;
+				} else if ((b & 0xFE) == 0x3E) lcd.on[c] = b & 1;    // KS0108: display on/off
+				else if ((b & 0xC0) == 0x40) lcd.col[c] = b & 63;     // Y address
+				else if ((b & 0xF8) == 0xB8) lcd.page[c] = b & 7;     // X address (page)
+				else if ((b & 0xC0) == 0xC0) lcd.start[c] = b & 63;   // display start line
+			}
+			return;
+		}
 		case G_28: glue.r1028 = v; return;
 		case G_LINKCTL:
 			if ((v & 4) && !(glue.link_ctl & 4)) { glue.link_byte = 0; glue.link_word = 0; }

@@ -1,4 +1,6 @@
 #include "vverb_unit.hpp"
+#include <algorithm>
+#include <cstring>
 #include "sharc/sharc_jit.hpp"
 #include <cmath>
 #include <cstring>
@@ -23,7 +25,7 @@ void Link::dsp_reset() {
 }
 
 uint32_t Link::reply_for_next_word() {
-    // the SHARC's SPI handler writes SPITX on every word it takes (measured: NOTES.md)
+    // the SHARC's SPI handler writes SPITX on every word it takes (measured: SOURCE.md)
     return board && board->audio_running ? board->spi_tx : 0;
 }
 
@@ -90,7 +92,7 @@ bool Unit::power_on(const std::vector<uint8_t>& flash, bool jit, std::string* er
     }
     sys.flash = flash;
     board.core.use_jit(jit);
-    vv_arm7_jump(sys.cpu(), 0);   // system reset into the flash at 0 (the A7S boot ROM has run: NOTES.md)
+    vv_arm7_jump(sys.cpu(), 0);   // system reset into the flash at 0 (the A7S boot ROM has run: SOURCE.md)
     // 1. the ARM alone until it has sent the SHARC its boot stream; the flag runs at the 96 kHz
     //    block rate meanwhile (nothing reads it before the SHARC exists)
     while (!link.boot_complete && ms() < 3000) {
@@ -139,6 +141,7 @@ bool Unit::power_on(const std::vector<uint8_t>& flash, bool jit, std::string* er
         return false;
     }
     steps_per_block_ = uint32_t(std::lround(frames_per_block_ * 16e6 / rate_hz_));
+    quad_blocks_ = std::max(1, int(std::lround(0.002 * rate_hz_ / frames_per_block_)));   // 2 ms per quadrature state
     // 3. the power-on loads: co-run until the link has carried no DSP write for quiet_ms
     try {
         settle(quiet_ms, max_ms);
@@ -167,6 +170,83 @@ void Unit::run_block() {
     sys.run(steps_per_block_);
     board.run_block();
     sys.glue.dsp_flag = !sys.glue.dsp_flag;
+    if (--quad_left_ <= 0) {
+        quad_left_ = quad_blocks_;
+        encoders();
+    }
+    if (--pub_left_ <= 0) {
+        pub_left_ = 64;   // about every 10 ms of unit time
+        publish();
+    }
+}
+
+// ---- front panel
+// The chain word the firmware assembles [S]: keys at their bits (1 = pressed), the five encoders'
+// quadrature pairs at bits 22+2i, 23+2i (i = 0 PRESET, 1..4 EDIT D..A).
+void Unit::key(int bit, bool down) {
+    if (bit < 0 || bit >= 22) return;
+    keys_ = down ? keys_ | (1u << bit) : keys_ & ~(1u << bit);
+    encoders();
+}
+
+void Unit::turn(int encoder, int detents) {
+    if (encoder >= 0 && encoder < 5) enc_[size_t(encoder)].pending = std::clamp(enc_[size_t(encoder)].pending + detents, -400, 400);
+}
+
+bool Unit::turning() const {
+    for (auto& e : enc_)
+        if (e.pending || e.phase) return true;
+    return false;
+}
+
+// One quadrature state per call for each encoder with detents to go: a detent is a whole cycle,
+// 00 01 11 10 back to 00, clockwise in that order (the order that counts up on the unit) [E].
+void Unit::encoders() {
+    static const uint32_t gray[4] = {0, 1, 3, 2};
+    uint32_t w = keys_;
+    for (size_t i = 0; i < enc_.size(); i++) {
+        Enc& e = enc_[i];
+        if (e.pending > 0) e.phase = (e.phase + 1) & 3;
+        else if (e.pending < 0) e.phase = (e.phase + 3) & 3;
+        if (e.pending && e.phase == 0) e.pending += e.pending > 0 ? -1 : 1;
+        w |= gray[e.phase] << (22 + 2 * i);
+    }
+    sys.glue.panel_in = w;
+}
+
+void Unit::publish() {
+    const auto& L = sys.lcd;
+    pub_seq_.fetch_add(1, std::memory_order_acq_rel);   // odd: writing
+    for (size_t k = 0; k < pub_lcd_.size(); k++) {
+        uint32_t v;
+        std::memcpy(&v, &L.ram[0][0][0] + 4 * k, 4);
+        pub_lcd_[k].store(v, std::memory_order_relaxed);
+    }
+    pub_lcd_state_.store(uint32_t(L.on[0]) | uint32_t(L.on[1]) << 1 | uint32_t(L.start[0]) << 8 | uint32_t(L.start[1]) << 16,
+                         std::memory_order_relaxed);
+    pub_leds_.store(sys.glue.leds, std::memory_order_relaxed);
+    pub_seq_.fetch_add(1, std::memory_order_acq_rel);
+}
+
+void Unit::panel_view(uint8_t* dots, uint32_t* leds) const {
+    vv7::System::Lcd L;
+    uint32_t st = 0, ld = 0;
+    for (;;) {
+        const uint32_t s0 = pub_seq_.load(std::memory_order_acquire);
+        if (s0 & 1) continue;
+        for (size_t k = 0; k < pub_lcd_.size(); k++) {
+            const uint32_t v = pub_lcd_[k].load(std::memory_order_relaxed);
+            std::memcpy(&L.ram[0][0][0] + 4 * k, &v, 4);
+        }
+        st = pub_lcd_state_.load(std::memory_order_relaxed);
+        ld = pub_leds_.load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (pub_seq_.load(std::memory_order_relaxed) == s0) break;
+    }
+    L.on[0] = st & 1, L.on[1] = st >> 1 & 1, L.start[0] = uint8_t(st >> 8), L.start[1] = uint8_t(st >> 16);
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 128; x++) dots[y * 128 + x] = L.pixel(x, y) ? 1 : 0;
+    *leds = ld;
 }
 
 bool Unit::program(int engine, int number) {

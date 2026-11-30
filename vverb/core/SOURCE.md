@@ -2,26 +2,61 @@
 
 Copied on 2026-11-30 from the private V-Verb research project (`00-v-verb/`, branch `arm-interp`,
 commit `0b1a5b7`): files only, no history. Only code written for that project and the two vendored
-libraries below came over. That project also holds a Ghidra-based translation of the ARM firmware
-and reference models built from the firmware's contents; none of that is here.
+libraries below came over; its Ghidra translation of the ARM firmware and its reference models
+built from the firmware's contents stay there.
 
 | Here | There | Changes |
 |---|---|---|
 | `arm7/arm7_core.c/.h` | `model/arm7/` | none |
-| `arm7/vv_system.cpp/.hpp` | `model/arm7/` | the UART's queues are fixed rings (`ByteFifo`), `midi_in` takes a byte span and refuses what does not fit, MIDI out and the log reserved up front: nothing allocates while the unit runs |
-| `arm7/vendor/skyemu/` | `model/arm7/vendor/skyemu/` | none: SkyEmu's `arm7.h` and `sb_types.h` (MIT), byte for byte, with its `LICENSE`, a `README.md` (source URL, commit) and `SHA256SUMS` |
-| `sharc/sharc*.cpp/.hpp` | `model/sharc/` | the board's audio and SPI queues are fixed buffers (`IO_FRAMES` frames per block, a 16 K-word SPI ring), SPITX kept as the last value; the research harness's snapshot and poke-file loaders left out; the translator can be switched off while running (`Core::jit_run`) and falls back to the interpreter when the host gives no executable memory; the decode tables and two decoder lists no longer allocate once running; an EP DMA external index outside the SDRAM is wrapped to its 20 address bits where the research model stopped (`../NOTES.md` A6) |
-| `sharc/third_party/` | `model/sharc/third_party/` | none: AsmJit 1.21.0 (zlib licence), its AArch64 backend and core only (see its `README.md`) |
-| `sharc/tests/float_check.cpp` | `model/sharc/test/` | none; runs in the kit's `ctest` (needs no firmware) |
-| `vverb_unit.cpp/.hpp` | `model/arm7/vv_unit.*`, `model/arm7/test/unit_sharc.cpp` | new: the coupled unit of the research project's stage-4 check (`unit_sharc`), without its audit and recording code; the research harness's link stub is now `Link` (boot-stream capture and write counting only) |
+| `arm7/vv_system.cpp/.hpp` | `model/arm7/` | fixed-size UART queues (nothing allocates while running); the LCD's two KS0108-style controllers and the LED word on the panel chain, new |
+| `arm7/vendor/skyemu/` | `model/arm7/vendor/skyemu/` | none: SkyEmu's `arm7.h` and `sb_types.h` (MIT), with its `LICENSE`, `README.md` (source, commit) and `SHA256SUMS` |
+| `sharc/sharc*.cpp/.hpp` | `model/sharc/` | fixed audio and SPI buffers; no snapshot or poke loaders; the translator can be switched off while running and falls back to the interpreter without executable memory; decoding allocates nothing once running; A6 below; `sharc_port.hpp` (new): portable fallbacks for MSVC |
+| `sharc/third_party/` | `model/sharc/third_party/` | none: AsmJit 1.21.0 (zlib licence), core and AArch64 only (its `README.md`) |
+| `sharc/tests/float_check.cpp` | `model/sharc/test/` | none; in `ctest`, and run by the Windows CI job under MSVC |
+| `vverb_unit.cpp/.hpp` | `model/arm7/test/unit_sharc.cpp` | the coupled unit of the research project's stage-4 check, without its audit code; the front panel, new |
 
-What was checked there before the copy, against the project's reference models (which stay
-there): the SHARC interpreter and its translator bit-exact on 414 runs (all 200 memories on both
-engines, four rates, the routings, live parameter changes, SPI, boot); the ARM system bit-exact
-for every memory on both engines at four rates, the parameter sweep, MIDI program changes and
-combis; and the whole unit (ARM and SHARC together, 151 675 DSP blocks: power-on, two program
-changes, an impulse) bit-exact against the reference DSP model on the schedule the ARM produced.
+Checked there against the reference models before the copy: interpreter and translator bit-exact
+on 414 runs (all 200 memories on both engines, four rates); the ARM system bit-exact for every
+memory, MIDI program changes and combis; the whole unit bit-exact against the reference DSP model
+over 151 675 DSP blocks.
 
-Checked here after the copy (2026-11-30, `tests/check_machine.cpp` on v1.2): the power-on
-memories and routing, memories and combis loaded by MIDI, delay memories run for 10 s, the
-interpreter and the translator bit for bit, and the kit's checks. See `../NOTES.md`.
+How it runs. The ARM boots from the flash image and boots the SHARC over the host link from the
+stream it sends. Then, block by block: the ARM runs for a DSP block's time (16 frames at 96 kHz),
+the SHARC runs one block, the DSP flag toggles. Memories and combis are Bank Select + Program
+Change on the firmware's own MIDI channels into the emulated UART (320 us a byte); the front
+panel's keys and encoders are bits in the firmware's panel chain, the LCD is what it writes to
+its controllers, the LEDs the word it shifts out. Nothing writes the firmware's or the DSP's
+memory. Power-on runs before the plugin plays: the firmware's own loads end at about 6.7 s of unit
+time, then 2 s without a DSP write; 3-4 s on an M2 Pro.
+
+Tags: [S] from the firmware's code, [D] datasheet, [E] measured, [I] inferred, [?] assumed.
+- A1 ARM speed: 16 steps per us (32 MHz bus from the UART divisor [D]). Only pacing depends on it.
+- A2 the DSP flag (`0x1000101C` bit 3) toggles once per DSP block. The firmware waits on it after
+  each link word [S]; nothing in the SHARC program drives it [E]. The real rate, and so the real
+  load times, are unknown.
+- A3 link bytes complete at once; SPI words reach the SHARC at block boundaries, 8 per block at most.
+- A4 the converter status inputs read 0 (internal clock); A5 the clock setting in the flash image
+  is used, never changed while running.
+- A6 the delay memories (9, 10, 160 among them) build an external DMA address as
+  (base + offset) AND 0x040FFFFF; once a line has gone round, 0x03FFFFF0 gives 0x000FFFF0, outside
+  the SDRAM [S, E]. The model keeps the SDRAM's 20 address bits (0x040FFFF0, the line's last word).
+  The research models stopped there.
+- Inputs keep their top 24 bits (the unit's converters are 24-bit). Firmware RAM read: `c02004d8`
+  rate, `c020079c/7a0/7a4` MIDI channels, `c0200680/684` current memories, `c020081c` routing
+  (v1.2 only; `power_on` refuses values out of range).
+- Panel [E]: each key found by pressing its bit where it does something; encoders are quadrature
+  pairs at bits 22-31 [S]; LED bits from what lights with each key and mode, the meters with the
+  input. The 44.1/48/88.2 kHz and EXTERNAL LEDs' bits are inferred [I]; LIMITER's is not known.
+
+CPU, one M2 Pro core, `process()` only (`check_machine` 6; the unit runs at its 96 kHz, so the
+host rate changes only the resampling): translated 43-46 %, interpreted 66-72 % at 48 and 96 kHz.
+The translator is built for arm64 only. Elsewhere (x86-64, Windows) the interpreter runs alone;
+under MSVC with `sharc_port.hpp`'s fallbacks (forced on macOS with `SH_PORTABLE`: the same output
+bit for bit as the native build on seven settings) it took 75 % here.
+
+Trade-offs. The translator compiles code first reached after audio starts on the audio thread,
+which allocates (about 1800 times loading memories 160 and 200). The interpreter never allocates
+there, but its first run of new code can take more CPU than real time for a block (up to about
+14 ms for 10.7 ms of audio).
+
+`../tests/check_machine.cpp` checks all of the above that can be checked against the flash image.

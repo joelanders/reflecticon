@@ -87,7 +87,7 @@ public:
 
     // EP DMA statistics (diagnostics)
     uint64_t ep_tcbs = 0, ep_words = 0;
-    uint64_t ep_outside = 0;          // TCBs whose external index was outside SDRAM (NOTES.md A6)
+    uint64_t ep_outside = 0;          // TCBs whose external index was outside SDRAM (SOURCE.md A6)
     // IOP access statistics (diagnostics)
     std::map<uint32_t, uint64_t> iop_reads, iop_writes;
     bool iop_survey = false;          // accept any IOP register (plain storage) and count it

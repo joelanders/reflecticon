@@ -191,15 +191,15 @@ public:
     uint32_t ld(uint32_t a)
     {
         uint32_t off = a - 0x40000u;
-        if (__builtin_expect(nw_off(off), 1)) return flat[off];
+        if (SH_LIKELY(nw_off(off))) return flat[off];
         return ld_slow(a);
     }
     void st(uint32_t a, uint32_t v)
     {
         uint32_t off = a - 0x40000u;
-        if (__builtin_expect(nw_off(off), 1)) {
+        if (SH_LIKELY(nw_off(off))) {
             flat[off] = v;
-            if (__builtin_expect(off < code_hi, 0)) code_written(off >> 16, off & 0xFFFFu);
+            if (SH_UNLIKELY(off < code_hi)) code_written(off >> 16, off & 0xFFFFu);
             return;
         }
         st_slow(a, v);

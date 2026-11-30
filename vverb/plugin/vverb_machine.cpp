@@ -1,4 +1,5 @@
 #include "vverb_machine.hpp"
+#include "vverb_panel.hpp"
 #include "../core/vverb_unit.hpp"
 #include "../../shared/core/mailbox.hpp"
 #include "../../shared/core/rate_bridge.hpp"
@@ -32,6 +33,7 @@ struct Want {
     int prog[2] = {1, 2};
     int combi = 0;
     bool interpret = false;
+    uint32_t serial = 0;   // which set_params() asked for it (not compared)
     bool operator==(const Want& o) const {
         return prog[0] == o.prog[0] && prog[1] == o.prog[1] && combi == o.combi && interpret == o.interpret;
     }
@@ -54,7 +56,7 @@ public:
             names_[1][size_t(n)] = unit_->combi_name(n);
         }
         // the combis' contents as the flash holds them: words 0 and 1 the memories for A and B
-        // (1-200), word 10 the routing (the firmware's c0002e1c reads them; NOTES.md)
+        // (1-200), word 10 the routing (the firmware's c0002e1c reads them; core/SOURCE.md)
         for (int n = 1; n <= 200; n++) {
             const size_t rec = 0x5c000 + size_t((n - 1) / 50) * 0x1000 + size_t((n - 1) % 50) * 0x50;
             auto word = [&](int i) {
@@ -72,6 +74,49 @@ public:
         return true;
     }
 
+    // ---- the front panel: keys and encoders into the firmware's panel chain, from the audio
+    // thread (keys through a queue with a minimum hold, detents through counters)
+    void panel_key(int id, bool down) override {
+        if (id >= kEncoderIds && id < kEncoderIds + 50) {
+            const int i = (id - kEncoderIds) / 10, k = (id - kEncoderIds) % 10;
+            if (k < 2) {
+                if (down) detents_[size_t(i)].fetch_add(k ? 1 : -1, std::memory_order_relaxed);
+                return;
+            }
+            if (k != 2 || kTap[i] < 0) return;
+            id = kTap[i];
+        }
+        keys_.push(id, down);
+    }
+    kit::PanelState panel() const override {
+        kit::PanelState s;
+        s.valid = !failed_.load();
+        s.leds.assign(NumLeds, 0);
+        s.pixels.assign(128 * 64, 0);
+        uint32_t word = 0;
+        unit_->panel_view(s.pixels.data(), &word);
+        for (int i = 0; i < NumLeds; i++) s.leds[size_t(i)] = (word >> kLedBit[i] & 1) ? 255 : 0;
+        // memories chosen on the panel (or by a combi) go back to the host's parameters
+        const bool taken = taken_.load(std::memory_order_acquire) == asked_;   // first: then what is published is at least as new
+        const uint64_t p = published_.load(std::memory_order_acquire);
+        const Seen seen = seen_unpack(p);
+        const bool loading = (p >> 48 & 3) || !taken;
+        if (!loading && v_.size() >= NumParams && seen.single[0] >= 1 && seen.single[0] <= 200 && seen.single[1] >= 1 &&
+            seen.single[1] <= 200 &&
+            (std::lround(v_[ProgA]) != long(seen.single[0]) || std::lround(v_[ProgB]) != long(seen.single[1]))) {
+            if (seen.single[0] != offered_[0] || seen.single[1] != offered_[1]) {
+                offered_[0] = seen.single[0], offered_[1] = seen.single[1];
+                serial_++;
+            }
+            s.adopt.assign(2, 0.0f);
+            s.adopt[ProgA] = float(seen.single[0]);
+            s.adopt[ProgB] = float(seen.single[1]);
+        }
+        s.adopt_serial = serial_;
+        offer_.report(s);
+        return s;
+    }
+
     void prepare(int host_rate, int max_block) override {
         const int fpb = unit_->frames_per_block();
         bridge_.setup(host_rate, max_block, unit_->rate_hz(), 1, 0.0, 2);
@@ -87,6 +132,7 @@ public:
 
     void set_params(const std::vector<float>& v) override {
         v_ = v;
+        offer_.host_set(v);
         Want w;
         w.prog[0] = std::clamp(int(std::lround(v[ProgA])), 1, 200);
         w.prog[1] = std::clamp(int(std::lround(v[ProgB])), 1, 200);
@@ -104,6 +150,7 @@ public:
             published_.store(seen_pack(seen_));
             owner_.store(Free, std::memory_order_release);
         } else {
+            w.serial = ++asked_;
             mail_.post(w);
         }
     }
@@ -150,14 +197,28 @@ public:
         }
         audio_ = true;
         Want w;
-        if (mail_.take(w)) send(w, false);
+        const bool took = mail_.take(w);
+        if (took) send(w, false);
+        panel_in();
         bridge_.process(in, out_l, out_r, n, [this](const float* const* x, float* l, float* r, int count) { render(x, l, r, count); });
-        published_.store(seen_pack(seen_), std::memory_order_relaxed);
+        published_.store(seen_pack(seen_) | uint64_t(loading_[0]) << 48 | uint64_t(loading_[1]) << 49, std::memory_order_release);
+        if (took) taken_.store(w.serial, std::memory_order_release);   // after the loads it started are published
     }
 
 private:
-    static constexpr double kPowerOnQuietMs = 2000;   // the firmware's power-on loads come in two bursts 1.3 s apart (NOTES.md)
+    // audio thread: queued keys (held at least kKeyHoldMs of unit time, so the firmware's debounce
+    // sees them) and detents into the unit
+    void panel_in() {
+        vverb::Unit& u = *unit_;
+        const uint64_t now = uint64_t(u.ms() * 1000.0);
+        keys_.poll(now, uint64_t(kKeyHoldMs * 1000.0), [&](int bit, bool down) { u.key(bit, down); });
+        for (size_t i = 0; i < detents_.size(); i++)
+            if (const int n = detents_[i].exchange(0, std::memory_order_relaxed)) u.turn(int(i), n);
+    }
+    static constexpr double kPowerOnQuietMs = 2000;   // the firmware's power-on loads come in two bursts 1.3 s apart (core/SOURCE.md)
     static constexpr double kLoadQuietMs = 500;
+    static constexpr double kKeyHoldMs = 80;   // the firmware scans the keys every 8 ticks and wants 3 scans
+    static constexpr double kLoadMs = 4000;    // a load by MIDI is done when the firmware holds it, or after this
     enum { Free, Control, Audio };
 
     int want_inputs() const { return inputs_.load(std::memory_order_relaxed); }
@@ -170,6 +231,8 @@ private:
         if (w.interpret != sent_.interpret || settle) unit_->board.core.jit_run = !w.interpret;
         auto load = [&](int engine, int number) {
             unit_->program(engine, number);
+            for (int e = 0; e < 2; e++)
+                if (engine == 2 || engine == e) loading_[e] = true, load_until_[e] = unit_->ms() + kLoadMs;
             if (settle) {
                 try {
                     unit_->settle(kLoadQuietMs, 10000);
@@ -187,6 +250,21 @@ private:
         }
         sent_ = w;
         read_seen();
+        if (settle) loading_[0] = loading_[1] = false;
+    }
+
+    // after each run of the unit: a load is done when the firmware holds what was sent; outside a
+    // load, a memory the firmware holds that differs from what was sent was chosen on the panel,
+    // and becomes what was sent (a host change is then compared with it)
+    void track_loads() {
+        for (int e = 0; e < 2; e++) {
+            const uint32_t now = seen_.single[e];
+            if (loading_[e]) {
+                if ((sent_.combi == 0 && now == uint32_t(sent_.prog[e])) || unit_->ms() > load_until_[e]) loading_[e] = false;
+            } else if (sent_.combi == 0 && now >= 1 && now <= 200 && now != uint32_t(sent_.prog[e])) {
+                sent_.prog[e] = int(now);
+            }
+        }
     }
 
     void read_seen() {
@@ -259,6 +337,7 @@ private:
             in_n_ -= used;
         }
         read_seen();
+        track_loads();
         const size_t give = std::min(size_t(count), out_n_);
         std::copy(out_fifo_[0].begin(), out_fifo_[0].begin() + long(give), l);
         std::copy(out_fifo_[1].begin(), out_fifo_[1].begin() + long(give), r);
@@ -268,7 +347,7 @@ private:
         out_n_ -= give;
     }
 
-    // the firmware's current memories and routing (v1.2 RAM; NOTES.md)
+    // the firmware's current memories and routing (v1.2 RAM; core/SOURCE.md)
     static constexpr uint32_t kSingleA = 0xC0200680, kSingleB = 0xC0200684, kRouting = 0xC020081C;
 
     std::unique_ptr<vverb::Unit> unit_;
@@ -292,6 +371,15 @@ private:
     std::atomic<int> inputs_{InAB}, output_{OutAB};
     std::atomic<uint64_t> published_{0};
     std::atomic<bool> failed_{false};
+    kit::PanelKeyQueue<64> keys_;
+    std::array<std::atomic<int>, 5> detents_{};
+    bool loading_[2] = {false, false};
+    double load_until_[2] = {0, 0};
+    mutable kit::FirmwareOffer offer_;
+    mutable uint32_t offered_[2] = {0, 0};
+    mutable uint32_t serial_ = 0;
+    uint32_t asked_ = 0;                 // control thread: the last request posted
+    std::atomic<uint32_t> taken_{0};     // the last request the audio thread has sent
     std::array<char, 200> fail_msg_{};
 };
 
@@ -339,6 +427,7 @@ kit::Info make_info() {
     i.roms = {
         {"flash image (512 KB)", {524288}, {{"51dc201ea23a9467524285261b3563e46421d54b42b448b0860be8f753eee8e3", "v1.2"}}, {"rev2496", "2496"}},
     };
+    i.panel = vverb_layout();
     i.about = "An emulation of a 2000s digital reverb running its own control firmware and DSP program. "
               "Bring your own v1.2 flash image. Not affiliated with or endorsed by the maker.";
     return i;

@@ -8,9 +8,11 @@
 // emulated UART at MIDI speed. The firmware then loads the DSP over its host link as it does on the
 // hardware (about a second of unit time per change, with the unit's own mute).
 //
-// Not offered yet (NOTES.md): editing a memory's parameters and the routing outside a combi (the
-// unit does those on its front panel, whose LCD is not modelled), the clock rate (the firmware's own
-// setting from the flash image is used), Windows builds.
+// The front panel (vverb_panel.hpp) plays the unit's own keys, encoders, LCD and LEDs through the
+// firmware's panel chain; a memory chosen there is offered back to the host's parameters.
+//
+// Not offered yet (core/SOURCE.md): the clock rate (the firmware's own setting from the flash image
+// is used), the web page.
 #pragma once
 #include "../../shared/core/machine.hpp"
 

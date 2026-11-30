@@ -1,15 +1,15 @@
 # The V-Verb plugin. Hosts key saved sessions on the manufacturer and plugin codes: never change them
 # once released. Rflx is shared by every reflecticon plugin (the 224 first used it).
 #
-# The core needs GCC/Clang (__int128, [[clang::musttail]], builtins): the root CMakeLists.txt leaves
-# this folder out under MSVC. The SHARC translator (JIT, AArch64 only) is built where the target has
-# an arm64 slice; elsewhere the interpreter runs alone (same results, more CPU). NOTES.md has both.
+# Under MSVC (the Windows plugins) the interpreter uses the portable fallbacks of
+# core/sharc/sharc_port.hpp (128-bit integers, bit scans, no threaded dispatch). The SHARC translator (JIT, AArch64 only) is built where the target has
+# an arm64 slice; elsewhere the interpreter runs alone (same results, more CPU). core/SOURCE.md has both.
 
 # ARM side: the vendored SkyEmu core (unmodified, core/arm7/vendor/skyemu) in its one C file
 add_library(vverb_arm7 STATIC core/arm7/arm7_core.c)
 set_target_properties(vverb_arm7 PROPERTIES C_STANDARD 11 POSITION_INDEPENDENT_CODE ON)
 target_include_directories(vverb_arm7 PRIVATE core/arm7/vendor/skyemu)
-target_compile_options(vverb_arm7 PRIVATE -O2 -w)
+target_compile_options(vverb_arm7 PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/O2 /w,-O2 -w>)
 
 # AsmJit (zlib licence, core/sharc/third_party/asmjit), only for an arm64 target
 set(VVERB_JIT OFF)
@@ -30,7 +30,8 @@ if(VVERB_JIT)
 endif()
 
 # The unit: the A7S board, the SHARC board and interpreter (+ translator), the link between them.
-# -frounding-math: the interpreter runs host float arithmetic in round-toward-zero (NOTES.md).
+# -frounding-math (MSVC: /fp:strict): the interpreter runs host float arithmetic in round-toward-zero
+# (core/SOURCE.md), so the compiler must neither fold it nor contract it into FMAs.
 add_library(vverb_unit STATIC
     core/arm7/vv_system.cpp
     core/sharc/sharc_core.cpp
@@ -40,7 +41,8 @@ add_library(vverb_unit STATIC
     core/vverb_unit.cpp)
 set_target_properties(vverb_unit PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(vverb_unit PUBLIC cxx_std_17)
-target_compile_options(vverb_unit PRIVATE -O2 -fno-strict-aliasing -frounding-math -ffp-contract=off -Wno-unused-parameter)
+target_compile_options(vverb_unit PRIVATE
+    $<IF:$<CXX_COMPILER_ID:MSVC>,/O2 /fp:strict /wd4100 /wd4244 /wd4267,-O2 -fno-strict-aliasing -frounding-math -ffp-contract=off -Wno-unused-parameter>)
 target_link_libraries(vverb_unit PUBLIC vverb_arm7)
 if(VVERB_JIT)
     target_link_libraries(vverb_unit PRIVATE vverb_asmjit)
@@ -63,9 +65,9 @@ add_machine_plugin(vverb
 # interpreter against the translator, CPU use. JUCE-free; needs the user's flash image.
 add_executable(vverb_check_machine tests/check_machine.cpp plugin/vverb_machine.cpp)
 target_link_libraries(vverb_check_machine PRIVATE vverb_unit)
-target_compile_options(vverb_check_machine PRIVATE -O2 -g -Wall)
+target_compile_options(vverb_check_machine PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/O2,-O2 -g -Wall>)
 
 # The SHARC interpreter's host-float fast path against its software float path: no firmware needed.
 add_executable(vverb_float_check core/sharc/tests/float_check.cpp)
-target_compile_options(vverb_float_check PRIVATE -O2 -frounding-math -ffp-contract=off)
+target_compile_options(vverb_float_check PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/O2 /fp:strict,-O2 -frounding-math -ffp-contract=off>)
 add_test(NAME vverb_float_check COMMAND vverb_float_check)

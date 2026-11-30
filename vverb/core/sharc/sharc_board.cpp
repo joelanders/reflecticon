@@ -158,7 +158,7 @@ uint32_t Board::ep_chain(int chan, uint32_t cp)
         int64_t e0 = (int64_t)ei - SDRAM_BASE;
         if (em == 0) core.fail("EP DMA" + std::to_string(chan) + " TCB " + hx(a) + ": EM 0 not modelled");
         if (!(e0 >= 0 && e0 < SDRAM_WORDS)) {
-            // [A6 in ../../NOTES.md] An external index outside the SDRAM's range. The delay programs
+            // [A6 in ../SOURCE.md] An external index outside the SDRAM's range. The delay programs
             // make one when a tap address borrows below the SDRAM base before their wrap mask:
             // 0x03FFFFF0 AND 0x040FFFFF gives 0x000FFFF0 where 0x040FFFF0 (the line's last word)
             // was meant. What the part does with it is not known here; as for a burst past the top

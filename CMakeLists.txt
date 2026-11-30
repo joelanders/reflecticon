@@ -74,7 +74,4 @@ add_subdirectory(dn780)
 add_subdirectory(rmx16)
 add_subdirectory(dmx1580)
 add_subdirectory(sg323)
-# The V-Verb's core needs GCC or Clang (vverb/CMakeLists.txt): not built with MSVC yet.
-if(NOT MSVC)
-    add_subdirectory(vverb)
-endif()
+add_subdirectory(vverb)

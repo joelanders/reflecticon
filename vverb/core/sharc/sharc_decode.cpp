@@ -309,16 +309,16 @@ SH_AI bool pair_off(uint32_t a, uint32_t& off) { off = a - 0x40000u; return Core
 SH_AI uint64_t ld_pair(Core& c, uint32_t a)
 {
     uint32_t off;
-    if (__builtin_expect(pair_off(a, off), 1)) { uint64_t v; std::memcpy(&v, &c.flat[off], 8); return v; }
+    if (SH_LIKELY(pair_off(a, off))) { uint64_t v; std::memcpy(&v, &c.flat[off], 8); return v; }
     uint32_t x = c.ld(a);
     return x | (uint64_t)c.ld(a + simd_k(a)) << 32;
 }
 SH_AI void st_pair(Core& c, uint32_t a, uint64_t v)
 {
     uint32_t off;
-    if (__builtin_expect(pair_off(a, off), 1)) {
+    if (SH_LIKELY(pair_off(a, off))) {
         std::memcpy(&c.flat[off], &v, 8);
-        if (__builtin_expect(off + 1 < c.code_hi, 0)) c.invalidate_words(a, 2);
+        if (SH_UNLIKELY(off + 1 < c.code_hi)) c.invalidate_words(a, 2);
         return;
     }
     c.st(a, (uint32_t)v);
@@ -388,7 +388,7 @@ template <bool SUB> struct KMF {
         uint32x2_t xm = v_ld(c, o.cxm), ym = v_ld(c, o.cym), xa = v_ld(c, o.cxa), ya = v_ld(c, o.cya);
         uint32x2_t m = v_u(vmul_f32(v_f(xm), v_f(ym)));
         uint32x2_t a = v_u(SUB ? vsub_f32(v_f(xa), v_f(ya)) : vadd_f32(v_f(xa), v_f(ya)));
-        if (__builtin_expect(v_all(vand_u32(v_ok(xm, ym, m), v_ok(xa, ya, a))), 1)) {
+        if (SH_LIKELY(v_all(vand_u32(v_ok(xm, ym, m), v_ok(xa, ya, a))))) {
             v_st(c, o.crm, m);
             v_st(c, o.cra, a);                                  // the ALU result wins on crm == cra
             v_astat(c, ALU_FL | MUL_FL, vorr_u32(vorr_u32(v_mul_fl(m), v_alu_fl(a)), vdup_n_u32(AF)));
@@ -420,7 +420,7 @@ template <bool SUB> struct KFAdd {
 #ifdef SH_NEON
         uint32x2_t x = v_ld(c, o.crx), y = v_ld(c, o.cry);
         uint32x2_t r = v_u(SUB ? vsub_f32(v_f(x), v_f(y)) : vadd_f32(v_f(x), v_f(y)));
-        if (__builtin_expect(v_all(v_ok(x, y, r)), 1)) {
+        if (SH_LIKELY(v_all(v_ok(x, y, r)))) {
             v_st(c, o.crn, r);
             v_astat(c, ALU_FL, vorr_u32(v_alu_fl(r), vdup_n_u32(AF)));
             return;
@@ -451,7 +451,7 @@ struct KFMul {
 #ifdef SH_NEON
         uint32x2_t x = v_ld(c, o.crx), y = v_ld(c, o.cry);
         uint32x2_t r = v_u(vmul_f32(v_f(x), v_f(y)));
-        if (__builtin_expect(v_all(v_ok(x, y, r)), 1)) {
+        if (SH_LIKELY(v_all(v_ok(x, y, r)))) {
             v_st(c, o.crn, r);
             v_astat(c, MUL_FL, v_mul_fl(r));
             return;
@@ -464,7 +464,7 @@ struct KFMul {
 
 SH_AI void bcast_copy(Core& c, uint32_t mask)
 {
-    while (mask) { int r = __builtin_ctz(mask); c.Y.R[r] = c.X.R[r]; mask &= mask - 1; }
+    while (mask) { int r = ctz32(mask); c.Y.R[r] = c.X.R[r]; mask &= mask - 1; }
 }
 
 template <class K, bool SIMD, bool DMD, bool PMD>
@@ -585,22 +585,22 @@ template <Handler H> void thr(Core& c, const Op* op)
     c.cur_pc = op->pc;
     c.q[0] = op->pc + 1;                                    // the queue as the instruction sees it
     H(c, *op);
-    if (__builtin_expect(((++c.steps == c.t_lim) | c.br_kind | (c.mpend_n != 0) | c.t_exit | op[1].stop) != 0, 0)) {
+    if (SH_UNLIKELY(((++c.steps == c.t_lim) | c.br_kind | (c.mpend_n != 0) | c.t_exit | op[1].stop) != 0)) {
         c.t_last = op;
         return;
     }
-    [[clang::musttail]] return op[1].t(c, op + 1);
+    SH_MUSTTAIL return op[1].t(c, op + 1);
 }
 void thr_generic(Core& c, const Op* op)
 {
     c.cur_pc = op->pc;
     c.q[0] = op->pc + 1;
     op->h(c, *op);
-    if (__builtin_expect(((++c.steps == c.t_lim) | c.br_kind | (c.mpend_n != 0) | c.t_exit | op[1].stop) != 0, 0)) {
+    if (SH_UNLIKELY(((++c.steps == c.t_lim) | c.br_kind | (c.mpend_n != 0) | c.t_exit | op[1].stop) != 0)) {
         c.t_last = op;
         return;
     }
-    [[clang::musttail]] return op[1].t(c, op + 1);
+    SH_MUSTTAIL return op[1].t(c, op + 1);
 }
 // The specialised handlers met so far, with their threaded forms and shapes (for the JIT). One
 // registry for the process, filled as decoding first meets each handler, on whichever thread runs a
@@ -827,7 +827,7 @@ void h_rti(Core& c, const Op& o)
 {
     branch(c, c.pop_pc(), o.x8 & 2);
     if (c.imaskp) {                                // return_from_interrupt: clear the highest
-        int hi = 31 - __builtin_clz(c.imaskp);     // IMASKP bit; LPISUMI also clears the LIRPTL
+        int hi = 31 - clz32(c.imaskp);     // IMASKP bit; LPISUMI also clears the LIRPTL
         c.imaskp &= ~(1u << hi);                   // mask pointer bits
         if (hi == LPISUMI) c.lrptl &= ~0x0F000000u;
     }

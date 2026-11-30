@@ -23,14 +23,10 @@
 #include <stdexcept>
 #include <string>
 
-#ifndef SH_AI
-#define SH_AI __attribute__((always_inline)) inline
-#endif
+#include "sharc_port.hpp"
 
 namespace sh {
 
-using i128 = __int128;
-using u128 = unsigned __int128;
 
 struct Error : std::runtime_error {
     explicit Error(const std::string& s) : std::runtime_error(s) {}
@@ -104,9 +100,9 @@ SH_AI int fexp(uint32_t r) { return (int)((r >> 23) & 0xFF) - 127 - 23; }
 SH_AI int bitlen128(u128 m)
 {
     uint64_t hi = (uint64_t)(m >> 64);
-    if (hi) return 64 + (64 - __builtin_clzll(hi));
+    if (hi) return 64 + (64 - clz64(hi));
     uint64_t lo = (uint64_t)m;
-    return lo ? 64 - __builtin_clzll(lo) : 0;
+    return lo ? 64 - clz64(lo) : 0;
 }
 struct FR { uint32_t r, fl, stk; };          // result, ASTAT flags, STKY bits
 // round (-1)^neg * m * 2^e to a 24-bit significand, truncating; fl: AZ (underflow or m=0) / AV
@@ -150,7 +146,7 @@ SH_AI bool fadd_fast(uint32_t bx, uint32_t by, bool sub, FR& out)
     uint32_t sb = 0;
     uint64_t m = (uint64_t)mt;
     if (mt < 0) { sb = 0x80000000u; m = (uint64_t)(-mt); }
-    int nb = 64 - __builtin_clzll(m);
+    int nb = 64 - clz64(m);
     int sh = nb - 24;
     int be = e0 + sh;
     if (sh > 0) m >>= sh; else m <<= -sh;
@@ -161,7 +157,7 @@ SH_AI bool fadd_fast(uint32_t bx, uint32_t by, bool sub, FR& out)
 }
 
 // Fx +/- Fy family: op 0x81 add, 0x82 sub, 0x89 (x+y)/2, 0x91 ABS(x+y), 0x92 ABS(x-y)
-__attribute__((noinline)) inline FR fadd_slow(uint32_t bx, uint32_t by, int op)
+SH_NOINLINE inline FR fadd_slow(uint32_t bx, uint32_t by, int op)
 {
     int cx = fcls(bx), cy = fcls(by);
     if (cx == 3 || cy == 3) return NANRES_A;
@@ -275,7 +271,7 @@ SH_AI FR fadd_op(uint32_t bx, uint32_t by, int op)
 }
 
 // Fx * Fy -> r, MUL flags, STKY
-__attribute__((noinline)) inline FR fmul_slow(uint32_t bx, uint32_t by)
+SH_NOINLINE inline FR fmul_slow(uint32_t bx, uint32_t by)
 {
     int cx = fcls(bx), cy = fcls(by);
     uint32_t sign = (bx ^ by) >> 31;
@@ -738,7 +734,7 @@ SH_AI void shift_op(PE& p, int sop, int rn, int rx, uint32_t data)
     }
     default: {                                              // 0x22 / 0x23 LEFTZ / LEFTO
         uint32_t v = sop == 0x22 ? x : ~x;
-        uint32_t r = v ? __builtin_clz(v) : 32;
+        uint32_t r = v ? clz32(v) : 32;
         uint32_t fl = (r == 32 ? SV : 0) | (((x >> 31) == (sop == 0x22 ? 1u : 0u)) ? SZ : 0);
         p.R[rn] = r;
         p.astat = (p.astat & ~SHF_FL) | fl;

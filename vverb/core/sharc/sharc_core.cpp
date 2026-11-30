@@ -560,7 +560,7 @@ bool Core::run_(uint64_t n, bool skip_first)
                 }
                 uint64_t s = steps;
                 uint32_t npc; bool nseg;
-                if (__builtin_expect(br_kind | mpend_n, 0)) {
+                if (SH_UNLIKELY(br_kind | mpend_n)) {
                     if (br_kind == 1 && !mpend_n) {         // plain jump: empty queue, refill from the target
                         br_kind = 0;
                         fpc = br_tgt; rdr = true;
