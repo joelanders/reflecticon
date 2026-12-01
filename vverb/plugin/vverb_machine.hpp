@@ -31,5 +31,7 @@ const kit::MachineType& machine_type();
 bool display_text(vverb::Unit& u, int engine, int slot, int v, char* out);
 // how many slots the algorithm engine e is running has (0: not known)
 int display_slots(vverb::Unit& u, int engine);
+// the NRPN number of that slot (-1: none)
+int display_slot_nrpn(vverb::Unit& u, int engine, int slot);
 
 }  // namespace vverbplug

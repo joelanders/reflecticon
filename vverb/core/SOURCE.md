@@ -50,12 +50,18 @@ Each call to `c000055c` is caught (its text kept) instead of run, and the core, 
 glue registers and the 4 KB of RAM below the stack pointer are then put back. The value and
 c0200810 are set for the call and put back. The stack must be put back too: the firmware reads
 stack it has not written, and with the call's stack writes left, memory loads stopped taking
-effect [E]. `check_machine` 6b calls every slot of both engines at about 65 000 stopping points
-(idle, during and after loads on 9 algorithms, while the EDIT page redraws) and finds no RAM byte
-changed (the calls write at most 816 bytes below the pointer), and runs two units on the same
+effect [E]. `check_machine` 6b calls every slot of both engines at about 56 000 stopping points
+(idle, during and after loads on all 14 algorithms, while the EDIT page redraws) and finds no RAM byte
+changed (the calls write at most 832 bytes below the pointer), and runs two units on the same
 input, one making the calls and one not, to the same audio, LCD, MIDI out, core and RAM. A text
-can depend on the engine's other settings (a decay time on the size), so any change to an engine's
-values makes all of its texts again, at most 4 per `process()` call (1-75 us each). The host's own
+can depend on the engine's other settings (a decay time on the size) and on state the firmware
+works out after it has taken a value: DECAY's text (algorithms 0-7) ignores the value written for
+the call and follows a decay the firmware derives about 1.5 ms after the table changes, and after
+a load [E]. So any change to an engine's values makes all of its texts again, then once more 30 ms
+later, and one text is made again every 4 ms of unit time round both engines; at most 4 per
+`process()` call (1-75 us each). `check_machine` 7b loads memories 1-14 (one per algorithm) and
+changes DECAY at 32- and 64-sample host blocks, and compares every readout with what a unit at
+rest draws. The firmware takes an NRPN anywhere from a few ms to over a second after it arrives. The host's own
 display of a value (an automation lane) is still the step number.
 
 Skipping. Most of the ARM's steps go to loops that wait: the firmware's scheduler finding no task

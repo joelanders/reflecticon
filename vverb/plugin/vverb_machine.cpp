@@ -567,6 +567,8 @@ private:
     static constexpr double kKeyHoldMs = 80;   // the firmware scans the keys every 8 ticks and wants 3 scans
     static constexpr double kLoadMs = 4000;    // a load by MIDI is done when the firmware holds it, or after this
     static constexpr int kTextsPerBlock = 4;   // display texts made per process() call (a memory load changes ~30)
+    static constexpr double kTextAgainMs = 30;  // an engine's texts made once more this long after its values change
+    static constexpr double kRefreshMs = 4;     // one text made again this often, round both engines
     static constexpr double kSettingMs = 300;  // a sent setting is waited for this long before the panel may override it
     enum { Free, Control, Audio };
 
@@ -730,12 +732,20 @@ private:
         return false;
     }
     // format what changed, at most `budget` texts this time (each is a short run of the ARM). A text
-    // can depend on the engine's other settings (a decay time on the size), so any change to an
-    // engine's values makes all of its texts again.
+    // can depend on the engine's other settings (a decay time on the size) and on state the firmware
+    // works out after it has taken a value (DECAY's text, about 1.5 ms later, and after a load), so
+    // any change to an engine's values makes all of its texts again, then once more kTextAgainMs
+    // later; and one text is made again every kRefreshMs, round the settings of both engines.
     void format_settings(int budget) {
+        const double now = unit_->ms();
         for (int e = 0; e < 2; e++) {
             if (loading_[e]) continue;
-            if (fw_[e] != text_of_[e]) text_of_[e] = fw_[e], fmt_val_[e].fill(-1);
+            if (fw_[e] != text_of_[e]) {
+                text_of_[e] = fw_[e], fmt_val_[e].fill(-1);
+                again_at_[e] = now + kTextAgainMs;
+            } else if (again_at_[e] > 0 && now >= again_at_[e]) {
+                again_at_[e] = 0, fmt_val_[e].fill(-1);
+            }
             for (size_t i = 0; i < size_t(NumSettings) && budget > 0; i++) {
                 const int f = fw_[e][i];
                 if (f < 0 || f == fmt_val_[e][i]) continue;
@@ -748,6 +758,18 @@ private:
                 put_text(text_[e][i], f, b);
                 fmt_val_[e][i] = int16_t(f);
             }
+        }
+        if (budget <= 0 || now < next_refresh_ms_) return;
+        next_refresh_ms_ = now + kRefreshMs;
+        for (int tries = 0; tries < 2 * NumSettings; tries++) {
+            refresh_ = (refresh_ + 1) % (2 * NumSettings);
+            const int e = refresh_ / NumSettings;
+            const size_t i = size_t(refresh_ % NumSettings);
+            const int f = fw_[e][i];
+            if (loading_[e] || f < 0 || fmt_val_[e][i] != f) continue;   // those still to make are made above
+            char b[kTextLen + 1];
+            if (format(e, i, f, b)) put_text(text_[e][i], f, b);
+            break;
         }
     }
     bool vverb_settled() { return vv_arm7_settled(unit_->sys.cpu()); }
@@ -944,6 +966,8 @@ private:
     std::array<std::array<std::atomic<bool>, NumSettings>, 2> busy_pub_{};
     std::array<PerSetting, 2> fmt_val_ = {filled(-1), filled(-1)};   // unit owner: the value each text is for
     std::array<PerSetting, 2> text_of_ = {filled(-1), filled(-1)};   // the engine's values its texts were made from
+    double again_at_[2] = {0, 0}, next_refresh_ms_ = 0;
+    int refresh_ = 0;
     std::array<std::array<Text, NumSettings>, 2> text_{};
     template <int N = NumSettings>
     static std::array<int16_t, N> filled(int16_t v) {
@@ -1036,6 +1060,12 @@ bool display_text(vverb::Unit& u, int engine, int slot, int v, char* out) { retu
 int display_slots(vverb::Unit& u, int engine) {
     const uint32_t alg = u.sys.r32(kAlgorithm + 4 * uint32_t(engine & 1));
     return alg < 14 ? kAlgTables[alg].count : 0;
+}
+
+int display_slot_nrpn(vverb::Unit& u, int engine, int slot) {
+    const uint32_t alg = u.sys.r32(kAlgorithm + 4 * uint32_t(engine & 1));
+    if (alg >= 14 || slot < 0 || slot >= kAlgTables[alg].count) return -1;
+    return int(u.sys.r32(kAlgTables[alg].desc + uint32_t(4 * kAlgTables[alg].stride * slot) + 4));
 }
 
 const kit::MachineType& machine_type() {

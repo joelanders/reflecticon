@@ -540,8 +540,8 @@ int main(int argc, char** argv) {
             };
             if (up) {
                 run(1, 3);
-                for (int prog : {2, 9, 41, 120, 160, 190, 60, 80}) u.program(0, prog), run(2, 4);
-                for (int prog : {30, 100, 150}) u.program(1, prog), run(2, 4);
+                for (int prog = 2; prog <= 14; prog++) u.program(0, prog), run(1.5, 6);   // memories 1-14: one per algorithm
+                for (int prog : {30, 100, 150}) u.program(1, prog), run(1.5, 6);
                 tap(vverbplug::KeyEdit);
                 for (int enc : {4, 1, 2, 3, 4}) {
                     for (int d : {1, 1, -1, 2}) u.turn(enc, d), run(0.15, 1);
@@ -555,7 +555,7 @@ int main(int argc, char** argv) {
                               "changes%s%s",
                               t.probes, algs.size(), t.calls, t.texts, t.outside, t.other, t.first.empty() ? "" : "; first: ",
                               t.first.c_str());
-                check(t.outside == 0 && t.other == 0 && t.texts == t.calls && algs.size() >= 8, line);
+                check(t.outside == 0 && t.other == 0 && t.texts == t.calls && algs.size() == 14, line);
                 std::printf("       the calls wrote at most %u of the %u bytes below the stack pointer (put back after); it was at "
                             "%08x-%08x\n", t.deepest, vv7::System::kCallWindow, t.sp_lo, t.sp_hi);
             }
@@ -774,6 +774,113 @@ int main(int argc, char** argv) {
         std::snprintf(line, sizeof line, "DECAY 100 against 10 on memory 1: the tail 0.5-2.5 s after the input stops is %.1f dB louder",
                       10 * std::log10(e100 / std::max(e10, 1e-30)));
         check(e100 > e10 * 2, line);   // at least 3 dB
+    }
+
+    std::printf("7b. readouts are what the display shows, after loads and after DECAY changes\n");
+    {
+        using namespace vverbplug;
+        std::string err;
+        // the parameter for (engine, NRPN number), from its help text
+        auto param_of = [&](int e, int nrpn) {
+            for (size_t i = 0; i < t.info.params.size(); i++) {
+                const std::string& h = t.info.params[i].help;
+                const size_t at = h.find("as NRPN ");
+                if (at != std::string::npos && (h.rfind("Engine B", 0) == 0) == (e == 1) && std::atoi(h.c_str() + at + 8) == nrpn)
+                    return int(i);
+            }
+            return -1;
+        };
+        // a unit at rest: engine e's texts for every slot, by parameter index
+        auto rest_texts = [&](vverb::Unit& u, int e) {
+            std::map<int, std::string> out;
+            while (!vv_arm7_settled(u.sys.cpu())) u.sys.run(1);
+            for (int slot = 0, n = display_slots(u, e); slot < n; slot++) {
+                char b[24];
+                const int v = int(u.sys.r32(0xC0213D3C + 4 * uint32_t(e * 30 + slot)));
+                if (display_text(u, e, slot, v, b)) out[param_of(e, display_slot_nrpn(u, e, slot))] = b;
+            }
+            return out;
+        };
+        auto run_unit = [](vverb::Unit& u, double sec) {
+            for (int k = 0, n = int(sec * u.rate_hz() / u.frames_per_block()); k < n; k++) {
+                u.board.in_n = size_t(u.frames_per_block());
+                u.board.in_pos = u.board.out_n = 0;
+                u.run_block();
+            }
+        };
+        auto play = [](kit::Machine& m, double sec, int block) {
+            std::vector<float> z(size_t(block), 0.0f), l(size_t(block), 0.0f), r(size_t(block), 0.0f);
+            const float* in[2] = {z.data(), z.data()};
+            for (int k = 0; k < int(sec * 48000 / block); k++) m.process(in, l.data(), r.data(), block);
+        };
+        vverb::Unit ref;
+        const bool up = ref.power_on(roms.bytes(0), true, &err);
+        check(up, "a reference unit powers on" + (up ? std::string() : ": " + err));
+        if (up) {
+            // memories 1-14 (one per algorithm) on engine A, nothing edited first, 512-sample blocks
+            auto m = t.boot(roms, "", &err);
+            m->prepare(48000, 512);
+            auto v = defaults(t);
+            m->set_params(v);
+            play(*m, 0.5, 512);
+            int wrong = 0, compared = 0;
+            std::string first;
+            for (int n = 1; n <= 14; n++) {
+                v[ProgA] = float(n);
+                m->set_params(v);
+                play(*m, 1.5, 512);
+                ref.program(0, n);
+                run_unit(ref, 2.5);
+                const auto want = rest_texts(ref, 0);
+                const auto got = m->readouts().param;
+                for (auto& [i, txt] : want) {
+                    compared++;
+                    if (i >= 0 && got[size_t(i)] != txt) {
+                        wrong++;
+                        if (first.empty()) first = "; first: memory " + std::to_string(n) + " " + t.info.params[size_t(i)].id + " '" + got[size_t(i)] + "', at rest '" + txt + "'";
+                    }
+                }
+            }
+            check(wrong == 0 && compared > 100, "memories 1-14 loaded on engine A: " + std::to_string(compared) +
+                                                    " readouts compared with a unit at rest, " + std::to_string(wrong) + " differ" + first);
+
+            // DECAY changed by the host on memory 1, read 0.5 s after the firmware holds it, at 32- and
+            // 64-sample blocks
+            vverb::Unit r2;
+            r2.power_on(roms.bytes(0), true, &err);
+            const int decay = param_index(t, "decay");
+            const int vals[] = {40, 100, 10, 84, 85, 86};
+            std::map<int, std::string> want;
+            const uint8_t st = uint8_t(0xB0 | r2.midi_channel(0));
+            for (int x : vals) {
+                const uint8_t msg[12] = {st, 99, 0, st, 98, 16, st, 6, uint8_t(x >> 7), st, 38, uint8_t(x & 127)};
+                r2.midi(msg, sizeof msg);
+                // the firmware takes an NRPN anywhere from a few ms to over a second later: wait for
+                // it to hold the value, then a little longer
+                for (int w = 0; w < 300 && r2.sys.r32(0xC0213D3C + 4 * 15) != uint32_t(x); w++) run_unit(r2, 0.01);
+                run_unit(r2, 0.3);
+                want[x] = rest_texts(r2, 0)[decay];
+            }
+            for (int block : {32, 64}) {
+                auto m2 = t.boot(roms, "", &err);
+                m2->prepare(48000, block);
+                auto v2 = defaults(t);
+                m2->set_params(v2);
+                play(*m2, 0.5, block);
+                int bad = 0;
+                std::string seen;
+                for (int x : vals) {
+                    v2[size_t(decay)] = float(x);
+                    m2->set_params(v2);
+                    for (int w = 0; w < 300 && fw_str(t, *m2, decay) != std::to_string(x); w++) play(*m2, 0.01, block);
+                    play(*m2, 0.5, block);
+                    const std::string got = m2->readouts().param[size_t(decay)];
+                    if (got != want[x]) bad++;
+                    seen += " " + std::to_string(x) + "='" + got + "'" + (got == want[x] ? "" : "(at rest '" + want[x] + "')");
+                }
+                check(bad == 0, "DECAY changed six times at " + std::to_string(block) + "-sample blocks, read 0.5 s after the firmware holds it:" + seen);
+            }
+        }
     }
 
     std::printf("8. CPU use (one thread, process() only, 10 s of noise, 512-sample blocks)\n");
