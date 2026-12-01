@@ -418,11 +418,11 @@ int main(int argc, char** argv) {
         }
     }
 
-    std::printf("7. engine A's settings by NRPN\n");
+    std::printf("7. each engine's settings by NRPN\n");
     {
         using namespace vverbplug;
         const int decay = param_index(t, "decay"), density = param_index(t, "density"), spread = param_index(t, "spread"),
-                  predelay = param_index(t, "predelay");
+                  predelay = param_index(t, "predelay"), bdecay = param_index(t, "bDecay");
         auto v = defaults(t);
         v[Dsp] = 1;   // interpreted, so allocation counts mean the settings path
         std::string err;
@@ -446,9 +446,12 @@ int main(int argc, char** argv) {
         check(r.param[size_t(decay)] == "84" && r.param[size_t(density)].empty(),
               "memory 1 (V-VERB): DECAY reads 84 from the firmware, DENSITY (not in this algorithm) blank (" +
                   r.param[size_t(decay)] + ", '" + r.param[size_t(density)] + "')");
+        const std::string b0 = r.param[size_t(bdecay)];
         auto p = mm->panel();
         check(p.adopt.size() == t.info.params.size() && p.adopt[size_t(decay)] == 84.0f && std::isnan(p.adopt[size_t(density)]),
               "the firmware's values are offered to the host (DECAY 84; DENSITY left alone)");
+        check(!b0.empty() && p.adopt[size_t(bdecay)] == std::stof(b0),
+              "engine B (memory 2): its DECAY reads " + b0 + " from the firmware and is offered");
         take_offer(p, v);
         mm->set_params(v);
         play(0.3);
@@ -501,13 +504,21 @@ int main(int argc, char** argv) {
         v[size_t(decay)] = 33;
         mm->set_params(v);
         play(0.5);
+        v[size_t(bdecay)] = 20;
+        mm->set_params(v);
+        play(0.5);
+        r = mm->readouts();
+        check(r.param[size_t(bdecay)] == "20" && r.param[size_t(decay)] == "33" && mm->panel().adopt.empty(),
+              "the host sets engine B's DECAY 20 (NRPN 16 on engine B's channel): B holds 20, A keeps 33 (" +
+                  r.param[size_t(bdecay)] + ", " + r.param[size_t(decay)] + ")");
         const std::string st = mm->state();
         auto m2 = t.boot(roms, st, &err);
         m2->prepare(48000, 512);
         m2->set_params(v);   // the session's host values, as a host restores them
         r = m2->readouts();
-        check(r.param[size_t(decay)] == "33" && r.param[ProgA].rfind("2 ", 0) == 0,
-              "the session reopens with memory 2 and DECAY 33 before audio starts (state " + std::to_string(st.size()) + " chars)");
+        check(r.param[size_t(decay)] == "33" && r.param[ProgA].rfind("2 ", 0) == 0 && r.param[size_t(bdecay)] == "20",
+              "the session reopens with memory 2, DECAY 33 and engine B's DECAY 20 before audio starts (state " +
+                  std::to_string(st.size()) + " chars)");
         check(allocs == 0, "the audio thread allocated nothing for the settings (" + std::to_string(allocs) + ")");
         check(mm->readouts().status.empty(), "the DSP kept running");
 

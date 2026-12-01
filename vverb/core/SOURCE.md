@@ -29,8 +29,8 @@ its controllers, the LEDs the word it shifts out. Nothing writes the firmware's 
 memory. Power-on runs before the plugin plays: the firmware's own loads end at about 6.7 s of unit
 time, then 2 s without a DSP write; about 2.5 s on an M2 Pro.
 
-Settings (`plugin/vverb_machine.cpp`). Engine A's settings are host parameters, one per NRPN
-number the firmware takes [S]: its MIDI code (`c00105fc`) takes CC 99/98 as the number and CC 6
+Settings (`plugin/vverb_machine.cpp`). Each engine's settings are host parameters, one per NRPN
+number the firmware takes [S], sent on that engine's MIDI channel: its MIDI code (`c00105fc`) takes CC 99/98 as the number and CC 6
 then 38 as a 14-bit value, and passes it to the running algorithm's own handler (`c0012fd8`), which
 clamps it to that algorithm's maximum and applies it as an edit on the panel would. The numbers are
 global (DECAY is 16 wherever there is one), so a parameter keeps its meaning across memories; 130
@@ -38,7 +38,8 @@ in all over the 14 algorithms, and a parameter the running algorithm lacks reads
 are read back from the firmware's RAM: after a memory load or a panel edit they are offered to the
 host, and `state()` keeps them with the session, sent again once that memory is loaded. One NRPN
 goes out per 4 ms of unit time (12 bytes on the wire), none during a load. Readouts are the
-firmware's own numbers, not the units the display shows. Engine B's settings are not parameters.
+firmware's own numbers, not the units the display shows. Each setting's help names the algorithms
+that take it, from the v1.2 tables (a fixed list in the source; the machine reads the tables at run time).
 
 Skipping. Most of the ARM's steps go to loops that wait: the firmware's scheduler finding no task
 ready, and waits on the DSP flag. `vv_system.cpp` (`run_until`) finds such a loop while running,
@@ -62,7 +63,7 @@ Tags: [S] from the firmware's code, [D] datasheet, [E] measured, [I] inferred, [
   The research models stopped there.
 - Inputs keep their top 24 bits (the unit's converters are 24-bit). Firmware RAM read: `c02004d8`
   rate, `c020079c/7a0/7a4` MIDI channels, `c0200680/684` current memories, `c020081c` routing,
-  `c0200814` engine A's algorithm, `c0213d3c` its setting values, and each algorithm's table of
+  `c0200814/818` each engine's algorithm, `c0213d3c` their setting values (30 per engine), and each algorithm's table of
   {maximum, NRPN number, ...} per slot (addresses in `vverb_machine.cpp`) (v1.2 only; `power_on`
   refuses values out of range).
 - Panel [E]: each key found by pressing its bit where it does something; encoders are quadrature
