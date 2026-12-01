@@ -81,10 +81,16 @@ public:
 	// Call the firmware routine at fn (bit 0 set: Thumb code) with r0-r3 = a, in System mode on the System/User
 	// stack below its pointer, interrupts masked, no devices running and no time passing. Calls it
 	// makes to `hook` (bit 0 as fn's) are not run: on_hook(ctx, their r0-r3) is told of each and it returns at once.
-	// The core, the LCD and the glue registers are then put back as they were (RAM below the stack
-	// pointer stays written). false: the core was mid-instruction, or max_steps ran out.
+	// The core, the LCD, the glue registers and the kCallWindow bytes of RAM below the stack pointer
+	// are then put back as they were: the firmware reads stack it has not written (check_machine 6b
+	// found loads failing when the call's stack writes were left). false: the core was
+	// mid-instruction, max_steps ran out, the stack is not in RAM, or the call wrote at the bottom
+	// of the window (it may have written below it).
 	using CallHook = void (*)(void *ctx, const uint32_t r[4]);
 	bool call(uint32_t fn, const uint32_t a[4], uint32_t hook, CallHook on_hook, void *ctx, uint64_t max_steps);
+	static constexpr uint32_t kCallWindow = 4096;
+	uint32_t call_sp = 0;     // the stack pointer the core had when the last call() began (it writes below it)
+	uint32_t call_depth = 0;  // how far below call_sp the last call wrote, in bytes
 
 	// ---- host inputs
 	// queued onto the MIDI wire into UART0's receiver, one byte per 320 us; false (nothing queued)

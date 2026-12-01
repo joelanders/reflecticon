@@ -284,7 +284,13 @@ bool System::call(uint32_t fn, const uint32_t a[4], uint32_t hook, CallHook on_h
 	static const volatile int zero = 0;
 	// System mode, IRQ and FIQ masked, on the stack of the mode the core was in, below its pointer
 	// (the firmware never sets up the System/User stack)
-	const uint32_t sp0 = (vv_arm7_reg(core, 13) - 256) & ~7u;
+	call_sp = vv_arm7_reg(core, 13);
+	call_depth = 0;
+	uint8_t *win = ram_ptr(call_sp - kCallWindow, kCallWindow);
+	if (!win) return false;
+	uint8_t was[kCallWindow];
+	memcpy(was, win, kCallWindow);
+	const uint32_t sp0 = (call_sp - 256) & ~7u;
 	vv_arm7_set_cpsr(core, 0xDF);
 	vv_arm7_set_reg(core, 13, sp0);
 	vv_arm7_set_reg(core, 14, hook);   // its return lands on the hook with the stack where it began
@@ -308,7 +314,11 @@ bool System::call(uint32_t fn, const uint32_t a[4], uint32_t hook, CallHook on_h
 	vv_arm7_set_state(core, &saved);
 	lcd = lcd0;
 	glue = glue0;
-	return ok;
+	uint32_t low = 0;
+	while (low < kCallWindow && win[low] == was[low]) low++;
+	call_depth = kCallWindow - low;
+	memcpy(win, was, kCallWindow);
+	return ok && low > 0;
 }
 
 bool System::run_until(uint32_t stop_pc, uint64_t max_steps) {

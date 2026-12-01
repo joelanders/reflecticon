@@ -16,8 +16,20 @@
 #pragma once
 #include "../../shared/core/machine.hpp"
 
+namespace vverb {
+class Unit;
+}
+
 namespace vverbplug {
 
 const kit::MachineType& machine_type();
+
+// The display's text for value v in slot `slot` of the algorithm engine e is running, made by the
+// firmware's own drawing code on the unit's ARM core (vv7::System::call); out holds 24 chars. false
+// if it cannot be had now (the core mid-instruction) or nothing was drawn. The machine uses it
+// between DSP blocks; the checks call it directly.
+bool display_text(vverb::Unit& u, int engine, int slot, int v, char* out);
+// how many slots the algorithm engine e is running has (0: not known)
+int display_slots(vverb::Unit& u, int engine);
 
 }  // namespace vverbplug

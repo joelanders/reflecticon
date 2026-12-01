@@ -46,8 +46,14 @@ slot, style; addresses in `vverb_machine.cpp`). It formats c0213d3c[c0200810 * 3
 draws the number and its units through `c000055c` (x, y, text, length, style). `System::call`
 (`vv_system.cpp`) runs that routine on the unit's own ARM core between DSP blocks: in System mode
 with interrupts masked, below the current stack pointer, no devices running and no time passing.
-Each call to `c000055c` is caught (its text kept) instead of run, and the core, the LCD and the
-glue registers are then put back. The value and c0200810 are set for the call and put back. A text
+Each call to `c000055c` is caught (its text kept) instead of run, and the core, the LCD, the
+glue registers and the 4 KB of RAM below the stack pointer are then put back. The value and
+c0200810 are set for the call and put back. The stack must be put back too: the firmware reads
+stack it has not written, and with the call's stack writes left, memory loads stopped taking
+effect [E]. `check_machine` 6b calls every slot of both engines at about 65 000 stopping points
+(idle, during and after loads on 9 algorithms, while the EDIT page redraws) and finds no RAM byte
+changed (the calls write at most 816 bytes below the pointer), and runs two units on the same
+input, one making the calls and one not, to the same audio, LCD, MIDI out, core and RAM. A text
 can depend on the engine's other settings (a decay time on the size), so any change to an engine's
 values makes all of its texts again, at most 4 per `process()` call (1-75 us each). The host's own
 display of a value (an automation lane) is still the step number.

@@ -24,6 +24,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <map>
+#include <set>
+#include <sstream>
 #include <ctime>
 
 namespace {
@@ -443,6 +446,185 @@ int main(int argc, char** argv) {
                       std::to_string(blocks) + " DSP blocks, " + std::to_string(differ) + " differing");
             std::printf("       skipped %.0f %% of the ARM's steps with the unit idle, %.0f %% overall\n", idle,
                         100.0 * double(a.sys.skipped_steps) / double(a.sys.now()));
+        }
+    }
+
+    std::printf("6b. the display-text call leaves the unit as it was\n");
+    {
+        using vverb::Unit;
+        const auto& flash = roms.bytes(0);
+        constexpr uint32_t kValuesAt = 0xC0213D3C;
+        // every slot of the algorithm each engine runs, at its current value; then any RAM byte that
+        // changed, the core, the LCD, MIDI out and time compared with before (mask: changed bytes marked)
+        struct Tally {
+            long probes = 0, calls = 0, texts = 0, outside = 0, other = 0;
+            uint32_t deepest = 0, sp_lo = ~0u, sp_hi = 0;
+            std::string first;   // the first write outside the window, or other change
+        };
+        std::vector<uint8_t> sd, sr;
+        auto call_all = [&](Unit& u, Tally& t, std::vector<uint8_t>* mask) {
+            vv7::System& sys = u.sys;
+            sd = sys.sdram, sr = sys.sram;
+            vv_arm7_state c0, c1;
+            vv_arm7_get_state(sys.cpu(), &c0);
+            const auto lcd0 = sys.lcd;
+            const auto tx0 = sys.uart_tx;
+            const uint64_t now0 = sys.now(), links0 = sys.link_words;
+            uint32_t sp = 0;
+            for (int e = 0; e < 2; e++)
+                for (int slot = 0, n = vverbplug::display_slots(u, e); slot < n; slot++) {
+                    char b[24];
+                    t.calls++;
+                    if (vverbplug::display_text(u, e, slot, int(sys.r32(kValuesAt + 4 * uint32_t(e * 30 + slot))), b)) t.texts++;
+                    sp = sys.call_sp;
+                    t.deepest = std::max(t.deepest, sys.call_depth);
+                }
+            t.probes++;
+            t.sp_lo = std::min(t.sp_lo, sp), t.sp_hi = std::max(t.sp_hi, sp);
+            vv_arm7_get_state(sys.cpu(), &c1);
+            if (std::memcmp(&c0, &c1, sizeof c0) || std::memcmp(&lcd0, &sys.lcd, sizeof lcd0) || tx0 != sys.uart_tx ||
+                now0 != sys.now() || links0 != sys.link_words) {
+                if (t.first.empty()) t.first = "the core, LCD, MIDI out or time changed";
+                t.other++;
+            }
+            auto diff = [&](const std::vector<uint8_t>& was, const std::vector<uint8_t>& is, uint32_t base, size_t off) {
+                for (size_t c = 0; c < is.size(); c += 4096) {
+                    const size_t n = std::min<size_t>(4096, is.size() - c);
+                    if (!std::memcmp(&was[c], &is[c], n)) continue;
+                    for (size_t i = c; i < c + n; i++) {
+                        if (was[i] == is[i]) continue;
+                        const uint32_t a = base + uint32_t(i);
+                        if (mask) (*mask)[off + i] = 1;
+                        t.outside++;
+                        if (t.first.empty()) {
+                            char m[96];
+                            std::snprintf(m, sizeof m, "%08x changed (stack pointer %08x)", a, sp);
+                            t.first = m;
+                        }
+                    }
+                }
+            };
+            diff(sd, sys.sdram, vv7::System::SDRAM_BASE, 0);
+            diff(sr, sys.sram, vv7::System::SRAM_BASE, sys.sdram.size());        };
+        auto block = [](Unit& u) {
+            const int fpb = u.frames_per_block();
+            u.board.in_n = size_t(fpb);
+            u.board.in_pos = u.board.out_n = 0;
+            u.run_block();
+        };
+
+        // 1. one unit, the calls at many stopping points: idle, during and after loads on several
+        // algorithms (both engines), and while the EDIT page is redrawn after encoder turns
+        {
+            Unit u;
+            std::string err;
+            const bool up = u.power_on(flash, true, &err);
+            check(up, "a unit powers on" + (up ? std::string() : ": " + err));
+            Tally t;
+            std::set<uint32_t> algs;
+            auto run = [&](double sec, int every) {
+                for (int k = 0, n = int(sec * u.rate_hz() / u.frames_per_block()); k < n; k++) {
+                    block(u);
+                    if (every && k % every == 0) {
+                        while (!vv_arm7_settled(u.sys.cpu())) u.sys.run(1);
+                        call_all(u, t, nullptr);
+                        algs.insert(u.sys.r32(0xC0200814)), algs.insert(u.sys.r32(0xC0200818));
+                    }
+                }
+            };
+            auto tap = [&](int key) {
+                u.key(key, true);
+                run(0.1, 1);
+                u.key(key, false);
+                run(0.4, 1);
+            };
+            if (up) {
+                run(1, 3);
+                for (int prog : {2, 9, 41, 120, 160, 190, 60, 80}) u.program(0, prog), run(2, 4);
+                for (int prog : {30, 100, 150}) u.program(1, prog), run(2, 4);
+                tap(vverbplug::KeyEdit);
+                for (int enc : {4, 1, 2, 3, 4}) {
+                    for (int d : {1, 1, -1, 2}) u.turn(enc, d), run(0.15, 1);
+                }
+                tap(vverbplug::KeyEngineB);
+                tap(vverbplug::KeyEdit);
+                for (int d : {1, -1, 1}) u.turn(4, d), run(0.15, 1);
+                char line[300];
+                std::snprintf(line, sizeof line,
+                              "%ld stopping points over %zu algorithms, %ld calls (%ld drew a text): %ld RAM bytes changed, %ld other "
+                              "changes%s%s",
+                              t.probes, algs.size(), t.calls, t.texts, t.outside, t.other, t.first.empty() ? "" : "; first: ",
+                              t.first.c_str());
+                check(t.outside == 0 && t.other == 0 && t.texts == t.calls && algs.size() >= 8, line);
+                std::printf("       the calls wrote at most %u of the %u bytes below the stack pointer (put back after); it was at "
+                            "%08x-%08x\n", t.deepest, vv7::System::kCallWindow, t.sp_lo, t.sp_hi);
+            }
+        }
+
+        // 2. two units on the same input, one making the calls after every third block (when the
+        // core is between instructions, as the machine does) and one not: the same audio, LCD, MIDI
+        // out, core and RAM, but for the bytes the calls wrote
+        {
+            Unit a, b;
+            std::string err;
+            const bool up = a.power_on(flash, true, &err) && b.power_on(flash, true, &err);
+            check(up, "two units power on" + (up ? std::string() : ": " + err));
+            if (up) {
+                Tally t;
+                std::vector<uint8_t> mask(a.sys.sdram.size() + a.sys.sram.size(), 0);
+                long blocks = 0, differ = 0;
+                uint32_t seed = 7;
+                auto run2 = [&](double sec) {
+                    const int fpb = a.frames_per_block();
+                    for (int k = 0, n = int(sec * a.rate_hz() / fpb); k < n; k++) {
+                        a.board.in_n = b.board.in_n = size_t(fpb);
+                        for (int i = 0; i < fpb; i++) {
+                            seed = seed * 1664525u + 1013904223u;
+                            a.board.in_a[size_t(i)] = b.board.in_a[size_t(i)] = {seed & 0xFFFFFF00u, (seed * 3u) & 0xFFFFFF00u};
+                        }
+                        a.board.in_pos = a.board.out_n = b.board.in_pos = b.board.out_n = 0;
+                        a.run_block();
+                        b.run_block();
+                        blocks++;
+                        bool ok = a.board.out_n == b.board.out_n && a.sys.now() == b.sys.now() &&
+                                  a.sys.lcd.writes == b.sys.lcd.writes && a.sys.uart_tx == b.sys.uart_tx &&
+                                  a.sys.link_words == b.sys.link_words;
+                        for (size_t i = 0; ok && i < a.board.out_n; i++)
+                            ok = a.board.out_a[i] == b.board.out_a[i] && a.board.out_b[i] == b.board.out_b[i];
+                        if (!ok) differ++;
+                        if (k % 3 == 0 && vv_arm7_settled(a.sys.cpu())) call_all(a, t, &mask);
+                    }
+                };
+                auto both = [&](auto f) { f(a), f(b); };
+                run2(1);
+                both([](Unit& u) { u.program(0, 160); });
+                run2(2.5);
+                both([](Unit& u) { u.program(1, 41); });
+                run2(2.5);
+                both([](Unit& u) { u.key(vverbplug::KeyEdit, true); });
+                run2(0.1);
+                both([](Unit& u) { u.key(vverbplug::KeyEdit, false); });
+                run2(0.4);
+                both([](Unit& u) { u.turn(4, 3); });
+                run2(1);
+                vv_arm7_state sa, sb;
+                vv_arm7_get_state(a.sys.cpu(), &sa);
+                vv_arm7_get_state(b.sys.cpu(), &sb);
+                long ram = 0;
+                const size_t nd = a.sys.sdram.size();
+                for (size_t i = 0; i < mask.size(); i++) {
+                    const uint8_t x = i < nd ? a.sys.sdram[i] : a.sys.sram[i - nd], y = i < nd ? b.sys.sdram[i] : b.sys.sram[i - nd];
+                    if (x != y && !mask[i]) ram++;
+                }
+                long masked = 0;
+                for (uint8_t m : mask) masked += m;
+                const bool same_end = !std::memcmp(&sa, &sb, sizeof sa) && !std::memcmp(&a.sys.lcd, &b.sys.lcd, sizeof a.sys.lcd);
+                check(differ == 0 && same_end && ram == 0 && masked == 0,
+                      "with and without the calls (" + std::to_string(t.probes) + " rounds, a load on each engine, EDIT, EDIT A turned): " +
+                          std::to_string(blocks) + " DSP blocks, " + std::to_string(differ) +
+                          " differing in audio, LCD writes, MIDI out or time; at the end the core and LCD " +
+                          (same_end ? "equal" : "DIFFER") + ", " + std::to_string(ram + masked) + " RAM bytes differ");
+            }
         }
     }
 

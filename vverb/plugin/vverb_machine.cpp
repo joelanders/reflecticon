@@ -256,6 +256,72 @@ struct Seen {
     uint32_t routing = 0;
 };
 
+// The display's text for engine e's setting i at value v, from the firmware's own drawing code;
+// false if it could not be had now (the core mid-instruction) or drew nothing on the value row.
+struct Caught {
+    vv7::System* sys;
+    uint32_t y;
+    int n;
+    struct Part {
+        uint32_t x;
+        char s[16];
+    } part[6];
+};
+void catch_text(void* ctx, const uint32_t r[4]) {
+    Caught& c = *static_cast<Caught*>(ctx);
+    if (r[1] != c.y || c.n >= 6) return;
+    Caught::Part& p = c.part[c.n++];
+    p.x = r[0];
+    uint32_t k = 0;
+    for (; k < r[3] && k < 15; k++)
+        if (!(p.s[k] = char(c.sys->r8(r[2] + k)))) break;
+    p.s[k] = 0;
+}
+bool display_text_in(vverb::Unit& u, int e, int slot, int v, char* out) {
+    vv7::System& sys = u.sys;
+    const uint32_t alg = sys.r32(kAlgorithm + 4 * uint32_t(e));
+    if (alg >= 14 || slot < 0 || slot >= kAlgTables[alg].count) return false;
+    const uint32_t va = kValues + 4 * uint32_t(e * 30 + slot);
+    const uint32_t old_v = sys.r32(va), old_e = sys.r32(kEditEngine);
+    sys.w32(va, uint32_t(v));
+    sys.w32(kEditEngine, uint32_t(e));
+    Caught c{&sys, sys.r32(kValueRowY + 4) + 1, 0, {}};
+    const uint32_t a[4] = {0, 1, uint32_t(slot), 0};
+    const bool ok = sys.call(kDrawValue[alg] | 1, a, kDrawText | 1, &catch_text, &c, 400000);   // Thumb code
+    sys.w32(va, old_v);
+    sys.w32(kEditEngine, old_e);
+    if (!ok || c.n == 0) return false;
+    std::sort(c.part, c.part + c.n, [](const Caught::Part& x, const Caught::Part& y) { return x.x < y.x; });
+    // the display's narrow space (`) and degree sign (7f); runs of spaces made one, ends trimmed
+    int n = 0;
+    for (int k = 0; k < c.n; k++)
+        for (const char* q = c.part[k].s; *q && n < kTextLen - 2; q++) {
+            const char ch = *q == '`' ? ' ' : *q;
+            if (uint8_t(ch) == 0x7f) {
+                out[n++] = char(0xC2), out[n++] = char(0xB0);
+            } else if (ch == ' ') {
+                if (n > 0 && out[n - 1] != ' ') out[n++] = ' ';
+            } else if (uint8_t(ch) >= 0x20 && uint8_t(ch) < 0x7f) {
+                out[n++] = ch;
+            }
+        }
+    while (n > 0 && out[n - 1] == ' ') n--;
+    out[n] = 0;
+    // "- 5.0dB" -> "-5.0 dB": a sign joined to its number, a space between a number and its units
+    char t[kTextLen + 1];
+    int m = 0;
+    for (int k = 0; k < n && m < kTextLen; k++) {
+        const char ch = out[k];
+        if (ch == ' ' && k > 0 && (out[k - 1] == '-' || out[k - 1] == '+') && k + 1 < n && std::isdigit(uint8_t(out[k + 1])))
+            continue;
+        t[m++] = ch;
+        if (std::isdigit(uint8_t(ch)) && k + 1 < n && std::isalpha(uint8_t(out[k + 1])) && m < kTextLen) t[m++] = ' ';
+    }
+    std::memcpy(out, t, size_t(m));
+    out[m] = 0;
+    return m > 0;
+}
+
 class VVerbMachine final : public kit::Machine {
 public:
     bool boot(const std::vector<uint8_t>& flash, const std::string& state, std::string* err) {
@@ -628,70 +694,8 @@ private:
         return more;
     }
 
-    // The display's text for engine e's setting i at value v, from the firmware's own drawing code;
-    // false if it could not be had now (the core mid-instruction) or drew nothing on the value row.
-    struct Caught {
-        vv7::System* sys;
-        uint32_t y;
-        int n;
-        struct Part {
-            uint32_t x;
-            char s[16];
-        } part[6];
-    };
-    static void catch_text(void* ctx, const uint32_t r[4]) {
-        Caught& c = *static_cast<Caught*>(ctx);
-        if (r[1] != c.y || c.n >= 6) return;
-        Caught::Part& p = c.part[c.n++];
-        p.x = r[0];
-        uint32_t k = 0;
-        for (; k < r[3] && k < 15; k++)
-            if (!(p.s[k] = char(c.sys->r8(r[2] + k)))) break;
-        p.s[k] = 0;
-    }
     bool format(int e, size_t i, int v, char* out) {
-        vv7::System& sys = unit_->sys;
-        const int alg = alg_[e], slot = slot_[e][i];
-        if (alg < 0 || alg >= 14 || slot < 0) return false;
-        const uint32_t va = kValues + 4 * uint32_t(e * 30 + slot);
-        const uint32_t old_v = sys.r32(va), old_e = sys.r32(kEditEngine);
-        sys.w32(va, uint32_t(v));
-        sys.w32(kEditEngine, uint32_t(e));
-        Caught c{&sys, sys.r32(kValueRowY + 4) + 1, 0, {}};
-        const uint32_t a[4] = {0, 1, uint32_t(slot), 0};
-        const bool ok = sys.call(kDrawValue[alg] | 1, a, kDrawText | 1, &catch_text, &c, 400000);   // Thumb code
-        sys.w32(va, old_v);
-        sys.w32(kEditEngine, old_e);
-        if (!ok || c.n == 0) return false;
-        std::sort(c.part, c.part + c.n, [](const Caught::Part& x, const Caught::Part& y) { return x.x < y.x; });
-        // the display's narrow space (`) and degree sign (7f); runs of spaces made one, ends trimmed
-        int n = 0;
-        for (int k = 0; k < c.n; k++)
-            for (const char* q = c.part[k].s; *q && n < kTextLen - 2; q++) {
-                const char ch = *q == '`' ? ' ' : *q;
-                if (uint8_t(ch) == 0x7f) {
-                    out[n++] = char(0xC2), out[n++] = char(0xB0);
-                } else if (ch == ' ') {
-                    if (n > 0 && out[n - 1] != ' ') out[n++] = ' ';
-                } else if (uint8_t(ch) >= 0x20 && uint8_t(ch) < 0x7f) {
-                    out[n++] = ch;
-                }
-            }
-        while (n > 0 && out[n - 1] == ' ') n--;
-        out[n] = 0;
-        // "- 5.0dB" -> "-5.0 dB": a sign joined to its number, a space between a number and its units
-        char t[kTextLen + 1];
-        int m = 0;
-        for (int k = 0; k < n && m < kTextLen; k++) {
-            const char ch = out[k];
-            if (ch == ' ' && k > 0 && (out[k - 1] == '-' || out[k - 1] == '+') && k + 1 < n && std::isdigit(uint8_t(out[k + 1])))
-                continue;
-            t[m++] = ch;
-            if (std::isdigit(uint8_t(ch)) && k + 1 < n && std::isalpha(uint8_t(out[k + 1])) && m < kTextLen) t[m++] = ' ';
-        }
-        std::memcpy(out, t, size_t(m));
-        out[m] = 0;
-        return m > 0;
+        return slot_[e][i] >= 0 && display_text(*unit_, e, slot_[e][i], v, out);
     }
     // published texts: a seqlock over atomic words, so readouts() never sees one half-written
     struct Text {
@@ -1027,6 +1031,12 @@ kit::Info make_info() {
 }
 
 }  // namespace
+
+bool display_text(vverb::Unit& u, int engine, int slot, int v, char* out) { return display_text_in(u, engine, slot, v, out); }
+int display_slots(vverb::Unit& u, int engine) {
+    const uint32_t alg = u.sys.r32(kAlgorithm + 4 * uint32_t(engine & 1));
+    return alg < 14 ? kAlgTables[alg].count : 0;
+}
 
 const kit::MachineType& machine_type() {
     static const kit::MachineType t{make_info(), &boot};
