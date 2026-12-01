@@ -9,6 +9,7 @@ constexpr int kW = 560, kRowH = 30, kPad = 16, kNameW = 150, kReadW = 130;
 // grouped controls: boxes kBoxW wide, kGap apart; the shared controls in columns as wide below
 constexpr int kBoxW = 520, kGap = 16, kBoxHead = 28, kBoxFoot = 8, kBoxNameW = 104, kBoxInset = 10;
 constexpr float kPanelPxPerMm = 2.4f;   // the hardware panel's scale (a 19" face is ~1160 px)
+constexpr int kPagesH = 30, kPageW = 120;   // the page buttons (Info::pages)
 }  // namespace
 
 Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
@@ -117,6 +118,30 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
         rows_.push_back(std::move(r));
     }
 
+    // pages: which boxes each shows, and the boxes' names without the page's prefix
+    groupPage_.assign(groups_.size(), -1);
+    groupTitle_ = groups_;
+    for (size_t g = 0; g < groups_.size(); g++)
+        for (size_t k = 0; k < info.pages.size(); k++) {
+            const juce::String pre(info.pages[k].prefix);
+            if (pre.isNotEmpty() && groups_[g].startsWith(pre)) {
+                groupPage_[g] = int(k);
+                groupTitle_[g] = groups_[g].substring(pre.length());
+                break;
+            }
+        }
+    for (size_t k = 0; k < info.pages.size(); k++) {
+        auto b = std::make_unique<juce::TextButton>(juce::String(info.pages[k].label));
+        b->setRadioGroupId(1);
+        b->setClickingTogglesState(true);
+        b->setColour(juce::TextButton::buttonOnColourId, kAccent.withAlpha(0.85f));
+        b->setColour(juce::TextButton::textColourOnId, kBg);
+        b->setToggleState(int(k) == proc_.editorPage, juce::dontSendNotification);
+        b->onClick = [this, k] { setPage(int(k)); };
+        addAndMakeVisible(*b);
+        pageButtons_.push_back(std::move(b));
+    }
+
     presets_.setTextWhenNothingSelected("Presets");
     presets_.setTextWhenNoChoicesAvailable("(load the ROMs first)");
     presets_.onChange = [this] {
@@ -157,13 +182,34 @@ void Editor::setMode(bool hardware) {
         panelView_->setVisible(hardware);
         if (!hardware) panelView_->releaseAll();
     }
+    showRows();
+    layoutSize();
+}
+
+bool Editor::groupOnPage(int g) const {
+    return g < 0 || g >= int(groupPage_.size()) || groupPage_[size_t(g)] < 0 || groupPage_[size_t(g)] == proc_.editorPage;
+}
+
+bool Editor::rowShown(const Row& r) const {
+    if (proc_.hardwareMode()) return &r == mixRow();   // the kit's Mix is not on any panel: it stays
+    return !r.hidden && groupOnPage(r.group);
+}
+
+void Editor::showRows() {
     for (auto& r : rows_) {
-        const bool show = !hardware || r.get() == mixRow();   // the kit's Mix is not on any panel: it stays
+        const bool show = rowShown(*r);
         r->name.setVisible(show);
         r->readout.setVisible(show);
         r->control()->setVisible(show);
-        if (r->sync) r->sync->setVisible(!hardware);
+        if (r->sync) r->sync->setVisible(show && !proc_.hardwareMode());
     }
+    for (auto& b : pageButtons_) b->setVisible(!proc_.hardwareMode());
+}
+
+void Editor::setPage(int page) {
+    proc_.editorPage = std::clamp(page, 0, std::max(0, int(pageButtons_.size()) - 1));
+    for (size_t k = 0; k < pageButtons_.size(); k++) pageButtons_[k]->setToggleState(int(k) == proc_.editorPage, juce::dontSendNotification);
+    showRows();
     layoutSize();
 }
 
@@ -178,7 +224,7 @@ void Editor::layoutSize() {
     } else {
         const int g = int(groups_.size());
         nativeW_ = g ? 2 * kPad + columns() * kBoxW + (columns() - 1) * kGap : kW;
-        nativeH_ = kPad + 30 + 12 + easyHeight() + 12 + 28 + 8 + 20 + kPad;
+        nativeH_ = kPad + 30 + 12 + (pageButtons_.empty() ? 0 : kPagesH + 12) + easyHeight() + 12 + 28 + 8 + 20 + kPad;
     }
     const float scale = std::clamp(proc_.editorScale, 0.5f, 3.0f);
     setResizeLimits(nativeW_ / 2, nativeH_ / 2, nativeW_ * 3, nativeH_ * 3);
@@ -190,21 +236,56 @@ void Editor::layoutSize() {
 std::vector<int> Editor::groupCounts(int& shared) const {
     std::vector<int> n(groups_.size(), 0);
     shared = 0;
-    for (auto& r : rows_) r->group >= 0 ? n[size_t(r->group)]++ : shared++;
+    for (auto& r : rows_)
+        if (rowShown(*r)) r->group >= 0 ? n[size_t(r->group)]++ : shared++;
     return n;
 }
 
-// Boxes two to a row (each row as tall as its tallest box), then the shared controls in as many
-// columns.
+std::vector<int> Editor::shownGroups() const {
+    int shared = 0;
+    const auto n = groupCounts(shared);
+    std::vector<int> out;
+    for (size_t g = 0; g < n.size(); g++)
+        if (n[g] > 0) out.push_back(int(g));
+    return out;
+}
+
+std::vector<Editor::Placed> Editor::stacked(int& height) const {
+    int shared = 0;
+    const auto n = groupCounts(shared);
+    const int cols = std::max(1, columns());
+    std::vector<int> colH(size_t(cols), 0);
+    std::vector<Placed> out;
+    for (int g : shownGroups()) {
+        const int c = int(std::min_element(colH.begin(), colH.end()) - colH.begin());
+        const int h = kBoxHead + n[size_t(g)] * kRowH + kBoxFoot;
+        const int y = colH[size_t(c)] ? colH[size_t(c)] + kGap : 0;
+        out.push_back({g, c, y, h});
+        colH[size_t(c)] = y + h;
+    }
+    height = *std::max_element(colH.begin(), colH.end());
+    return out;
+}
+
+// Boxes two to a row (each row as tall as its tallest box; with Info::hide_unused stacked per
+// column instead), then the shared controls in as many columns.
 int Editor::easyHeight() const {
     if (groups_.empty()) return int(rows_.size()) * kRowH;
     int shared = 0;
     auto n = groupCounts(shared);
-    const int cols = columns();
+    if (proc_.info().hide_unused) {
+        int h = 0;
+        stacked(h);
+        const int cols = std::max(1, columns());
+        if (shared) h += 12 + (shared + cols - 1) / cols * kRowH;
+        return h;
+    }
+    const auto gs = shownGroups();
+    const int cols = std::max(1, columns());
     int h = 0;
-    for (size_t k = 0; k < n.size(); k += size_t(cols)) {
+    for (size_t k = 0; k < gs.size(); k += size_t(cols)) {
         int most = 0;
-        for (size_t j = k; j < std::min(n.size(), k + size_t(cols)); j++) most = std::max(most, n[j]);
+        for (size_t j = k; j < std::min(gs.size(), k + size_t(cols)); j++) most = std::max(most, n[size_t(gs[j])]);
         h += (k ? kGap : 0) + kBoxHead + most * kRowH + kBoxFoot;
     }
     if (shared) h += 12 + (shared + cols - 1) / cols * kRowH;
@@ -217,15 +298,15 @@ void Editor::paint(juce::Graphics& g) {
     g.fillAll(kBg);
     if (proc_.hardwareMode() || boxes_.empty() || nativeW_ <= 0) return;
     g.addTransform(juce::AffineTransform::scale(float(getWidth()) / float(nativeW_)));   // as the children
-    for (size_t i = 0; i < boxes_.size(); i++) {
-        auto box = boxes_[i].toFloat();
+    for (auto& [rect, grp] : boxes_) {
+        auto box = rect.toFloat();
         g.setColour(juce::Colour(0xff25282c));
         g.fillRoundedRectangle(box, 6.0f);
         g.setColour(juce::Colour(0xff3a3e43));
         g.drawRoundedRectangle(box.reduced(0.5f), 6.0f, 1.0f);
         g.setColour(kText);
         g.setFont(juce::FontOptions(15.0f, juce::Font::bold));
-        g.drawText(groups_[i], boxes_[i].withHeight(kBoxHead).reduced(kBoxInset, 0), juce::Justification::centredLeft);
+        g.drawText(groupTitle_[size_t(grp)], rect.withHeight(kBoxHead).reduced(kBoxInset, 0), juce::Justification::centredLeft);
     }
 }
 
@@ -267,6 +348,14 @@ void Editor::layoutNative() {
         return;
     }
     b.removeFromTop(12);
+    if (!pageButtons_.empty()) {
+        auto bar = b.removeFromTop(kPagesH);
+        for (auto& pb : pageButtons_) {
+            pb->setBounds(bar.removeFromLeft(kPageW));
+            bar.removeFromLeft(8);
+        }
+        b.removeFromTop(12);
+    }
     auto place = [](Row& r, juce::Rectangle<int> row, int nameW) {
         r.name.setBounds(row.removeFromLeft(nameW));
         r.readout.setBounds(row.removeFromRight(kReadW));
@@ -280,27 +369,43 @@ void Editor::layoutNative() {
     if (groups_.empty()) {
         for (auto& r : rows_) place(*r, b.removeFromTop(kRowH), kNameW);
     } else {
-        const int cols = columns();
+        const int cols = std::max(1, columns());
         auto rows = b.removeFromTop(easyHeight());
         int nShared = 0;
         auto n = groupCounts(nShared);
+        const auto gs = shownGroups();
         std::vector<Row*> shared;
         for (auto& r : rows_)
-            if (r->group < 0) shared.push_back(r.get());
-        for (size_t k = 0; k < n.size(); k += size_t(cols)) {
+            if (r->group < 0 && rowShown(*r)) shared.push_back(r.get());
+        auto fill = [&](juce::Rectangle<int> box, int g) {
+            boxes_.push_back({box, g});
+            auto in = box.reduced(kBoxInset, 0);
+            in.removeFromTop(kBoxHead);
+            std::vector<Row*> members;
+            for (auto& r : rows_)
+                if (r->group == g && rowShown(*r)) members.push_back(r.get());
+            std::stable_sort(members.begin(), members.end(), [](Row* a, Row* b) { return a->pos < b->pos; });
+            for (auto* r : members) place(*r, in.removeFromTop(kRowH), kBoxNameW);
+        };
+        if (proc_.info().hide_unused) {
+            int h = 0;
+            for (auto& p : stacked(h)) fill({rows.getX() + p.col * (kBoxW + kGap), rows.getY() + p.y, kBoxW, p.h}, p.group);
+            rows.removeFromTop(h);
+        }
+        for (size_t k = 0; !proc_.info().hide_unused && k < gs.size(); k += size_t(cols)) {
             int most = 0;
-            for (size_t j = k; j < std::min(n.size(), k + size_t(cols)); j++) most = std::max(most, n[j]);
+            for (size_t j = k; j < std::min(gs.size(), k + size_t(cols)); j++) most = std::max(most, n[size_t(gs[j])]);
             if (k) rows.removeFromTop(kGap);
             auto area = rows.removeFromTop(kBoxHead + most * kRowH + kBoxFoot);
-            for (size_t j = k; j < std::min(n.size(), k + size_t(cols)); j++) {
+            for (size_t j = k; j < std::min(gs.size(), k + size_t(cols)); j++) {
                 auto box = area.removeFromLeft(kBoxW);
                 area.removeFromLeft(kGap);
-                boxes_.push_back(box);
+                boxes_.push_back({box, gs[j]});
                 auto in = box.reduced(kBoxInset, 0);
                 in.removeFromTop(kBoxHead);
                 std::vector<Row*> members;
                 for (auto& r : rows_)
-                    if (r->group == int(j)) members.push_back(r.get());
+                    if (r->group == gs[j] && rowShown(*r)) members.push_back(r.get());
                 std::stable_sort(members.begin(), members.end(), [](Row* a, Row* b) { return a->pos < b->pos; });
                 for (auto* r : members) place(*r, in.removeFromTop(kRowH), kBoxNameW);
             }
@@ -332,6 +437,7 @@ void Editor::timerCallback() {
     auto r = proc_.host().readouts();
     const auto& info = proc_.info();
     bool have = proc_.host().has_machine();
+    bool relayout = false;
     for (size_t i = 0; i < rows_.size(); i++) {
         auto& row = *rows_[i];
         juce::String text;
@@ -350,6 +456,12 @@ void Editor::timerCallback() {
         row.readout.setText(used ? text : juce::String(juce::CharPointer_UTF8("\xe2\x80\x94")), juce::dontSendNotification);
         row.name.setAlpha(used ? 1.0f : 0.4f);
         row.control()->setAlpha(used && sc == 0 ? 1.0f : 0.4f);   // the tempo sets it
+        const bool hide = info.hide_unused && have && !used;
+        if (hide != row.hidden) row.hidden = hide, relayout = true;
+    }
+    if (relayout) {
+        showRows();
+        layoutSize();
     }
     // only when something needs attention (no ROMs, a ROM problem, the machine's own notes); the
     // ROM set in use is on the ROM button's tooltip

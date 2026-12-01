@@ -146,6 +146,16 @@ struct Info {
     std::vector<std::string> groups;   // the editor's boxes in order (Param::group), two to a row
     std::string mix_group;             // the box for the kit's Mix control, if any
     bool own_mix = false;   // the unit mixes direct and effect itself (its own knobs): no kit Mix, one wet/dry
+    // The editor leaves out the controls whose readout is "" (the machine's way of saying a control
+    // does nothing now, e.g. a setting the running program lacks) and the boxes left empty, instead
+    // of dimming them; the layout follows as that changes.
+    bool hide_unused = false;
+    // Pages of boxes: buttons at the top choose one; a box whose name starts with a page's prefix
+    // shows only on that page (its name shown without the prefix), the other boxes always.
+    struct Page {
+        std::string label, prefix;
+    };
+    std::vector<Page> pages;
 };
 
 struct MachineType {

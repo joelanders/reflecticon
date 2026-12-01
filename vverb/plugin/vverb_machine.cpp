@@ -347,6 +347,7 @@ public:
         restore(state);
         read_seen();
         read_settings();
+        format_settings(1 << 30, true);   // readouts as the display shows them from the start
         sent_.prog[0] = int(seen_.single[0]);
         sent_.prog[1] = int(seen_.single[1]);
         sent_.combi = 0;
@@ -620,7 +621,7 @@ private:
                 read_settings();
             }
             publish_settings();
-            format_settings(1 << 30);
+            format_settings(1 << 30, true);
         }
     }
 
@@ -736,7 +737,11 @@ private:
     // works out after it has taken a value (DECAY's text, about 1.5 ms later, and after a load), so
     // any change to an engine's values makes all of its texts again, then once more kTextAgainMs
     // later; and one text is made again every kRefreshMs, round the settings of both engines.
-    void format_settings(int budget) {
+    // before_audio: the control thread, before the first block: the core may be run on to the end
+    // of its instruction first (a few steps of its own running, early) so the texts can be made now
+    void format_settings(int budget, bool before_audio = false) {
+        if (before_audio)
+            while (!vverb_settled()) unit_->sys.run(1);
         const double now = unit_->ms();
         for (int e = 0; e < 2; e++) {
             if (loading_[e]) continue;
@@ -1031,6 +1036,8 @@ kit::Info make_info() {
         for (const char* g : kGroupName) i.groups.push_back(std::string(e ? "B: " : "A: ") + g);
     }
     i.mix_group = "In / Out";
+    i.hide_unused = true;   // only the settings the running algorithms have
+    i.pages = {{"Engine A", "A: "}, {"Engine B", "B: "}};
     kit::describe(i.params, {
         {"progA",
          "The memory (1-200) engine A plays, chosen as the unit chooses it from MIDI. Its name is read from your flash image. Loading takes the unit about a second, muted, as on the hardware."},

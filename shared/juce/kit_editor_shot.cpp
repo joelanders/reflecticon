@@ -4,7 +4,7 @@
 // hardware panel; `press=` presses panel keys (decimal or 0x ids) in turn, 150 ms each, 250 ms
 // apart, with audio running, then lets 1.5 s pass and adopts what the panel set. `wait=3` plays 3 s more first; `bpm=120` plays as
 // a host at that tempo (for the Sync menus, e.g. delayASync=6). `preset=3` applies the machine's third preset
-// (1-based, after the other settings) and lists them all.
+// (1-based, after the other settings) and lists them all. `page=1` shows the editor's second page.
 #include "kit_processor.hpp"
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -33,6 +33,10 @@ int main(int argc, char** argv) {
         juce::String a(argv[i]);
         if (a == "hardware") {
             proc->setHardwareMode(true);
+            continue;
+        }
+        if (a.startsWith("page=")) {   // the editor's page (Info::pages), 0-based
+            proc->editorPage = a.fromFirstOccurrenceOf("=", false, false).getIntValue();
             continue;
         }
         if (a.startsWith("wait=")) {

@@ -62,7 +62,13 @@ later, and one text is made again every 4 ms of unit time round both engines; at
 `process()` call (1-75 us each). `check_machine` 7b loads memories 1-14 (one per algorithm) and
 changes DECAY at 32- and 64-sample host blocks, and compares every readout with what a unit at
 rest draws. The firmware takes an NRPN anywhere from a few ms to over a second after it arrives. The host's own
-display of a value (an automation lane) is still the step number.
+display of a value (an automation lane) is still the step number. Texts are made once at boot
+too, with the core settled first, so the editor shows them before audio runs.
+
+Editor. The plugin's editor shows only the settings the running algorithm takes (`Info::hide_unused`:
+a setting with a blank readout is hidden, and the layout redraws when a load changes the algorithm),
+one engine at a time behind Engine A / Engine B buttons (`Info::pages`, by the "A: " and "B: "
+group prefixes). All 260 stay host parameters.
 
 Skipping. Most of the ARM's steps go to loops that wait: the firmware's scheduler finding no task
 ready, and waits on the DSP flag. `vv_system.cpp` (`run_until`) finds such a loop while running,

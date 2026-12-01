@@ -23,6 +23,7 @@ public:
     void filesDropped(const juce::StringArray& files, int, int) override;
 
 private:
+    struct Row;
     void timerCallback() override;
     void refreshPresets();
     void chooseRoms();
@@ -30,8 +31,19 @@ private:
     void layoutSize();
     void layoutNative();
     int easyHeight() const;   // the rows' part of the easy layout
-    int columns() const { return std::min(2, int(groups_.size())); }
-    std::vector<int> groupCounts(int& shared) const;
+    int columns() const { return std::min(2, int(shownGroups().size())); }
+    std::vector<int> groupCounts(int& shared) const;   // rows shown, per group
+    std::vector<int> shownGroups() const;              // the groups with rows shown, in order
+    // Info::hide_unused: boxes stacked in each column on their own (each to the shorter column), so
+    // a short box leaves no gap beside a tall one; {group, column, y, height}, and the total height
+    struct Placed {
+        int group, col, y, h;
+    };
+    std::vector<Placed> stacked(int& height) const;
+    bool groupOnPage(int g) const;
+    bool rowShown(const Row& r) const;
+    void showRows();                                   // components' visibility from mode, page, hidden
+    void setPage(int page);
 
     struct Row {
         juce::Label name, readout;
@@ -46,6 +58,7 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> syncA;
         int group = -1;   // index in groups_, or -1: the shared controls under the boxes
         int pos = 0;      // order in its box (Param::group_pos)
+        bool hidden = false;   // Info::hide_unused: the readout says it does nothing now
         juce::Component* control() const {
             return slider ? (juce::Component*)slider.get()
                    : combo ? (juce::Component*)combo.get()
@@ -69,7 +82,10 @@ private:
     bool romsShown_ = true;                     // the ROM button, while the ROMs need attention
     static constexpr int kChooseRomsItem = 100000;   // the presets menu's last item
     std::vector<juce::String> groups_;          // Param::group names, in order
-    std::vector<juce::Rectangle<int>> boxes_;   // their boxes, in the native layout
+    std::vector<std::pair<juce::Rectangle<int>, int>> boxes_;   // boxes shown and their group, in the native layout
+    std::vector<int> groupPage_;                // per group: its page (Info::pages), or -1: every page
+    std::vector<juce::String> groupTitle_;      // per group: the name shown (a page's prefix taken off)
+    std::vector<std::unique_ptr<juce::TextButton>> pageButtons_;
     int nativeW_ = 0, nativeH_ = 0;   // the layout's own size; the window shows it scaled
     uint64_t seenUpdates_ = ~0ull;
 
