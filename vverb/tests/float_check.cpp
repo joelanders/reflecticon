@@ -3,7 +3,7 @@
 // random ones.  Built with SH_SOFT_FLOAT so fadd_op / fmul_op are the software path alone.
 // Every case where the fast path claims a result must equal the software result and flags.
 #define SH_SOFT_FLOAT 1
-#include "../sharc_arith.hpp"
+#include "../core/sharc/sharc_arith.hpp"
 #include <cfenv>
 #include <random>
 #include <vector>

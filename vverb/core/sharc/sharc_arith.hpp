@@ -216,7 +216,7 @@ SH_NOINLINE inline FR fadd_slow(uint32_t bx, uint32_t by, int op)
 //     ambiguity), or the result is zero and an operand was zero (x*0, 0+0: exact signed zeros;
 //     a zero from two nonzero operands -- cancellation or underflow -- is left to software).
 // hf_add / hf_mul return false in every other case; the caller then uses the software path.
-// test/float_check.cpp compares them with the software path on random and edge operands.
+// vverb/tests/float_check.cpp compares them with the software path on random and edge operands.
 SH_AI float f_of(uint32_t u) { float f; std::memcpy(&f, &u, 4); return f; }
 SH_AI uint32_t u_of(float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; }
 SH_AI bool both_normal(uint32_t bx, uint32_t by)

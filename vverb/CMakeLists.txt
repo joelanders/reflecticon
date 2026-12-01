@@ -11,7 +11,7 @@ set_target_properties(vverb_arm7 PROPERTIES C_STANDARD 11 POSITION_INDEPENDENT_C
 target_include_directories(vverb_arm7 PRIVATE core/arm7/vendor/skyemu)
 target_compile_options(vverb_arm7 PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/O2 /w,-O2 -w>)
 
-# AsmJit (zlib licence, core/sharc/third_party/asmjit), only for an arm64 target
+# AsmJit (zlib licence, core/sharc/vendor/asmjit), only for an arm64 target
 set(VVERB_JIT OFF)
 if(NOT MSVC AND (CMAKE_OSX_ARCHITECTURES MATCHES "arm64" OR (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")))
     set(VVERB_JIT ON)
@@ -19,13 +19,13 @@ endif()
 set(VVERB_ASMJIT_DEFS ASMJIT_STATIC ASMJIT_NO_X86 ASMJIT_NO_COMPILER ASMJIT_NO_BUILDER)
 if(VVERB_JIT)
     file(GLOB VVERB_ASMJIT_SRC CONFIGURE_DEPENDS
-         core/sharc/third_party/asmjit/asmjit/core/*.cpp
-         core/sharc/third_party/asmjit/asmjit/arm/*.cpp
-         core/sharc/third_party/asmjit/asmjit/support/*.cpp)
+         core/sharc/vendor/asmjit/asmjit/core/*.cpp
+         core/sharc/vendor/asmjit/asmjit/arm/*.cpp
+         core/sharc/vendor/asmjit/asmjit/support/*.cpp)
     add_library(vverb_asmjit STATIC ${VVERB_ASMJIT_SRC})
     set_target_properties(vverb_asmjit PROPERTIES POSITION_INDEPENDENT_CODE ON)
     target_compile_definitions(vverb_asmjit PUBLIC ${VVERB_ASMJIT_DEFS})
-    target_include_directories(vverb_asmjit PUBLIC core/sharc/third_party/asmjit)
+    target_include_directories(vverb_asmjit PUBLIC core/sharc/vendor/asmjit)
     target_compile_options(vverb_asmjit PRIVATE -O2 -w)
 endif()
 
@@ -70,6 +70,6 @@ target_link_libraries(vverb_check_machine PRIVATE vverb_unit)
 target_compile_options(vverb_check_machine PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/O2,-O2 -g -Wall>)
 
 # The SHARC interpreter's host-float fast path against its software float path: no firmware needed.
-add_executable(vverb_float_check core/sharc/tests/float_check.cpp)
+add_executable(vverb_float_check tests/float_check.cpp)
 target_compile_options(vverb_float_check PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/O2 /fp:strict,-O2 -frounding-math -ffp-contract=off>)
 add_test(NAME vverb_float_check COMMAND vverb_float_check)

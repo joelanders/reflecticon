@@ -11,8 +11,8 @@ built from the firmware's contents stay there.
 | `arm7/vv_system.cpp/.hpp` | `model/arm7/` | fixed-size UART queues (nothing allocates while running); the LCD's two KS0108-style controllers and the LED word on the panel chain, new; skipping pure loops, new |
 | `arm7/vendor/skyemu/` | `model/arm7/vendor/skyemu/` | none: SkyEmu's `arm7.h` and `sb_types.h` (MIT), with its `LICENSE`, `README.md` (source, commit) and `SHA256SUMS` |
 | `sharc/sharc*.cpp/.hpp` | `model/sharc/` | fixed audio and SPI buffers; no snapshot or poke loaders; the translator can be switched off while running and falls back to the interpreter without executable memory; decoding allocates nothing once running; A6 below; `sharc_port.hpp` (new): portable fallbacks for MSVC |
-| `sharc/third_party/` | `model/sharc/third_party/` | none: AsmJit 1.21.0 (zlib licence), core and AArch64 only (its `README.md`) |
-| `sharc/tests/float_check.cpp` | `model/sharc/test/` | none; in `ctest`, and run by the Windows CI job under MSVC |
+| `sharc/vendor/` | `model/sharc/third_party/` | none: AsmJit 1.21.0 (zlib licence), core and AArch64 only (its `README.md`) |
+| `../tests/float_check.cpp` | `model/sharc/test/` | none; in `ctest`, and run by the Windows CI job under MSVC |
 | `vverb_unit.cpp/.hpp` | `model/arm7/test/unit_sharc.cpp` | the coupled unit of the research project's stage-4 check, without its audit code; the front panel, new |
 
 Checked there against the reference models before the copy: interpreter and translator bit-exact

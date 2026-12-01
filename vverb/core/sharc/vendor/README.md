@@ -1,4 +1,4 @@
-# third_party
+# vendor
 
 `asmjit/`: AsmJit 1.21.0 (zlib licence, `asmjit/LICENSE.md`), the AArch64 assembler used by the
 SHARC JIT (`sharc_jit.cpp`). Copied unmodified from upstream (core, arm and support sources and the
