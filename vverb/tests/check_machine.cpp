@@ -91,6 +91,34 @@ int param_index(const kit::MachineType& t, const char* id) {
     std::exit(1);
 }
 
+// the firmware's own numbers for each setting parameter, from the machine's state ("vv2 A B 16=84 ...
+// b16=73 ..."), by parameter index; the parameter's NRPN number is in its help text
+std::map<size_t, int> fw_values(const kit::MachineType& t, kit::Machine& m) {
+    std::map<std::pair<int, int>, size_t> idx;   // (engine, nrpn) -> parameter
+    for (size_t i = 0; i < t.info.params.size(); i++) {
+        const std::string& h = t.info.params[i].help;
+        const size_t at = h.find("as NRPN ");
+        if (at == std::string::npos) continue;
+        idx[{h.rfind("Engine B", 0) == 0 ? 1 : 0, std::atoi(h.c_str() + at + 8)}] = i;
+    }
+    std::map<size_t, int> out;
+    std::istringstream in(m.state());
+    std::string tok;
+    in >> tok >> tok >> tok;
+    while (in >> tok) {
+        const int e = tok[0] == 'b' ? 1 : 0;
+        const size_t eq = tok.find('=');
+        const auto it = idx.find({e, std::atoi(tok.c_str() + e)});
+        if (eq != std::string::npos && it != idx.end()) out[it->second] = std::atoi(tok.c_str() + eq + 1);
+    }
+    return out;
+}
+std::string fw_str(const kit::MachineType& t, kit::Machine& m, int i) {
+    const auto v = fw_values(t, m);
+    const auto it = v.find(size_t(i));
+    return it == v.end() ? std::string() : std::to_string(it->second);
+}
+
 // the host taking what the panel offers: adopted values written into v
 bool take_offer(const kit::PanelState& p, std::vector<float>& v) {
     bool any = false;
@@ -443,30 +471,41 @@ int main(int argc, char** argv) {
         };
         play(0.3);
         auto r = mm->readouts();
-        check(r.param[size_t(decay)] == "84" && r.param[size_t(density)].empty(),
-              "memory 1 (V-VERB): DECAY reads 84 from the firmware, DENSITY (not in this algorithm) blank (" +
-                  r.param[size_t(decay)] + ", '" + r.param[size_t(density)] + "')");
-        const std::string b0 = r.param[size_t(bdecay)];
+        {
+            std::string all;
+            for (size_t i = NumParams; i < r.param.size(); i++)
+                if (!r.param[i].empty()) all += " " + t.info.params[i].id + "=" + r.param[i] + ";";
+            std::printf("  readouts:%s\n", all.c_str());
+        }
+        check(fw_str(t, *mm, decay) == "84" && r.param[size_t(density)].empty(),
+              "memory 1 (V-VERB): DECAY is 84 in the firmware, DENSITY (not in this algorithm) blank (" +
+                  fw_str(t, *mm, decay) + ", '" + r.param[size_t(density)] + "')");
+        check(r.param[size_t(decay)] == "3.71 s" && r.param[size_t(param_index(t, "hiFreq"))] == "4.28 kHz" &&
+                  r.param[size_t(param_index(t, "erType"))] == "HALLWY" && r.param[size_t(param_index(t, "dry"))] == "-5.0 dB",
+              "readouts are the display's text, from the firmware's own drawing code: DECAY '" + r.param[size_t(decay)] +
+                  "', HI FREQ '" + r.param[size_t(param_index(t, "hiFreq"))] + "', ER TYPE '" +
+                  r.param[size_t(param_index(t, "erType"))] + "', DRY '" + r.param[size_t(param_index(t, "dry"))] + "'");
+        const std::string b0 = fw_str(t, *mm, bdecay);
         auto p = mm->panel();
         check(p.adopt.size() == t.info.params.size() && p.adopt[size_t(decay)] == 84.0f && std::isnan(p.adopt[size_t(density)]),
               "the firmware's values are offered to the host (DECAY 84; DENSITY left alone)");
         check(!b0.empty() && p.adopt[size_t(bdecay)] == std::stof(b0),
-              "engine B (memory 2): its DECAY reads " + b0 + " from the firmware and is offered");
+              "engine B (memory 2): its DECAY is " + b0 + " in the firmware (reads '" + r.param[size_t(bdecay)] + "') and is offered");
         take_offer(p, v);
         mm->set_params(v);
         play(0.3);
         check(mm->panel().adopt.empty(), "taken: nothing more offered, and nothing sent back");
-        check(mm->readouts().param[size_t(decay)] == "84", "  DECAY still 84");
+        check(fw_str(t, *mm, decay) == "84", "  DECAY still 84");
         v[size_t(decay)] = 40;
         mm->set_params(v);
         play(0.3);
-        check(mm->readouts().param[size_t(decay)] == "40" && mm->panel().adopt.empty(),
+        check(fw_str(t, *mm, decay) == "40" && mm->panel().adopt.empty(),
               "the host sets DECAY 40: the firmware holds 40 (NRPN 16 on engine A's channel), and does not offer it back");
         v[size_t(predelay)] = 200;
         mm->set_params(v);
         play(0.5);
         p = mm->panel();
-        check(mm->readouts().param[size_t(predelay)] == "150" && p.adopt.size() > size_t(predelay) && p.adopt[size_t(predelay)] == 150.0f,
+        check(fw_str(t, *mm, predelay) == "150" && p.adopt.size() > size_t(predelay) && p.adopt[size_t(predelay)] == 150.0f,
               "PRE-DELAY 200 on V-VERB (REV DLY, at most 150): the firmware clamps to 150, offered back");
         take_offer(p, v);
         mm->set_params(v);
@@ -477,26 +516,28 @@ int main(int argc, char** argv) {
         p = mm->panel();
         check(r.param[ProgA].rfind("2 ", 0) == 0 && !r.param[size_t(spread)].empty() && r.param[size_t(density)].empty(),
               "memory 2 (CONCERT HALL) loaded: SPREAD reads " + r.param[size_t(spread)] + ", DENSITY blank");
-        check(p.adopt.size() > size_t(decay) && p.adopt[size_t(decay)] == std::stof(r.param[size_t(decay)]),
-              "the memory's DECAY (" + r.param[size_t(decay)] + ") is offered, replacing the host's 40");
+        check(p.adopt.size() > size_t(decay) && fw_str(t, *mm, decay) != "" && p.adopt[size_t(decay)] == std::stof(fw_str(t, *mm, decay)) &&
+                  r.param[size_t(decay)] == mm->readouts().param[size_t(bdecay)],
+              "the memory's DECAY (" + fw_str(t, *mm, decay) + ", '" + r.param[size_t(decay)] + "') is offered, replacing the host's 40; it reads as engine B's, the same memory");
         take_offer(p, v);
         mm->set_params(v);
         play(0.3);
         // a panel edit on engine A: EDIT A two detents
-        auto before = mm->readouts().param;
+        auto before = fw_values(t, *mm);
         mm->panel_key(kEncoderIds + 40 + 1, true);
         mm->panel_key(kEncoderIds + 40 + 1, false);
         mm->panel_key(kEncoderIds + 40 + 1, true);
         mm->panel_key(kEncoderIds + 40 + 1, false);
         play(0.8);
-        auto after = mm->readouts().param;
+        auto after = fw_values(t, *mm);
         p = mm->panel();
         std::string moved;
         bool offered = false;
-        for (size_t i = NumParams; i < after.size(); i++)
-            if (after[i] != before[i]) {
-                moved += " " + t.info.params[i].id + " " + before[i] + "->" + after[i];
-                offered = offered || (i < p.adopt.size() && !std::isnan(p.adopt[i]) && p.adopt[i] == std::stof(after[i]));
+        for (auto& [i, a] : after)
+            if (before.count(i) && before[i] != a) {
+                moved += " " + t.info.params[i].id + " " + std::to_string(before[i]) + "->" + std::to_string(a) + " ('" +
+                         mm->readouts().param[i] + "')";
+                offered = offered || (i < p.adopt.size() && !std::isnan(p.adopt[i]) && p.adopt[i] == float(a));
             }
         check(!moved.empty() && offered, "EDIT A turned on engine A: the setting it moves is read back and offered:" + moved);
         take_offer(p, v);
@@ -508,16 +549,17 @@ int main(int argc, char** argv) {
         mm->set_params(v);
         play(0.5);
         r = mm->readouts();
-        check(r.param[size_t(bdecay)] == "20" && r.param[size_t(decay)] == "33" && mm->panel().adopt.empty(),
+        check(fw_str(t, *mm, bdecay) == "20" && fw_str(t, *mm, decay) == "33" && mm->panel().adopt.empty(),
               "the host sets engine B's DECAY 20 (NRPN 16 on engine B's channel): B holds 20, A keeps 33 (" +
-                  r.param[size_t(bdecay)] + ", " + r.param[size_t(decay)] + ")");
+                  fw_str(t, *mm, bdecay) + ", " + fw_str(t, *mm, decay) + "; '" + r.param[size_t(bdecay)] + "')");
         const std::string st = mm->state();
         auto m2 = t.boot(roms, st, &err);
         m2->prepare(48000, 512);
         m2->set_params(v);   // the session's host values, as a host restores them
         r = m2->readouts();
-        check(r.param[size_t(decay)] == "33" && r.param[ProgA].rfind("2 ", 0) == 0 && r.param[size_t(bdecay)] == "20",
-              "the session reopens with memory 2, DECAY 33 and engine B's DECAY 20 before audio starts (state " +
+        check(fw_str(t, *m2, decay) == "33" && r.param[ProgA].rfind("2 ", 0) == 0 && fw_str(t, *m2, bdecay) == "20" &&
+                  r.param[size_t(decay)].find(' ') != std::string::npos,
+              "the session reopens with memory 2, DECAY 33 ('" + r.param[size_t(decay)] + "') and engine B's DECAY 20 before audio starts (state " +
                   std::to_string(st.size()) + " chars)");
         check(allocs == 0, "the audio thread allocated nothing for the settings (" + std::to_string(allocs) + ")");
         check(mm->readouts().status.empty(), "the DSP kept running");

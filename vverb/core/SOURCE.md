@@ -37,9 +37,20 @@ global (DECAY is 16 wherever there is one), so a parameter keeps its meaning acr
 in all over the 14 algorithms, and a parameter the running algorithm lacks reads blank. The values
 are read back from the firmware's RAM: after a memory load or a panel edit they are offered to the
 host, and `state()` keeps them with the session, sent again once that memory is loaded. One NRPN
-goes out per 4 ms of unit time (12 bytes on the wire), none during a load. Readouts are the
-firmware's own numbers, not the units the display shows. Each setting's help names the algorithms
+goes out per 4 ms of unit time (12 bytes on the wire), none during a load. Each setting's help names the algorithms
 that take it, from the v1.2 tables (a fixed list in the source; the machine reads the tables at run time).
+
+Readouts. A setting's readout is the display's text for it, made by the firmware's own code
+[S]: each algorithm has a routine that draws one slot's value on the edit page (column, row,
+slot, style; addresses in `vverb_machine.cpp`). It formats c0213d3c[c0200810 * 30 + slot] and
+draws the number and its units through `c000055c` (x, y, text, length, style). `System::call`
+(`vv_system.cpp`) runs that routine on the unit's own ARM core between DSP blocks: in System mode
+with interrupts masked, below the current stack pointer, no devices running and no time passing.
+Each call to `c000055c` is caught (its text kept) instead of run, and the core, the LCD and the
+glue registers are then put back. The value and c0200810 are set for the call and put back. A text
+can depend on the engine's other settings (a decay time on the size), so any change to an engine's
+values makes all of its texts again, at most 4 per `process()` call (1-75 us each). The host's own
+display of a value (an automation lane) is still the step number.
 
 Skipping. Most of the ARM's steps go to loops that wait: the firmware's scheduler finding no task
 ready, and waits on the DSP flag. `vv_system.cpp` (`run_until`) finds such a loop while running,

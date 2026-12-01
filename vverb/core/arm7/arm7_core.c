@@ -86,5 +86,18 @@ void vv_arm7_get_state(vv_arm7 *c, vv_arm7_state *s) {
 	s->seq = p->next_fetch_sequential;
 	s->wfi = p->wait_for_interrupt;
 }
+void vv_arm7_set_state(vv_arm7 *c, const vv_arm7_state *s) {
+	arm7_t *p = &c->cpu;
+	memcpy(p->registers, s->r, sizeof s->r);
+	p->prefetch_pc = s->prefetch_pc;
+	memcpy(p->prefetch_opcode, s->prefetch_opcode, sizeof s->prefetch_opcode);
+	p->phased_opcode = s->phased_opcode;
+	p->phased_op_id = s->phased_op_id;
+	p->phase = s->phase;
+	p->block.addr = s->block[0], p->block.r15_off = s->block[1], p->block.last_bank = s->block[2];
+	p->block.base_addr = s->block[3], p->block.cycle = s->block[4], p->block.num_regs = s->block[5];
+	p->next_fetch_sequential = s->seq;
+	p->wait_for_interrupt = s->wfi;
+}
 uint32_t vv_arm7_icycles(vv_arm7 *c) { return c->cpu.i_cycles; }
 void vv_arm7_add_icycles(vv_arm7 *c, uint32_t n) { c->cpu.i_cycles += n; }

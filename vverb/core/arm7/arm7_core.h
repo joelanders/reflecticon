@@ -56,6 +56,8 @@ typedef struct vv_arm7_state {
 	uint32_t seq, wfi;
 } vv_arm7_state;
 void vv_arm7_get_state(vv_arm7 *c, vv_arm7_state *s);
+/* put back a state vv_arm7_get_state took (what it leaves out is left as it is) */
+void vv_arm7_set_state(vv_arm7 *c, const vv_arm7_state *s);
 /* the core's i-cycle count (counted, not used here); advanced when the system skips steps */
 uint32_t vv_arm7_icycles(vv_arm7 *c);
 void vv_arm7_add_icycles(vv_arm7 *c, uint32_t n);

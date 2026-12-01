@@ -217,6 +217,16 @@ constexpr AlgTable kAlgTables[14] = {
 };
 constexpr uint32_t kAlgorithm = 0xC0200814, kValues = 0xC0213D3C;
 
+// The display's text for a value: each algorithm's routine that draws one slot's value on the edit
+// page, (column, row, slot, style), indexed as kAlgTables. It formats c0213d3c[c0200810 * 30 + slot]
+// (c0200810: the engine being edited) and draws the number and its units through c000055c
+// (x, y, text, length, style), which is caught instead of run; the value row's y is c003dc48[row] + 1.
+constexpr uint32_t kDrawValue[14] = {0xC001DD60, 0xC001AD10, 0xC0014CD4, 0xC00251C8, 0xC0021050,
+                                     0xC0013A88, 0xC001FC04, 0xC0023E5C, 0xC001C570, 0xC0027DC4,
+                                     0xC00167F4, 0xC0022828, 0xC0026AEC, 0xC0019598};
+constexpr uint32_t kDrawText = 0xC000055C, kEditEngine = 0xC0200810, kValueRowY = 0xC003DC48;
+constexpr int kTextLen = 23;
+
 // The DSP's audio words: 32-bit two's complement, full scale 2^31 (an input of 0x20000000 is a
 // quarter of full scale). The converters are 24-bit [assumed from the unit's 24-bit/96 kHz
 // specification]: an input sample keeps its top 24 bits, as a 24-bit ADC would deliver it.
@@ -411,7 +421,8 @@ public:
         if (v_.size() < size_t(NumAll)) return o;
         for (int e = 0; e < 2; e++)
             for (size_t i = 0; i < size_t(NumSettings); i++)
-                if (const int f = fw_val_[e][i].load(std::memory_order_relaxed); f >= 0) o.param[pidx(e, i)] = std::to_string(f);
+                if (const int f = fw_val_[e][i].load(std::memory_order_relaxed); f >= 0)
+                    if (!get_text(text_[e][i], f, o.param[pidx(e, i)])) o.param[pidx(e, i)] = std::to_string(f);
         const Seen s = seen_unpack(published_.load());
         auto mem = [&](uint32_t n) {
             char b[64];
@@ -470,6 +481,7 @@ public:
         apply_restore();
         settings_out();
         publish_settings();
+        format_settings(kTextsPerBlock);
         published_.store(seen_pack(seen_) | uint64_t(loading_[0]) << 48 | uint64_t(loading_[1]) << 49, std::memory_order_release);
         if (took) taken_.store(w.serial, std::memory_order_release);   // after the loads it started are published
     }
@@ -488,6 +500,7 @@ private:
     static constexpr double kLoadQuietMs = 500;
     static constexpr double kKeyHoldMs = 80;   // the firmware scans the keys every 8 ticks and wants 3 scans
     static constexpr double kLoadMs = 4000;    // a load by MIDI is done when the firmware holds it, or after this
+    static constexpr int kTextsPerBlock = 4;   // display texts made per process() call (a memory load changes ~30)
     static constexpr double kSettingMs = 300;  // a sent setting is waited for this long before the panel may override it
     enum { Free, Control, Audio };
 
@@ -539,6 +552,7 @@ private:
                 read_settings();
             }
             publish_settings();
+            format_settings(1 << 30);
         }
     }
 
@@ -551,6 +565,7 @@ private:
             if (int(alg) != alg_[e]) {
                 alg_[e] = int(alg);
                 slot.fill(-1);
+                fmt_val_[e].fill(-1);
                 if (alg < 14) {
                     const AlgTable& t = kAlgTables[alg];
                     for (int s = 0; s < t.count; s++) {
@@ -612,6 +627,126 @@ private:
         }
         return more;
     }
+
+    // The display's text for engine e's setting i at value v, from the firmware's own drawing code;
+    // false if it could not be had now (the core mid-instruction) or drew nothing on the value row.
+    struct Caught {
+        vv7::System* sys;
+        uint32_t y;
+        int n;
+        struct Part {
+            uint32_t x;
+            char s[16];
+        } part[6];
+    };
+    static void catch_text(void* ctx, const uint32_t r[4]) {
+        Caught& c = *static_cast<Caught*>(ctx);
+        if (r[1] != c.y || c.n >= 6) return;
+        Caught::Part& p = c.part[c.n++];
+        p.x = r[0];
+        uint32_t k = 0;
+        for (; k < r[3] && k < 15; k++)
+            if (!(p.s[k] = char(c.sys->r8(r[2] + k)))) break;
+        p.s[k] = 0;
+    }
+    bool format(int e, size_t i, int v, char* out) {
+        vv7::System& sys = unit_->sys;
+        const int alg = alg_[e], slot = slot_[e][i];
+        if (alg < 0 || alg >= 14 || slot < 0) return false;
+        const uint32_t va = kValues + 4 * uint32_t(e * 30 + slot);
+        const uint32_t old_v = sys.r32(va), old_e = sys.r32(kEditEngine);
+        sys.w32(va, uint32_t(v));
+        sys.w32(kEditEngine, uint32_t(e));
+        Caught c{&sys, sys.r32(kValueRowY + 4) + 1, 0, {}};
+        const uint32_t a[4] = {0, 1, uint32_t(slot), 0};
+        const bool ok = sys.call(kDrawValue[alg] | 1, a, kDrawText | 1, &catch_text, &c, 400000);   // Thumb code
+        sys.w32(va, old_v);
+        sys.w32(kEditEngine, old_e);
+        if (!ok || c.n == 0) return false;
+        std::sort(c.part, c.part + c.n, [](const Caught::Part& x, const Caught::Part& y) { return x.x < y.x; });
+        // the display's narrow space (`) and degree sign (7f); runs of spaces made one, ends trimmed
+        int n = 0;
+        for (int k = 0; k < c.n; k++)
+            for (const char* q = c.part[k].s; *q && n < kTextLen - 2; q++) {
+                const char ch = *q == '`' ? ' ' : *q;
+                if (uint8_t(ch) == 0x7f) {
+                    out[n++] = char(0xC2), out[n++] = char(0xB0);
+                } else if (ch == ' ') {
+                    if (n > 0 && out[n - 1] != ' ') out[n++] = ' ';
+                } else if (uint8_t(ch) >= 0x20 && uint8_t(ch) < 0x7f) {
+                    out[n++] = ch;
+                }
+            }
+        while (n > 0 && out[n - 1] == ' ') n--;
+        out[n] = 0;
+        // "- 5.0dB" -> "-5.0 dB": a sign joined to its number, a space between a number and its units
+        char t[kTextLen + 1];
+        int m = 0;
+        for (int k = 0; k < n && m < kTextLen; k++) {
+            const char ch = out[k];
+            if (ch == ' ' && k > 0 && (out[k - 1] == '-' || out[k - 1] == '+') && k + 1 < n && std::isdigit(uint8_t(out[k + 1])))
+                continue;
+            t[m++] = ch;
+            if (std::isdigit(uint8_t(ch)) && k + 1 < n && std::isalpha(uint8_t(out[k + 1])) && m < kTextLen) t[m++] = ' ';
+        }
+        std::memcpy(out, t, size_t(m));
+        out[m] = 0;
+        return m > 0;
+    }
+    // published texts: a seqlock over atomic words, so readouts() never sees one half-written
+    struct Text {
+        std::atomic<uint32_t> seq{0};
+        std::atomic<int32_t> value{-1};
+        std::array<std::atomic<uint64_t>, 3> w{};
+    };
+    static void put_text(Text& t, int v, const char* s) {
+        uint64_t w[3] = {};
+        std::memcpy(w, s, std::min(std::strlen(s) + 1, sizeof w));
+        t.seq.fetch_add(1, std::memory_order_acq_rel);
+        t.value.store(v, std::memory_order_relaxed);
+        for (int k = 0; k < 3; k++) t.w[size_t(k)].store(w[k], std::memory_order_relaxed);
+        t.seq.fetch_add(1, std::memory_order_release);
+    }
+    static bool get_text(const Text& t, int v, std::string& out) {
+        for (int tries = 0; tries < 4; tries++) {
+            const uint32_t s0 = t.seq.load(std::memory_order_acquire);
+            if (s0 & 1) continue;
+            const int got = t.value.load(std::memory_order_relaxed);
+            uint64_t w[3];
+            for (int k = 0; k < 3; k++) w[k] = t.w[size_t(k)].load(std::memory_order_relaxed);
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (t.seq.load(std::memory_order_relaxed) != s0) continue;
+            if (got != v) return false;
+            char b[sizeof w + 1];
+            std::memcpy(b, w, sizeof w);
+            b[sizeof w] = 0;
+            out = b;
+            return !out.empty();
+        }
+        return false;
+    }
+    // format what changed, at most `budget` texts this time (each is a short run of the ARM). A text
+    // can depend on the engine's other settings (a decay time on the size), so any change to an
+    // engine's values makes all of its texts again.
+    void format_settings(int budget) {
+        for (int e = 0; e < 2; e++) {
+            if (loading_[e]) continue;
+            if (fw_[e] != text_of_[e]) text_of_[e] = fw_[e], fmt_val_[e].fill(-1);
+            for (size_t i = 0; i < size_t(NumSettings) && budget > 0; i++) {
+                const int f = fw_[e][i];
+                if (f < 0 || f == fmt_val_[e][i]) continue;
+                char b[kTextLen + 1];
+                budget--;
+                if (!format(e, i, f, b)) {
+                    if (!vverb_settled()) return;   // try again after the next block
+                    std::snprintf(b, sizeof b, "%d", f);
+                }
+                put_text(text_[e][i], f, b);
+                fmt_val_[e][i] = int16_t(f);
+            }
+        }
+    }
+    bool vverb_settled() { return vv_arm7_settled(unit_->sys.cpu()); }
 
     // what readouts(), panel() and state() see; busy: asked for and not yet in the firmware
     void publish_settings() {
@@ -803,6 +938,9 @@ private:
     // published
     std::array<std::array<std::atomic<int16_t>, NumSettings>, 2> fw_val_{};
     std::array<std::array<std::atomic<bool>, NumSettings>, 2> busy_pub_{};
+    std::array<PerSetting, 2> fmt_val_ = {filled(-1), filled(-1)};   // unit owner: the value each text is for
+    std::array<PerSetting, 2> text_of_ = {filled(-1), filled(-1)};   // the engine's values its texts were made from
+    std::array<std::array<Text, NumSettings>, 2> text_{};
     template <int N = NumSettings>
     static std::array<int16_t, N> filled(int16_t v) {
         std::array<int16_t, N> a;
@@ -857,8 +995,8 @@ kit::Info make_info() {
                     for (int a = 0; a < 14; a++)
                         if (m.algs >> a & 1) algs += std::string(algs.empty() ? "" : ", ") + kAlgorithmName[a];
             p.help = std::string("Engine ") + (e ? "B" : "A") + "'s " + st.name + " (" + algs + "), sent to the firmware as NRPN " +
-                     std::to_string(st.nrpn) + " on the engine's MIDI channel and read back from it (the unit's own number, as its "
-                     "display steps it). Blank when the running algorithm has none; a memory load or a panel edit sets it from "
+                     std::to_string(st.nrpn) + " on the engine's MIDI channel and read back from it. The value is the unit's own step "
+                     "number; the readout is what its display shows for it. Blank when the running algorithm has none; a memory load or a panel edit sets it from "
                      "the firmware.";
             i.params.push_back(std::move(p));
         }

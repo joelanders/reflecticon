@@ -274,6 +274,43 @@ void System::pr_check(uint64_t start, uint64_t end) {
 	pr.on = false, pr.cool = 0;
 }
 
+bool System::call(uint32_t fn, const uint32_t a[4], uint32_t hook, CallHook on_hook, void *ctx, uint64_t max_steps) {
+	if (!vv_arm7_settled(core)) return false;
+	vv_arm7_state saved;
+	vv_arm7_get_state(core, &saved);
+	const Lcd lcd0 = lcd;
+	const auto glue0 = glue;
+	pr.on = false;
+	static const volatile int zero = 0;
+	// System mode, IRQ and FIQ masked, on the stack of the mode the core was in, below its pointer
+	// (the firmware never sets up the System/User stack)
+	const uint32_t sp0 = (vv_arm7_reg(core, 13) - 256) & ~7u;
+	vv_arm7_set_cpsr(core, 0xDF);
+	vv_arm7_set_reg(core, 13, sp0);
+	vv_arm7_set_reg(core, 14, hook);   // its return lands on the hook with the stack where it began
+	const uint32_t stop = hook & ~1u;
+	for (int i = 0; i < 4; i++) vv_arm7_set_reg(core, i, a[i]);
+	vv_arm7_jump(core, fn);
+	bool ok = false;
+	uint64_t left = max_steps;
+	while (left) {
+		left -= vv_arm7_run(core, left, &zero, stop, &zero);
+		if (vv_arm7_reg(core, 15) != stop || !vv_arm7_settled(core)) break;
+		if (vv_arm7_reg(core, 13) == sp0) {
+			ok = true;
+			break;
+		}
+		uint32_t r[4];
+		for (int i = 0; i < 4; i++) r[i] = vv_arm7_reg(core, i);
+		on_hook(ctx, r);
+		vv_arm7_jump(core, vv_arm7_reg(core, 14));
+	}
+	vv_arm7_set_state(core, &saved);
+	lcd = lcd0;
+	glue = glue0;
+	return ok;
+}
+
 bool System::run_until(uint32_t stop_pc, uint64_t max_steps) {
 	const uint64_t start = t, end = t + max_steps, c = cfg.chunk;
 	const bool skip = cfg.skip_idle && stop_pc == 1;
