@@ -9,7 +9,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <memory>
+#include <string>
 
 namespace vverbplug {
 namespace {
@@ -17,6 +19,173 @@ namespace {
 enum P { ProgA, ProgB, Combi, Inputs, Output, Dsp, NumParams };
 enum InputsChoice { InA, InAB };
 enum OutputChoice { OutA, OutB, OutAB };
+
+// Engine A's settings as host parameters, one per NRPN number the firmware takes (its MIDI receive
+// code, c00105fc: CC 99/98 choose the number, CC 6 then 38 the 14-bit value, which goes to the
+// running algorithm's own handler, c0012fd8). The numbers are global: DECAY is 16 in every
+// algorithm that has one. A parameter the running algorithm lacks reads blank. max: the largest
+// any algorithm takes; the firmware clamps to its own. Names follow the unit's display.
+struct Setting {
+    int nrpn;
+    const char* id;
+    const char* name;    // the host's name
+    const char* short_;  // its name in the editor's box
+    int max;
+    int group;
+};
+enum Group { GLevels, GReverb, GEarly, GEq, GVverb, GPlate, GDelay, GFilter, GMod, GComp, NumGroups };
+const char* const kGroupName[NumGroups] = {"Levels",     "Reverb",           "Early reflections", "Reverb EQ",
+                                           "V-Verb bands", "Plate taps",     "Delay taps",        "Delay / mod EQ",
+                                           "Modulation", "Compressor"};
+constexpr Setting kSettings[] = {
+    {0, "dry", "Dry level", "Dry", 71, GLevels},
+    {1, "fxLevel", "FX level", "FX level", 71, GLevels},
+    {2, "erRev", "ER/reverb balance", "ER/Rev", 100, GLevels},
+    {84, "modMix", "Mix (modulation)", "Mix", 100, GLevels},
+    {85, "modGain", "Gain (modulation)", "Gain", 24, GLevels},
+    {4, "predelay", "Pre-delay", "Pre-delay", 200, GReverb},
+    {15, "size", "Size", "Size", 99, GReverb},
+    {16, "decay", "Decay", "Decay", 100, GReverb},
+    {17, "damp", "Damping", "Damping", 130, GReverb},
+    {18, "diff", "Diffusion", "Diffusion", 29, GReverb},
+    {19, "spread", "Spread", "Spread", 49, GReverb},
+    {6, "revWidth", "Reverb width", "Width", 100, GReverb},
+    {20, "attack", "Attack (reverb)", "Attack", 50, GReverb},
+    {21, "density", "Density", "Density", 50, GReverb},
+    {22, "rise", "Rise", "Rise", 50, GReverb},
+    {25, "bass", "Bass multiplier", "Bass", 100, GReverb},
+    {26, "bassFreq", "Bass frequency", "Bass freq", 200, GReverb},
+    {27, "modType", "Modulation type", "Mod type", 1, GReverb},
+    {28, "modDepth", "Modulation depth", "Mod depth", 49, GReverb},
+    {29, "modSpeed", "Modulation speed", "Mod speed", 99, GReverb},
+    {3, "erDelay", "ER delay", "Delay", 200, GEarly},
+    {7, "erType", "ER type", "Type", 7, GEarly},
+    {8, "erSize", "ER size", "Size", 99, GEarly},
+    {9, "erDiff", "ER diffusion", "Diffusion", 29, GEarly},
+    {5, "erWidth", "ER width", "Width", 100, GEarly},
+    {13, "micDist", "Mic distance", "Mic distance", 4, GEarly},
+    {14, "material", "Material", "Material", 11, GEarly},
+    {10, "loCut", "Low cut", "Low cut", 200, GEq},
+    {11, "hiFreq", "High frequency", "High freq", 130, GEq},
+    {12, "hiGain", "High gain", "High gain", 40, GEq},
+    {30, "revLoCut", "Reverb low cut", "Rev low cut", 200, GEq},
+    {31, "revHiFreq", "Reverb high frequency", "Rev high freq", 130, GEq},
+    {32, "revHiGain", "Reverb high gain", "Rev high gain", 40, GEq},
+    {33, "loDecay", "Low decay", "Low decay", 100, GVverb},
+    {34, "midDecay", "Mid decay", "Mid decay", 100, GVverb},
+    {35, "hiDecay", "High decay", "High decay", 100, GVverb},
+    {36, "loXover", "Low crossover", "Low X-over", 400, GVverb},
+    {37, "midXover", "Mid crossover", "Mid X-over", 400, GVverb},
+    {38, "hiXover", "High crossover", "High X-over", 400, GVverb},
+    {48, "plDelay1", "Plate tap 1 delay", "Delay 1", 500, GPlate},
+    {40, "plGain1", "Plate tap 1 gain", "Gain 1", 100, GPlate},
+    {44, "plBal1", "Plate tap 1 balance", "Balance 1", 100, GPlate},
+    {49, "plDelay2", "Plate tap 2 delay", "Delay 2", 500, GPlate},
+    {41, "plGain2", "Plate tap 2 gain", "Gain 2", 100, GPlate},
+    {45, "plBal2", "Plate tap 2 balance", "Balance 2", 100, GPlate},
+    {50, "plDelay3", "Plate tap 3 delay", "Delay 3", 500, GPlate},
+    {42, "plGain3", "Plate tap 3 gain", "Gain 3", 100, GPlate},
+    {46, "plBal3", "Plate tap 3 balance", "Balance 3", 100, GPlate},
+    {51, "plDelay4", "Plate tap 4 delay", "Delay 4", 500, GPlate},
+    {43, "plGain4", "Plate tap 4 gain", "Gain 4", 100, GPlate},
+    {47, "plBal4", "Plate tap 4 balance", "Balance 4", 100, GPlate},
+    {60, "dlPre1", "Delay 1 pre-delay", "1 pre-delay", 350, GDelay},
+    {61, "dlTime1", "Delay 1 time", "1 delay", 600, GDelay},
+    {62, "dlFb1", "Delay 1 feedback", "1 feedback", 200, GDelay},
+    {63, "dlGain1", "Delay 1 gain", "1 gain", 100, GDelay},
+    {67, "dlBal1", "Delay 1 balance", "1 balance", 100, GDelay},
+    {64, "dlLo1", "Delay 1 low gain", "1 low", 100, GDelay},
+    {65, "dlMid1", "Delay 1 mid gain", "1 mid", 100, GDelay},
+    {66, "dlHi1", "Delay 1 high gain", "1 high", 100, GDelay},
+    {68, "dlPre2", "Delay 2 pre-delay", "2 pre-delay", 350, GDelay},
+    {69, "dlTime2", "Delay 2 time", "2 delay", 600, GDelay},
+    {70, "dlFb2", "Delay 2 feedback", "2 feedback", 200, GDelay},
+    {71, "dlGain2", "Delay 2 gain", "2 gain", 100, GDelay},
+    {75, "dlBal2", "Delay 2 balance", "2 balance", 100, GDelay},
+    {72, "dlLo2", "Delay 2 low gain", "2 low", 100, GDelay},
+    {73, "dlMid2", "Delay 2 mid gain", "2 mid", 100, GDelay},
+    {74, "dlHi2", "Delay 2 high gain", "2 high", 100, GDelay},
+    {76, "dlPre3", "Delay 3 pre-delay", "3 pre-delay", 300, GDelay},
+    {77, "dlTime3", "Delay 3 time", "3 delay", 600, GDelay},
+    {78, "dlFb3", "Delay 3 feedback", "3 feedback", 200, GDelay},
+    {79, "dlGain3", "Delay 3 gain", "3 gain", 100, GDelay},
+    {83, "dlBal3", "Delay 3 balance", "3 balance", 100, GDelay},
+    {80, "dlLo3", "Delay 3 low gain", "3 low", 100, GDelay},
+    {81, "dlMid3", "Delay 3 mid gain", "3 mid", 100, GDelay},
+    {82, "dlHi3", "Delay 3 high gain", "3 high", 100, GDelay},
+    {56, "xoLoFreq", "Crossover low frequency", "X-over low freq", 200, GDelay},
+    {57, "xoLoType", "Crossover low type", "X-over low type", 2, GDelay},
+    {58, "xoHiFreq", "Crossover high frequency", "X-over high freq", 130, GDelay},
+    {59, "xoHiType", "Crossover high type", "X-over high type", 2, GDelay},
+    {52, "eq1LoFreq", "EQ 1 low frequency", "1 low freq", 200, GFilter},
+    {53, "eq1LoGain", "EQ 1 low gain", "1 low gain", 40, GFilter},
+    {54, "eq1HiFreq", "EQ 1 high frequency", "1 high freq", 130, GFilter},
+    {55, "eq1HiGain", "EQ 1 high gain", "1 high gain", 40, GFilter},
+    {109, "eq2LoFreq", "EQ 2 low frequency", "2 low freq", 200, GFilter},
+    {110, "eq2LoGain", "EQ 2 low gain", "2 low gain", 40, GFilter},
+    {111, "eq2HiFreq", "EQ 2 high frequency", "2 high freq", 130, GFilter},
+    {112, "eq2HiGain", "EQ 2 high gain", "2 high gain", 40, GFilter},
+    {95, "speed", "Speed", "Speed", 199, GMod},
+    {101, "depth", "Depth", "Depth", 100, GMod},
+    {105, "wave", "Wave", "Wave", 100, GMod},
+    {103, "phase", "Phase", "Phase", 86, GMod},
+    {87, "chMode", "Chorus mode", "Mode", 3, GMod},
+    {86, "stSpread", "Stereo spread", "Stereo spread", 100, GMod},
+    {96, "modDelay", "Modulation delay", "Mod delay", 160, GMod},
+    {97, "chPredelay", "Chorus pre-delay", "Pre-delay", 50, GMod},
+    {98, "dlySpread", "Delay spread", "Delay spread", 100, GMod},
+    {106, "chFeedback", "Chorus feedback", "Feedback", 200, GMod},
+    {107, "chLfoMod", "Chorus LFO modulation", "LFO mod", 100, GMod},
+    {108, "crossfade", "Crossfade", "Crossfade", 100, GMod},
+    {99, "pan", "Pan", "Pan", 2, GMod},
+    {100, "panSpeed", "Pan speed", "Pan speed", 99, GMod},
+    {88, "stages", "Phaser stages", "Stages", 8, GMod},
+    {89, "reson", "Resonance", "Resonance", 100, GMod},
+    {90, "color", "Color", "Color", 99, GMod},
+    {102, "range", "Range", "Range", 99, GMod},
+    {104, "resMod", "Resonance modulation", "Res mod", 200, GMod},
+    {91, "phLoCut", "Phaser low cut", "Low cut", 200, GMod},
+    {92, "phHiCut", "Phaser high cut", "High cut", 130, GMod},
+    {93, "resLoCut", "Resonance low cut", "Res low cut", 200, GMod},
+    {94, "resHiCut", "Resonance high cut", "Res high cut", 130, GMod},
+    {113, "envLfoMod", "Envelope LFO modulation", "Env LFO mod", 100, GMod},
+    {114, "envAttack", "Envelope attack", "Env attack", 200, GMod},
+    {115, "envHold", "Envelope hold", "Env hold", 330, GMod},
+    {116, "envRelease", "Envelope release", "Env release", 200, GMod},
+    {117, "thresh", "Threshold", "Threshold", 120, GComp},
+    {118, "ratio", "Ratio", "Ratio", 15, GComp},
+    {119, "knee", "Knee", "Knee", 10, GComp},
+    {120, "makeup", "Make-up gain", "Make-up", 60, GComp},
+    {121, "cmpAttack", "Compressor attack", "Attack", 200, GComp},
+    {122, "cmpHold", "Compressor hold", "Hold", 200, GComp},
+    {123, "cmpRelease", "Compressor release", "Release", 230, GComp},
+    {124, "lookahead", "Look-ahead", "Look-ahead", 10, GComp},
+    {130, "cmpMode", "Compressor mode", "Mode", 20, GComp},
+    {125, "filter", "Side-chain filter", "Filter", 5, GComp},
+    {126, "filtFreq", "Filter frequency", "Filter freq", 400, GComp},
+    {127, "filtGain", "Filter gain", "Filter gain", 40, GComp},
+    {128, "filtQ", "Filter Q", "Filter Q", 50, GComp},
+    {129, "trans", "Transient", "Transient", 200, GComp},
+    {131, "xMode", "X-mode", "X-mode", 6, GComp},
+    {132, "xFreq", "X-frequency", "X-freq", 400, GComp},
+};
+constexpr int NumSettings = int(sizeof kSettings / sizeof kSettings[0]);
+constexpr int kMaxNrpn = 133;
+constexpr int NumAll = NumParams + NumSettings;
+
+// The firmware's parameter tables (v1.2 RAM; core/SOURCE.md), indexed by its algorithm number
+// (c0200814[engine]): per slot {max, NRPN number, ...}, `stride` words each. The values themselves
+// are at c0213d3c[engine * 30 + slot]. Read, never written.
+struct AlgTable {
+    uint32_t desc;
+    int count, stride;
+};
+constexpr AlgTable kAlgTables[14] = {
+    {0xC003EF34, 30, 6}, {0xC003E9BC, 21, 6}, {0xC003E12C, 20, 6}, {0xC003FA6C, 21, 6}, {0xC0209230, 28, 6},
+    {0xC003DF84, 10, 6}, {0xC003F2EC, 13, 6}, {0xC003F894, 12, 6}, {0xC003EC7C, 20, 6}, {0xC003FEBC, 30, 6},
+    {0xC003E3D4, 27, 6}, {0xC003F5C4, 19, 6}, {0xC003FD2C, 9, 6},  {0xC003E794, 16, 5},
+};
+constexpr uint32_t kAlgorithm = 0xC0200814, kValues = 0xC0213D3C;
 
 // The DSP's audio words: 32-bit two's complement, full scale 2^31 (an input of 0x20000000 is a
 // quarter of full scale). The converters are 24-bit [assumed from the unit's 24-bit/96 kHz
@@ -33,7 +202,9 @@ struct Want {
     int prog[2] = {1, 2};
     int combi = 0;
     bool interpret = false;
+    std::array<int16_t, NumSettings> set;   // engine A settings the host has changed (-1: none asked)
     uint32_t serial = 0;   // which set_params() asked for it (not compared)
+    Want() { set.fill(-1); }
     bool operator==(const Want& o) const {
         return prog[0] == o.prog[0] && prog[1] == o.prog[1] && combi == o.combi && interpret == o.interpret;
     }
@@ -47,7 +218,7 @@ struct Seen {
 
 class VVerbMachine final : public kit::Machine {
 public:
-    bool boot(const std::vector<uint8_t>& flash, std::string* err) {
+    bool boot(const std::vector<uint8_t>& flash, const std::string& state, std::string* err) {
         unit_ = std::make_unique<vverb::Unit>();
         if (!unit_->power_on(flash, true, err, kPowerOnQuietMs)) return false;
         jit_built_ = unit_->jit_active();
@@ -66,7 +237,10 @@ public:
             };
             combi_[size_t(n)] = {word(0), word(1), word(10)};
         }
+        for (size_t i = 0; i < size_t(NumSettings); i++) setting_of_[size_t(kSettings[i].nrpn)] = int16_t(i);
+        restore(state);
         read_seen();
+        read_settings();
         sent_.prog[0] = int(seen_.single[0]);
         sent_.prog[1] = int(seen_.single[1]);
         sent_.combi = 0;
@@ -101,16 +275,29 @@ public:
         const uint64_t p = published_.load(std::memory_order_acquire);
         const Seen seen = seen_unpack(p);
         const bool loading = (p >> 48 & 3) || !taken;
-        if (!loading && v_.size() >= NumParams && seen.single[0] >= 1 && seen.single[0] <= 200 && seen.single[1] >= 1 &&
-            seen.single[1] <= 200 &&
-            (std::lround(v_[ProgA]) != long(seen.single[0]) || std::lround(v_[ProgB]) != long(seen.single[1]))) {
-            if (seen.single[0] != offered_[0] || seen.single[1] != offered_[1]) {
-                offered_[0] = seen.single[0], offered_[1] = seen.single[1];
-                serial_++;
+        // and engine A's settings as the firmware holds them (a memory's, or edited on the panel),
+        // except those the host has asked for and the firmware has not yet taken
+        if (!loading && v_.size() >= size_t(NumAll)) {
+            std::vector<float> ad(size_t(NumAll), std::numeric_limits<float>::quiet_NaN());
+            bool any = false;
+            if (seen.single[0] >= 1 && seen.single[0] <= 200 && seen.single[1] >= 1 && seen.single[1] <= 200 &&
+                (std::lround(v_[ProgA]) != long(seen.single[0]) || std::lround(v_[ProgB]) != long(seen.single[1]))) {
+                ad[ProgA] = float(seen.single[0]);
+                ad[ProgB] = float(seen.single[1]);
+                any = true;
             }
-            s.adopt.assign(2, 0.0f);
-            s.adopt[ProgA] = float(seen.single[0]);
-            s.adopt[ProgB] = float(seen.single[1]);
+            for (size_t i = 0; i < size_t(NumSettings); i++) {
+                const int f = fw_val_[i].load(std::memory_order_relaxed);
+                if (f < 0 || busy_pub_[i].load(std::memory_order_relaxed)) continue;
+                if (std::lround(v_[size_t(NumParams) + i]) != long(f)) ad[size_t(NumParams) + i] = float(f), any = true;
+            }
+            if (any) {
+                bool same = offered_vec_.size() == ad.size();
+                for (size_t i = 0; same && i < ad.size(); i++)
+                    same = (std::isnan(ad[i]) && std::isnan(offered_vec_[i])) || ad[i] == offered_vec_[i];
+                if (!same) offered_vec_ = ad, serial_++;
+                s.adopt = std::move(ad);
+            }
         }
         s.adopt_serial = serial_;
         offer_.report(s);
@@ -130,6 +317,26 @@ public:
     long latency() const override { return std::lround(latency_); }
     bool live_readouts() const override { return true; }   // a combi changes the memories and routing
 
+    // The flash image's own memories and combis, by the names it stores (empty records left out).
+    // A memory plays alone on engine A (input A, output A); a combi sets both engines and its routing,
+    // heard from both outputs.
+    std::vector<kit::Preset> presets() const override {
+        std::vector<kit::Preset> out;
+        for (int n = 1; n <= 200; n++) {
+            const std::string& name = names_[0][size_t(n)];
+            if (name.empty()) continue;
+            out.push_back({std::to_string(n) + " " + name, {float(n), float(n), 0, float(InA), float(OutA)}});
+        }
+        for (int n = 1; n <= 200; n++) {
+            const std::string& name = names_[1][size_t(n)];
+            const CombiRec& r = combi_[size_t(n)];
+            if (name.empty() || r.a < 1 || r.a > 200 || r.b < 1 || r.b > 200) continue;
+            out.push_back({"Combi " + std::to_string(n) + " " + name,
+                           {float(r.a), float(r.b), float(n), float(InAB), float(OutAB)}});
+        }
+        return out;
+    }
+
     void set_params(const std::vector<float>& v) override {
         v_ = v;
         offer_.host_set(v);
@@ -138,6 +345,17 @@ public:
         w.prog[1] = std::clamp(int(std::lround(v[ProgB])), 1, 200);
         w.combi = std::clamp(int(std::lround(v[Combi])), 0, 200);
         w.interpret = v[Dsp] > 0.5f || !jit_built_;
+        // a setting the host moves is asked for; the first call only notes where the host stands
+        // (a session's settings come back through state(), a memory's from the firmware)
+        if (v.size() >= size_t(NumAll)) {
+            for (size_t i = 0; i < size_t(NumSettings); i++) {
+                const int x = std::clamp(int(std::lround(v[size_t(NumParams) + i])), 0, kSettings[i].max);
+                if (baseline_ && x != host_last_[i]) want_set_[i] = int16_t(x);
+                host_last_[i] = x;
+            }
+            baseline_ = true;
+        }
+        w.set = want_set_;
         inputs_.store(int(std::lround(v[Inputs])), std::memory_order_relaxed);
         output_.store(int(std::lround(v[Output])), std::memory_order_relaxed);
         want_ = w;
@@ -157,8 +375,10 @@ public:
 
     kit::Readouts readouts() const override {
         kit::Readouts o;
-        o.param.assign(NumParams, "");
-        if (v_.size() < NumParams) return o;
+        o.param.assign(size_t(NumAll), "");
+        if (v_.size() < size_t(NumAll)) return o;
+        for (size_t i = 0; i < size_t(NumSettings); i++)
+            if (const int f = fw_val_[i].load(std::memory_order_relaxed); f >= 0) o.param[size_t(NumParams) + i] = std::to_string(f);
         const Seen s = seen_unpack(published_.load());
         auto mem = [&](uint32_t n) {
             char b[64];
@@ -188,6 +408,17 @@ public:
         return o;
     }
 
+    // Engine A's memory and its settings as the firmware holds them, so a session reopens with the
+    // edits made on the host or the panel: "vv1 <memory> <nrpn>=<value> ...".
+    std::string state() const override {
+        const Seen s = seen_unpack(published_.load(std::memory_order_acquire));
+        std::string out = "vv1 " + std::to_string(s.single[0]);
+        for (size_t i = 0; i < size_t(NumSettings); i++)
+            if (const int f = fw_val_[i].load(std::memory_order_relaxed); f >= 0)
+                out += " " + std::to_string(kSettings[i].nrpn) + "=" + std::to_string(f);
+        return out;
+    }
+
     void process(const float* const* in, float* out_l, float* out_r, int n) override {
         int owner = Free;
         if (!audio_ && !owner_.compare_exchange_strong(owner, Audio, std::memory_order_acq_rel)) {
@@ -201,6 +432,9 @@ public:
         if (took) send(w, false);
         panel_in();
         bridge_.process(in, out_l, out_r, n, [this](const float* const* x, float* l, float* r, int count) { render(x, l, r, count); });
+        apply_restore();
+        settings_out();
+        publish_settings();
         published_.store(seen_pack(seen_) | uint64_t(loading_[0]) << 48 | uint64_t(loading_[1]) << 49, std::memory_order_release);
         if (took) taken_.store(w.serial, std::memory_order_release);   // after the loads it started are published
     }
@@ -219,6 +453,7 @@ private:
     static constexpr double kLoadQuietMs = 500;
     static constexpr double kKeyHoldMs = 80;   // the firmware scans the keys every 8 ticks and wants 3 scans
     static constexpr double kLoadMs = 4000;    // a load by MIDI is done when the firmware holds it, or after this
+    static constexpr double kSettingMs = 300;  // a sent setting is waited for this long before the panel may override it
     enum { Free, Control, Audio };
 
     int want_inputs() const { return inputs_.load(std::memory_order_relaxed); }
@@ -249,8 +484,126 @@ private:
                 if (w.prog[e] != sent_.prog[e]) load(e, w.prog[e]);
         }
         sent_ = w;
+        for (size_t i = 0; i < size_t(NumSettings); i++)
+            if (w.set[i] >= 0) cur_set_[i] = w.set[i];
         read_seen();
-        if (settle) loading_[0] = loading_[1] = false;
+        read_settings();
+        if (settle) {
+            loading_[0] = loading_[1] = false;
+            // before audio: the session's settings, then the host's, sent and taken here
+            apply_restore();
+            for (int round = 0; round < 64 && settings_out(); round++) {
+                try {
+                    unit_->settle(50, 2000);
+                } catch (std::exception& e) {
+                    fail(e.what());
+                    break;
+                }
+                read_seen();
+                read_settings();
+            }
+            publish_settings();
+        }
+    }
+
+    // ---- engine A's settings by NRPN (unit owner) ----
+    // Which firmware slot holds each setting in the running algorithm, and the values there.
+    void read_settings() {
+        const uint32_t alg = unit_->sys.r32(kAlgorithm);
+        if (int(alg) != alg_) {
+            alg_ = int(alg);
+            slot_.fill(-1);
+            if (alg < 14) {
+                const AlgTable& t = kAlgTables[alg];
+                for (int s = 0; s < t.count; s++) {
+                    const uint32_t d = t.desc + uint32_t(4 * t.stride * s);
+                    const uint32_t nrpn = unit_->sys.r32(d + 4);
+                    if (nrpn < uint32_t(kMaxNrpn) && setting_of_[nrpn] >= 0) {
+                        slot_[size_t(setting_of_[nrpn])] = int8_t(s);
+                        slot_max_[size_t(setting_of_[nrpn])] = int16_t(unit_->sys.r32(d));
+                    }
+                }
+            }
+        }
+        for (size_t i = 0; i < size_t(NumSettings); i++)
+            fw_[i] = slot_[i] < 0 ? int16_t(-1) : int16_t(unit_->sys.r32(kValues + 4 * uint32_t(slot_[i])));
+    }
+
+    // Send what the host asked for and the firmware does not hold, one NRPN per 4 ms of unit time
+    // (12 bytes on the MIDI wire), never during a memory load. true while any are still to go.
+    bool settings_out() {
+        if (loading_[0]) return true;
+        bool more = false;
+        const double now = unit_->ms();
+        for (size_t i = 0; i < size_t(NumSettings); i++) {
+            const int w = cur_set_[i];
+            if (w < 0 || w == sent_set_[i]) continue;
+            if (slot_[i] < 0) {   // not in this algorithm: nothing to set
+                sent_set_[i] = int16_t(w);
+                continue;
+            }
+            const int target = std::min(w, int(slot_max_[i]));
+            if (fw_[i] == target) {
+                sent_set_[i] = int16_t(w);
+                continue;
+            }
+            if (now < next_nrpn_ms_) {
+                more = true;
+                continue;
+            }
+            const int n = kSettings[i].nrpn;
+            const uint8_t st = uint8_t(0xB0 | unit_->midi_channel(0));
+            const uint8_t m[12] = {st, 99, uint8_t(n >> 7), st, 98, uint8_t(n & 127),
+                                   st, 6,  uint8_t(w >> 7), st, 38, uint8_t(w & 127)};
+            if (!unit_->midi(m, sizeof m)) {
+                more = true;
+                continue;
+            }
+            sent_set_[i] = int16_t(w);
+            busy_until_[i] = now + kSettingMs;
+            busy_val_[i] = int16_t(target);
+            next_nrpn_ms_ = now + 4.0;
+            more = true;   // until the firmware shows it
+        }
+        return more;
+    }
+
+    // what readouts(), panel() and state() see; busy: asked for and not yet in the firmware
+    void publish_settings() {
+        const double now = unit_->ms();
+        for (size_t i = 0; i < size_t(NumSettings); i++) {
+            const bool pending = cur_set_[i] >= 0 && cur_set_[i] != sent_set_[i];
+            const bool flying = now < busy_until_[i] && fw_[i] != busy_val_[i];
+            busy_pub_[i].store(pending || flying || loading_[0], std::memory_order_relaxed);
+            fw_val_[i].store(fw_[i], std::memory_order_relaxed);
+        }
+    }
+
+    // A session's saved settings (state()), parsed at boot; sent once engine A holds that memory.
+    void restore(const std::string& state) {
+        if (state.rfind("vv1 ", 0) != 0) return;
+        const char* c = state.c_str() + 4;
+        char* end = nullptr;
+        restore_prog_ = int(std::strtol(c, &end, 10));
+        c = end;
+        while (*c == ' ') {
+            const long n = std::strtol(c + 1, &end, 10);
+            if (*end != '=') break;
+            const long v = std::strtol(end + 1, &end, 10);
+            if (n >= 0 && n < kMaxNrpn && setting_of_[size_t(n)] >= 0) restore_.push_back({int(n), int(v)});
+            c = end;
+        }
+        if (restore_.empty()) restore_prog_ = 0;
+    }
+    void apply_restore() {
+        if (restore_prog_ == 0 || loading_[0]) return;
+        if (sent_.combi == 0 && seen_.single[0] == uint32_t(restore_prog_)) {
+            for (auto& [n, v] : restore_) {
+                const size_t i = size_t(setting_of_[size_t(n)]);
+                cur_set_[i] = int16_t(std::clamp(v, 0, kSettings[i].max));
+            }
+        }
+        restore_prog_ = 0;   // once: a different memory means the session's settings no longer apply
     }
 
     // after each run of the unit: a load is done when the firmware holds what was sent; outside a
@@ -338,6 +691,7 @@ private:
         }
         read_seen();
         track_loads();
+        read_settings();
         const size_t give = std::min(size_t(count), out_n_);
         std::copy(out_fifo_[0].begin(), out_fifo_[0].begin() + long(give), l);
         std::copy(out_fifo_[1].begin(), out_fifo_[1].begin() + long(give), r);
@@ -376,16 +730,38 @@ private:
     bool loading_[2] = {false, false};
     double load_until_[2] = {0, 0};
     mutable kit::FirmwareOffer offer_;
-    mutable uint32_t offered_[2] = {0, 0};
+    mutable std::vector<float> offered_vec_;
+    // engine A's settings: control thread
+    std::array<int16_t, NumSettings> want_set_ = filled(-1);
+    std::array<int, NumSettings> host_last_{};
+    bool baseline_ = false;
+    // unit owner
+    std::array<int16_t, kMaxNrpn> setting_of_ = filled<kMaxNrpn>(-1);
+    std::array<int8_t, NumSettings> slot_{};
+    std::array<int16_t, NumSettings> slot_max_{}, fw_ = filled(-1), cur_set_ = filled(-1), sent_set_ = filled(-1), busy_val_{};
+    std::array<double, NumSettings> busy_until_{};
+    int alg_ = -2;
+    double next_nrpn_ms_ = 0;
+    int restore_prog_ = 0;
+    std::vector<std::pair<int, int>> restore_;
+    // published
+    std::array<std::atomic<int16_t>, NumSettings> fw_val_{};
+    std::array<std::atomic<bool>, NumSettings> busy_pub_{};
+    template <int N = NumSettings>
+    static std::array<int16_t, N> filled(int16_t v) {
+        std::array<int16_t, N> a;
+        a.fill(v);
+        return a;
+    }
     mutable uint32_t serial_ = 0;
     uint32_t asked_ = 0;                 // control thread: the last request posted
     std::atomic<uint32_t> taken_{0};     // the last request the audio thread has sent
     std::array<char, 200> fail_msg_{};
 };
 
-std::unique_ptr<kit::Machine> boot(const kit::RomSet& roms, const std::string&, std::string* err) {
+std::unique_ptr<kit::Machine> boot(const kit::RomSet& roms, const std::string& state, std::string* err) {
     auto m = std::make_unique<VVerbMachine>();
-    if (!m->boot(roms.bytes(0), err)) return nullptr;
+    if (!m->boot(roms.bytes(0), state, err)) return nullptr;
     return m;
 }
 
@@ -409,6 +785,18 @@ kit::Info make_info() {
     kit::group(i.params, "Memories", {{"progA", "Engine A"}, {"progB", "Engine B"}, {"combi", "Combi"}});
     kit::group(i.params, "In / Out", {{"inputs", "Inputs"}, {"output", "Output"}, {"dsp", "DSP"}});
     i.groups = {"Memories", "In / Out"};
+    std::array<int, NumGroups> pos{};
+    for (const Setting& st : kSettings) {
+        K p{st.id, st.name, K::Int, 0, float(st.max), 0, {}, ""};
+        p.group = kGroupName[st.group];
+        p.short_name = st.short_;
+        p.group_pos = pos[size_t(st.group)]++;
+        p.help = std::string("Engine A's ") + st.name + ", sent to the firmware as NRPN " + std::to_string(st.nrpn) +
+                 " and read back from it (the unit's own number, as its display steps it). Blank when the running "
+                 "algorithm has none; a memory load or a panel edit sets it from the firmware.";
+        i.params.push_back(std::move(p));
+    }
+    for (const char* g : kGroupName) i.groups.push_back(g);
     i.mix_group = "In / Out";
     kit::describe(i.params, {
         {"progA",

@@ -12,7 +12,9 @@
 //   6. skipping the ARM's waiting loops (vv_system.cpp run_until) against running every step: the
 //      same outputs, link words, LEDs, LCD, MIDI out, ARM state and RAM through power-on, loads,
 //      MIDI and panel use;
-//   7. CPU use at 48 and 96 kHz, translated and interpreted.
+//   7. engine A's settings by NRPN: read back from the firmware, set from the host, clamped by the
+//      algorithm, adopted after a memory load and a panel edit, kept through a session, heard;
+//   8. CPU use at 48 and 96 kHz, translated and interpreted.
 // --quick leaves out 4.
 #define KIT_COUNT_ALLOCATIONS
 #include "../plugin/vverb_machine.hpp"
@@ -80,6 +82,22 @@ std::vector<float> run(const kit::MachineType& t, const kit::RomSet& roms, int r
 }
 
 auto none = [](int, kit::Machine&, std::vector<float>&) { return false; };
+
+// a setting's host parameter index by id
+int param_index(const kit::MachineType& t, const char* id) {
+    for (size_t i = 0; i < t.info.params.size(); i++)
+        if (t.info.params[i].id == id) return int(i);
+    std::printf("  FAIL no parameter %s\n", id);
+    std::exit(1);
+}
+
+// the host taking what the panel offers: adopted values written into v
+bool take_offer(const kit::PanelState& p, std::vector<float>& v) {
+    bool any = false;
+    for (size_t i = 0; i < p.adopt.size() && i < v.size(); i++)
+        if (!std::isnan(p.adopt[i])) v[i] = p.adopt[i], any = true;
+    return any;
+}
 
 }  // namespace
 
@@ -237,6 +255,7 @@ int main(int argc, char** argv) {
         s.change_to = 50;
         s.settle_seconds = 3.0;   // the firmware loads the memory in about a second of unit time
         s.tail_settings = {{"A 50 VINTAGE 250, B 120", {50, 120}}};
+        s.tail_preset_every = std::getenv("VVERB_ALL_TAILS") ? 1 : 25;   // 300-odd memories and combis
         // PRESET one detent clockwise, then OK: engine A loads memory 2, offered to the host
         s.panel_key = {{vverbplug::kEncoderIds + 1, vverbplug::KeyOk}, ProgA, 1.5};
         s.panel_override = {{vverbplug::kEncoderIds + 1, vverbplug::KeyOk}, ProgA, 50.0f, 1.5};
@@ -300,8 +319,8 @@ int main(int argc, char** argv) {
         check(r.param[ProgB].rfind("3 ", 0) == 0, "PRESET + OK on engine B: the firmware holds memory 3 (" + r.param[ProgB] + ")");
         check(p2.adopt.size() >= 2 && p2.adopt[ProgB] == 3.0f && p2.adopt[ProgA] == 1.0f && p2.adopt_serial != 0,
               "and offers it to the host (memory B = 3)");
-        v[ProgB] = 3;
-        mm->set_params(v);   // the host takes it
+        take_offer(p2, v);   // the host takes it (memory B = 3, and engine A's settings as the firmware holds them)
+        mm->set_params(v);
         play(0.3);
         check(mm->panel().adopt.empty(), "taken: nothing more offered");
         auto before = mm->panel().pixels;
@@ -399,7 +418,130 @@ int main(int argc, char** argv) {
         }
     }
 
-    std::printf("7. CPU use (one thread, process() only, 10 s of noise, 512-sample blocks)\n");
+    std::printf("7. engine A's settings by NRPN\n");
+    {
+        using namespace vverbplug;
+        const int decay = param_index(t, "decay"), density = param_index(t, "density"), spread = param_index(t, "spread"),
+                  predelay = param_index(t, "predelay");
+        auto v = defaults(t);
+        v[Dsp] = 1;   // interpreted, so allocation counts mean the settings path
+        std::string err;
+        auto mm = t.boot(roms, "", &err);
+        mm->prepare(48000, 512);
+        mm->set_params(v);
+        std::vector<float> z(512, 0.0f), ol(512), orr(512);
+        const float* zi[2] = {z.data(), z.data()};
+        long allocs = 0;
+        auto play = [&](double sec) {
+            for (int k = 0; k < int(sec * 48000 / 512); k++) {
+                kit_test::allocations = 0;
+                kit_test::counting = true;
+                mm->process(zi, ol.data(), orr.data(), 512);
+                kit_test::counting = false;
+                allocs += kit_test::allocations;
+            }
+        };
+        play(0.3);
+        auto r = mm->readouts();
+        check(r.param[size_t(decay)] == "84" && r.param[size_t(density)].empty(),
+              "memory 1 (V-VERB): DECAY reads 84 from the firmware, DENSITY (not in this algorithm) blank (" +
+                  r.param[size_t(decay)] + ", '" + r.param[size_t(density)] + "')");
+        auto p = mm->panel();
+        check(p.adopt.size() == t.info.params.size() && p.adopt[size_t(decay)] == 84.0f && std::isnan(p.adopt[size_t(density)]),
+              "the firmware's values are offered to the host (DECAY 84; DENSITY left alone)");
+        take_offer(p, v);
+        mm->set_params(v);
+        play(0.3);
+        check(mm->panel().adopt.empty(), "taken: nothing more offered, and nothing sent back");
+        check(mm->readouts().param[size_t(decay)] == "84", "  DECAY still 84");
+        v[size_t(decay)] = 40;
+        mm->set_params(v);
+        play(0.3);
+        check(mm->readouts().param[size_t(decay)] == "40" && mm->panel().adopt.empty(),
+              "the host sets DECAY 40: the firmware holds 40 (NRPN 16 on engine A's channel), and does not offer it back");
+        v[size_t(predelay)] = 200;
+        mm->set_params(v);
+        play(0.5);
+        p = mm->panel();
+        check(mm->readouts().param[size_t(predelay)] == "150" && p.adopt.size() > size_t(predelay) && p.adopt[size_t(predelay)] == 150.0f,
+              "PRE-DELAY 200 on V-VERB (REV DLY, at most 150): the firmware clamps to 150, offered back");
+        take_offer(p, v);
+        mm->set_params(v);
+        v[ProgA] = 2;
+        mm->set_params(v);
+        play(2.0);
+        r = mm->readouts();
+        p = mm->panel();
+        check(r.param[ProgA].rfind("2 ", 0) == 0 && !r.param[size_t(spread)].empty() && r.param[size_t(density)].empty(),
+              "memory 2 (CONCERT HALL) loaded: SPREAD reads " + r.param[size_t(spread)] + ", DENSITY blank");
+        check(p.adopt.size() > size_t(decay) && p.adopt[size_t(decay)] == std::stof(r.param[size_t(decay)]),
+              "the memory's DECAY (" + r.param[size_t(decay)] + ") is offered, replacing the host's 40");
+        take_offer(p, v);
+        mm->set_params(v);
+        play(0.3);
+        // a panel edit on engine A: EDIT A two detents
+        auto before = mm->readouts().param;
+        mm->panel_key(kEncoderIds + 40 + 1, true);
+        mm->panel_key(kEncoderIds + 40 + 1, false);
+        mm->panel_key(kEncoderIds + 40 + 1, true);
+        mm->panel_key(kEncoderIds + 40 + 1, false);
+        play(0.8);
+        auto after = mm->readouts().param;
+        p = mm->panel();
+        std::string moved;
+        bool offered = false;
+        for (size_t i = NumParams; i < after.size(); i++)
+            if (after[i] != before[i]) {
+                moved += " " + t.info.params[i].id + " " + before[i] + "->" + after[i];
+                offered = offered || (i < p.adopt.size() && !std::isnan(p.adopt[i]) && p.adopt[i] == std::stof(after[i]));
+            }
+        check(!moved.empty() && offered, "EDIT A turned on engine A: the setting it moves is read back and offered:" + moved);
+        take_offer(p, v);
+        mm->set_params(v);
+        v[size_t(decay)] = 33;
+        mm->set_params(v);
+        play(0.5);
+        const std::string st = mm->state();
+        auto m2 = t.boot(roms, st, &err);
+        m2->prepare(48000, 512);
+        m2->set_params(v);   // the session's host values, as a host restores them
+        r = m2->readouts();
+        check(r.param[size_t(decay)] == "33" && r.param[ProgA].rfind("2 ", 0) == 0,
+              "the session reopens with memory 2 and DECAY 33 before audio starts (state " + std::to_string(st.size()) + " chars)");
+        check(allocs == 0, "the audio thread allocated nothing for the settings (" + std::to_string(allocs) + ")");
+        check(mm->readouts().status.empty(), "the DSP kept running");
+
+        // heard: DECAY 10 against 100 on memory 1 (set before audio): 1 s of noise, then the tail
+        // from 0.5 to 2.5 s after the input stops
+        auto tail = [&](float d) {
+            auto vv = defaults(t);
+            auto m3 = t.boot(roms, "", &err);
+            m3->prepare(48000, 512);
+            m3->set_params(vv);
+            vv[size_t(decay)] = d;
+            m3->set_params(vv);
+            std::mt19937 rng(5);
+            std::normal_distribution<float> nd(0, 0.1f);
+            std::vector<float> in(512);
+            double e = 0;
+            for (int k = 0; k < int(4.0 * 48000 / 512); k++) {
+                const bool noise = k < int(48000 / 512);
+                for (auto& x : in) x = noise ? nd(rng) : 0.0f;
+                const float* ins[2] = {in.data(), in.data()};
+                m3->process(ins, ol.data(), orr.data(), 512);
+                if (k >= int(1.5 * 48000 / 512) && k < int(3.5 * 48000 / 512))
+                    for (int i = 0; i < 512; i++) e += double(ol[size_t(i)]) * ol[size_t(i)] + double(orr[size_t(i)]) * orr[size_t(i)];
+            }
+            return e;
+        };
+        const double e10 = tail(10), e100 = tail(100);
+        char line[140];
+        std::snprintf(line, sizeof line, "DECAY 100 against 10 on memory 1: the tail 0.5-2.5 s after the input stops is %.1f dB louder",
+                      10 * std::log10(e100 / std::max(e10, 1e-30)));
+        check(e100 > e10 * 2, line);   // at least 3 dB
+    }
+
+    std::printf("8. CPU use (one thread, process() only, 10 s of noise, 512-sample blocks)\n");
     for (int rate : {48000, 96000})
         for (int interp = 0; interp < 2; interp++) {
             auto v = defaults(t);

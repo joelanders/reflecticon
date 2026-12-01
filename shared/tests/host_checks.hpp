@@ -232,7 +232,7 @@ struct Setting {
 // host that stops processing after the tail then cuts nothing audible. `settle`: silence run
 // first, for a machine that takes its settings in audio time. An endless tail (a freeze) is not run.
 inline int run_tail_check(const kit::MachineType& t, const kit::RomSet& roms, std::vector<Setting> extra = {},
-                          double settle = 3.0) {
+                          double settle = 3.0, int preset_every = 1) {
     int fails = 0;
     std::vector<Setting> cases;
     cases.push_back({"the defaults", {}});
@@ -242,7 +242,11 @@ inline int run_tail_check(const kit::MachineType& t, const kit::RomSet& roms, st
         std::string err;
         h.prepare(48000, 512);
         h.install(t.boot(roms, "", &err));
-        for (auto& pr : h.presets()) cases.push_back({pr.name, pr.values});
+        const auto presets = h.presets();
+        for (size_t i = 0; i < presets.size(); i += size_t(std::max(1, preset_every)))
+            cases.push_back({presets[i].name, presets[i].values});
+        if (preset_every > 1)
+            std::printf("       every %d of the %zu factory presets\n", preset_every, presets.size());
     }
     for (auto& e : extra) cases.push_back(e);
     double worst = -1e9;
@@ -591,6 +595,8 @@ struct Spec {
     // the silence run first (a machine that takes its settings in audio time).
     std::vector<Setting> tail_settings;
     double tail_settle = 3.0;
+    // Every how many factory presets "tail" runs (1 = all; more for a machine with hundreds).
+    int tail_preset_every = 1;
     // "panel key": keys (one, or a sequence such as PROGRAM 5 #) that set `param`, and the audio
     // the machine needs after them before it offers the setting (run_panel_adopt_check). Needed
     // when the panel has keys.
@@ -637,11 +643,27 @@ inline int run_standard_checks(const kit::MachineType& t, const kit::RomSet& rom
     const bool has_panel = !t.info.panel.elements.empty();
 
     std::printf("== the kit's checks every machine runs (shared/tests/host_checks.hpp)\n");
+    {
+        // the plugin's parameter ids: the machine's, its tempo-sync choices (<id>Sync) and the
+        // kit's own wet/dry (mix) must all differ, or a host mixes two of them up
+        std::map<std::string, int> seen;
+        seen["mix"]++;
+        for (auto& p : t.info.params) {
+            seen[p.id]++;
+            if (p.tempo_sync) seen[p.id + "Sync"]++;
+        }
+        std::string dup;
+        for (auto& [id, n] : seen)
+            if (n > 1) dup += " " + id;
+        std::printf("  %s parameter ids distinct, none the kit's own (mix)%s\n", dup.empty() ? "ok  " : "FAIL",
+                    dup.empty() ? "" : (": " + dup).c_str());
+        if (!dup.empty()) fails++;
+    }
     if (section("host", "host: block sizes, allocation, a parameter change, bad input, two instances")) {
         if (s.change_param < 0) missing("host", "parameter to change");
         else fails += run_host_checks(t, roms, s.change_param, s.change_to, s.settle_seconds);
     }
-    if (section("tail", "the reported tail covers the ring")) fails += run_tail_check(t, roms, s.tail_settings, s.tail_settle);
+    if (section("tail", "the reported tail covers the ring")) fails += run_tail_check(t, roms, s.tail_settings, s.tail_settle, s.tail_preset_every);
     if (section("session start", "a session's first second")) {
         const int prm = s.session_param >= 0 ? s.session_param : s.change_param;
         const float val = s.session_param >= 0 ? s.session_value : s.change_to;
