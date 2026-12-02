@@ -6,7 +6,11 @@
 //   5. live changes while audio runs: how long until the display shows them;
 //   6. the hardware panel: > and SELECT load the next configuration and it is adopted, a unit's preset
 //      from the panel, and the battery RAM across a reboot;
-//   7. the analog model's hook (off in the plugin): it runs, allocates nothing and adds its latency.
+//   7. the analog model's hook (off in the plugin): it runs, allocates nothing and adds its latency;
+//   8. the preset menu, the units' parameter slots (readouts per preset, a change heard, adopted after a load),
+//      bypass, the input and output levels, no allocation on the audio thread, and edits kept across a
+//      session save and restore.
+// check_machine ROM_DIR [SECTIONS]: SECTIONS (e.g. "18") runs only those.
 #define KIT_COUNT_ALLOCATIONS
 #include "../plugin/dp4_machine.hpp"
 #include "../plugin/dp4_panel.hpp"
@@ -16,11 +20,20 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 namespace {
 
 const kit::MachineType& T() { return dp4plug::machine_type(); }
-enum { PConfig, PPresetA, PPresetB, PPresetC, PPresetD, PInputs34, POutputs };
+enum { PConfig, PPresetA, PPresetB, PPresetC, PPresetD, PInputs34, POutputs, PInput, POutput, PBypassA };
+int param(const char* id) {
+    for (size_t i = 0; i < T().info.params.size(); i++)
+        if (T().info.params[i].id == id) return int(i);
+    std::fprintf(stderr, "no parameter %s\n", id);
+    std::exit(2);
+}
+constexpr size_t kState = 32768 + 16;   // the battery RAM and the driver's trailer (Engine::battery)
 
 struct Run {
     std::vector<float> l, r;
@@ -74,6 +87,44 @@ double ring(const Run& o) {
     return double(last) / 48000.0;
 }
 
+// The kit's tail check runs every entry of Machine::presets(): 250 here, about 45 minutes. This type is the
+// DP/4 with its menu cut to every tenth entry (or the entries DP4_TAIL_PRESETS="first-last" names, to run
+// the lot in slices), for that check alone.
+class MenuSample final : public kit::Machine {
+public:
+    explicit MenuSample(std::unique_ptr<kit::Machine> m) : m_(std::move(m)) {}
+    void prepare(int r, int b) override { m_->prepare(r, b); }
+    void set_params(const std::vector<float>& v) override { m_->set_params(v); }
+    long latency() const override { return m_->latency(); }
+    kit::Readouts readouts() const override { return m_->readouts(); }
+    bool live_readouts() const override { return m_->live_readouts(); }
+    double tail_seconds() const override { return m_->tail_seconds(); }
+    std::vector<kit::Preset> presets() const override {
+        const auto all = m_->presets();
+        int first = 0, last = int(all.size()) - 1, step = 10;
+        if (const char* r = std::getenv("DP4_TAIL_PRESETS")) std::sscanf(r, "%d-%d", &first, &last), step = 1;
+        std::vector<kit::Preset> out;
+        for (int i = std::max(0, first); i <= last && i < int(all.size()); i += step) out.push_back(all[size_t(i)]);
+        return out;
+    }
+    std::string state() const override { return m_->state(); }
+    void panel_key(int id, bool down) override { m_->panel_key(id, down); }
+    void panel_input(int id, float v) override { m_->panel_input(id, v); }
+    kit::PanelState panel() const override { return m_->panel(); }
+    bool adopt_through_params() const override { return m_->adopt_through_params(); }
+    void process(const float* const* in, float* l, float* r, int n) override { m_->process(in, l, r, n); }
+
+private:
+    std::unique_ptr<kit::Machine> m_;
+};
+const kit::MachineType& menu_sample() {
+    static const kit::MachineType t{T().info, [](const kit::RomSet& roms, const std::string& state, std::string* err) {
+                                        auto m = T().boot(roms, state, err);
+                                        return m ? std::unique_ptr<kit::Machine>(new MenuSample(std::move(m))) : nullptr;
+                                    }};
+    return t;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -85,6 +136,8 @@ int main(int argc, char** argv) {
     auto roms = kit_test::load_roms(t, argv[1]);
     std::printf("ROMs: %s\n", roms.describe(t.info.roms).c_str());
     if (!roms.complete()) return 2;
+    const char* only = argc > 2 ? argv[2] : nullptr;
+    auto want = [&](int n) { return !only || std::strchr(only, '0' + n); };
     int fails = 0;
     auto check = [&](bool ok, const std::string& what) {
         std::printf("  %s %s\n", ok ? "ok  " : "FAIL", what.c_str());
@@ -93,7 +146,7 @@ int main(int argc, char** argv) {
     using namespace kit_test;
 
     std::printf("1. configurations and presets by program change, read back from the display\n");
-    {
+    if (want(1)) {
         std::string err;
         auto m = t.boot(roms, "", &err);
         check(m != nullptr, "boots" + (m ? std::string() : ": " + err));
@@ -116,7 +169,9 @@ int main(int argc, char** argv) {
             {{51, 5, -1, 7, -1}, {"51 Select 2U Psets", "05 Horn Verb", none, "07 Phased Hall", none}},
         };
         for (auto& c : cases) {
-            std::vector<float> v = {c.v[0], c.v[1], c.v[2], c.v[3], c.v[4], 1, 2};
+            std::vector<float> v(T().info.params.size());
+            for (size_t i = 0; i < v.size(); i++) v[i] = T().info.params[i].def;
+            for (int k = 0; k < 5; k++) v[size_t(k)] = c.v[k];
             m->set_params(v);
             auto r = m->readouts();
             bool ok = r.status.empty();
@@ -130,11 +185,11 @@ int main(int argc, char** argv) {
                           double(c.v[3]), double(c.v[4]));
             check(ok, what + got + " display [" + r.panel + "]" + (r.status.empty() ? "" : " (" + r.status + ")"));
         }
-        check(m->state().size() == 32768, "machine state = the 32 KB battery RAM");
+        check(m->state().size() == kState, "machine state = the 32 KB battery RAM and the driver's trailer");
     }
 
     std::printf("2. the four inputs and outputs on the host's pair (config 43, four mono reverbs, A>1 B>2 C>3 D>4)\n");
-    {
+    if (want(2)) {
         auto level = [&](float in34, float outs) {
             Run o = render_with(roms, {43, -1, -1, -1, -1, in34, outs}, 2.0, true);
             return std::max(peak(o.l), peak(o.r));
@@ -157,7 +212,7 @@ int main(int argc, char** argv) {
     }
 
     std::printf("3. an impulse through the host at 48 kHz\n");
-    {
+    if (want(3)) {
         struct Case {
             int config;
             double min_ring, max_ring;
@@ -175,20 +230,25 @@ int main(int argc, char** argv) {
     }
 
     std::printf("4. the kit's checks\n");
-    {
+    if (want(4)) {
         Spec spec;
         spec.change_param = PConfig, spec.change_to = 21.0f, spec.settle_seconds = 3.0;   // Bloom Room -> Rm1 Rm2 Hall
         spec.panel_key = {{dp4plug::KeyRight, dp4plug::KeySelect}, PConfig, 3.0};     // > SELECT: configuration 15
         spec.panel_override = {{dp4plug::KeyRight, dp4plug::KeySelect}, PConfig, 21.0f, 3.0};   // the host sets 21 first
-        // the longest decaying configuration (45 rings 11.2 s of the 30 s), and three that never stop
+        // the longest decaying configuration (45 rings 11.2 s of the 30 s), and three that never stop; and the
+        // two menu presets that never stop (all 250 entries: DP4_TAIL_PRESETS=0-249)
         spec.tail_settings = {{"config 45, The Pad Maker", {45}}, {"config 4, PitchSwept Chain", {4}},
-                              {"config 40, DDL Plt Flanger", {40}}, {"config 49, Lunar Self-Gen", {49}}};
+                              {"config 40, DDL Plt Flanger", {40}}, {"config 49, Lunar Self-Gen", {49}},
+                              {"4U 24, Vintage Tube Amp", {50, 24}}, {"2U 67, Blazing Phaser", {51, 67}}};
         spec.skip["latency"] = "no configuration is the input alone: each mixes its own direct sound with the effects";
+        spec.skip["tail"] = "run next on every tenth entry of the 250-entry preset menu (all of them take about 45 minutes)";
         fails += run_standard_checks(t, roms, spec);
+        std::printf("-- the reported tail covers the ring (the defaults, the settings above, every tenth menu entry)\n");
+        fails += run_tail_check(menu_sample(), roms, spec.tail_settings, spec.tail_settle);
     }
 
     std::printf("5. live changes while audio runs\n");
-    {
+    if (want(5)) {
         Params p(t.info);
         kit::Host* h = nullptr;
         render(t, roms, p, 48000, 0.2, [](int) { return 256; }, &h);
@@ -218,7 +278,7 @@ int main(int argc, char** argv) {
     }
 
     std::printf("6. the hardware panel\n");
-    {
+    if (want(6)) {
         Params p(t.info);
         kit::Host* h = nullptr;
         render(t, roms, p, 48000, 0.2, [](int) { return 256; }, &h);
@@ -260,7 +320,7 @@ int main(int argc, char** argv) {
         run_audio(*host, 0.6);
         std::string err;
         const std::string state = host->machine_state();
-        check(state.size() == 32768, "machine state = the 32 KB battery RAM");
+        check(state.size() == kState, "machine state = the 32 KB battery RAM and the driver's trailer");
         auto m2 = t.boot(roms, state, &err);
         check(m2 != nullptr, "boots from that state");
         if (m2) {
@@ -271,7 +331,7 @@ int main(int argc, char** argv) {
     }
 
     std::printf("7. the analog model's hook (off in the plugin)\n");
-    {
+    if (want(7)) {
         auto run = [&](bool with, long* lat, long* allocs) {
             dp4::Engine e;
             dp4::AnalogModel a;
@@ -309,6 +369,198 @@ int main(int argc, char** argv) {
         const long want = std::lround(65.14 * 48000.0 / dp4::kFs);
         check(lat1 - lat0 == want, "latency " + std::to_string(lat0) + " -> " + std::to_string(lat1) + " host samples (+" +
                                        std::to_string(want) + ": 65.14 machine samples)");
+    }
+
+    std::printf("8. the preset menu, the units' parameters, bypass and levels\n");
+    if (want(8)) {
+        const int a03 = param("slotA03"), b01 = param("slotB01"), byA = param("bypassA"), byB = param("bypassB");
+        auto host_at = [&](Params& p, const std::string& state = "") {
+            auto h = std::make_unique<kit::Host>(t, p.ptrs());
+            std::string err;
+            h->prepare(48000, 512);
+            h->install(t.boot(roms, state, &err));
+            return h;
+        };
+        long audio_allocs = 0;
+        // audio with allocation counted on this (the audio) thread only: the host's control calls are not
+        auto audio = [&](kit::Host& h, double seconds, const std::vector<float>* in = nullptr, Run* out = nullptr) {
+            const int total = int(seconds * 48000);
+            std::vector<float> z(512, 0.0f), ol(512), orr(512);
+            if (out) out->l.assign(size_t(total), 0.0f), out->r.assign(size_t(total), 0.0f);
+            for (int a = 0; a < total; a += 512) {
+                const int n = std::min(512, total - a);
+                const float* x = in ? in->data() + a : z.data();
+                const float* ins[2] = {x, x};
+                const long before = allocations.load();
+                counting = true;
+                h.process(ins, out ? out->l.data() + a : ol.data(), out ? out->r.data() + a : orr.data(), n);
+                counting = false;
+                audio_allocs += allocations.load() - before;
+            }
+            h.refresh_readouts();
+            h.refresh_panel();
+        };
+        // audio until the readout of `prm` satisfies `ok`, at most `most` seconds; the seconds it took or -1
+        auto until = [&](kit::Host& h, int prm, auto ok, double most = 6.0) {
+            for (int k = 0; k < int(most / 0.05); k++) {
+                audio(h, 0.05);
+                auto r = h.readouts();
+                if (ok(r.param[size_t(prm)]) && r.status.empty()) return (k + 1) * 0.05;
+            }
+            return -1.0;
+        };
+        auto impulse = [&](kit::Host& h, double seconds) {
+            std::vector<float> in(size_t(seconds * 48000), 0.0f);
+            in[100] = 0.5f;
+            Run o;
+            audio(h, seconds, &in, &o);
+            return o;
+        };
+        auto rms = [](const std::vector<float>& x, size_t from, size_t to) {
+            double e = 0;
+            for (size_t i = from; i < to && i < x.size(); i++) e += double(x[i]) * x[i];
+            return std::sqrt(e / double(std::max<size_t>(1, std::min(to, x.size()) - from)));
+        };
+        std::vector<float> noise(size_t(48000 * 2), 0.0f);
+        {
+            uint32_t x = 7;
+            for (auto& v : noise) x = x * 1664525u + 1013904223u, v = 0.1f * (float(x >> 8) / 8388608.0f - 1.0f);
+        }
+
+        // the menu: names from the unit's tables
+        {
+            Params p(t.info);
+            auto h = host_at(p);
+            h->sync();
+            const auto ps = h->presets();
+            auto name = [&](size_t i) { return i < ps.size() ? ps[i].name : std::string("(none)"); };
+            const bool values = ps.size() == 250 && ps[53].values == std::vector<float>{50, 3, -1, -1, -1} &&
+                                ps[155].values == std::vector<float>{51, 5, -1, -1, -1} && ps[14].values == std::vector<float>{14, -1, -1, -1, -1};
+            check(ps.size() == 250 && name(0) == "00 MonoInVocalSetup" && name(14) == "14 Bloom Room" && name(53) == "4U 03 PhaseFlange Verb" &&
+                      name(155) == "2U 05 Horn Verb" && name(157) == "2U 07 Phased Hall" && values,
+                  "the preset menu: " + std::to_string(ps.size()) + " (50 configurations, 4U and 2U presets 0-99): [" + name(0) + "] [" +
+                      name(14) + "] [" + name(49) + "] [" + name(53) + "] [" + name(100) + "] [" + name(155) + "] [" + name(249) + "]");
+            // chosen from the menu as the editor does (the first five parameters), with audio running
+            for (int k = 0; k < 5; k++) p.v[size_t(k)].store(ps[53].values[size_t(k)]);
+            h->sync();
+            const double s = until(*h, PPresetA, [](const std::string& r) { return r == "03 PhaseFlange Verb"; });
+            auto r = h->readouts();
+            check(s > 0 && r.param[PConfig] == "50 Select 4U Psets" && r.param[size_t(a03)] == "Large Plate Decay=2.81 sec" &&
+                      r.param[size_t(b01)].empty() && r.param[size_t(byB)].empty() && r.param[size_t(byA)] == "on",
+                  "4U 03 from the menu, after " + std::to_string(s) + " s: [" + r.param[PConfig] + "] [" + r.param[PPresetA] +
+                      "], A's parameter 3 [" + r.param[size_t(a03)] + "], B's parameter 1 [" + r.param[size_t(b01)] +
+                      "] (unit B is part of the 4U unit), bypass A [" + r.param[size_t(byA)] + "] B [" + r.param[size_t(byB)] + "]");
+            // the loaded values offered to the host, as the editor adopts them
+            audio(*h, 0.3);
+            const bool adopted = adopt(*h, p);
+            check(adopted && std::fabs(p.v[size_t(a03)].load() - 84.0f / 127.0f) < 1e-4f,
+                  "the loaded values adopted: A's parameter 3 = " + std::to_string(p.v[size_t(a03)].load()) + " (84 of 0-127)");
+            // and nothing is sent back: the readout stays
+            h->sync();
+            audio(*h, 0.5);
+            check(h->readouts().param[size_t(a03)] == "Large Plate Decay=2.81 sec", "after adopting, still [" + h->readouts().param[size_t(a03)] + "]");
+        }
+
+        // the slots follow the preset; a change is heard; bypass; save and restore
+        {
+            Params p(t.info);
+            p.v[PConfig].store(43);
+            p.v[PInputs34].store(0);
+            p.v[POutputs].store(0);   // outputs 1/2: unit A on the left
+            auto h = host_at(p);
+            h->sync();
+            audio(*h, 0.5);
+            adopt(*h, p);
+            const std::string r0 = h->readouts().param[size_t(a03)];
+            p.v[PPresetA].store(54);
+            h->sync();
+            until(*h, PPresetA, [](const std::string& r) { return r == "54 Large Plate Rev"; });
+            const std::string r54 = h->readouts().param[size_t(a03)];
+            check(r0 == "Room Decay=0.75 sec" && r54.rfind("Large Plate Decay=", 0) == 0,
+                  "A's parameter 3: config 43 [" + r0 + "], with preset 54 on A [" + r54 + "]");
+            p.v[PPresetA].store(-1);
+            h->sync();
+            until(*h, PPresetA, [](const std::string& r) { return r == "the configuration's"; });
+            audio(*h, 0.3);
+            adopt(*h, p);
+            const Run before = impulse(*h, 6.0);
+            const double ring0 = ring(Run{before.l, std::vector<float>(before.l.size(), 0.0f)});
+            const double tail0 = h->tail();
+            // Room Decay up: 0.75 s -> 3.44 s (100 of 0-127)
+            const long allocs0 = audio_allocs;
+            p.v[size_t(a03)].store(100.0f / 127.0f);
+            h->sync();
+            const double s = until(*h, a03, [&](const std::string& r) { return r != r0; });
+            const std::string r1 = h->readouts().param[size_t(a03)];
+            const Run after = impulse(*h, 6.0);
+            const double ring1 = ring(Run{after.l, std::vector<float>(after.l.size(), 0.0f)});
+            check(s > 0 && r1 == "Room Decay=3.44 sec" && ring1 > 2.0 * ring0 + 0.5,
+                  "A's parameter 3 to 100/127: [" + r1 + "] after " + std::to_string(s) + " s; an impulse on output 1 rings " +
+                      std::to_string(ring0) + " s before, " + std::to_string(ring1) + " s after");
+            // the edited preset reports an endless tail (an edit can take a decay far past the fixed figure)
+            const double tail1 = h->tail();
+            check(tail0 < 0 && std::isinf(tail1), "the reported tail: " + std::to_string(tail0) + " before the edit (the fixed figure), " +
+                                                      std::to_string(tail1) + " after (endless)");
+            // bypass A: the key twice (select, bypass), as the panel would
+            const Run on = [&] { Run o; audio(*h, 1.0, &noise, &o); return o; }();
+            p.v[size_t(byA)].store(1);
+            h->sync();
+            const double sb = until(*h, byA, [](const std::string& r) { return r == "bypassed"; });
+            const Run off = [&] { Run o; audio(*h, 1.0, &noise, &o); return o; }();
+            const double lv_on = rms(on.l, 24000, 48000), lv_off = rms(off.l, 24000, 48000);
+            p.v[size_t(byA)].store(0);
+            h->sync();
+            const double sb2 = until(*h, byA, [](const std::string& r) { return r == "on"; });
+            char b[200];
+            std::snprintf(b, sizeof b, "bypass A: \"bypassed\" after %.2f s, output 1 %.3g against %.3g with unit A on; \"on\" again after %.2f s",
+                          sb, lv_off, lv_on, sb2);
+            check(sb > 0 && sb2 > 0 && lv_off < 0.5 * lv_on, b);
+            check(audio_allocs == allocs0 && audio_allocs == 0,
+                  "no allocation on the audio thread through loads, the edit and bypass (" + std::to_string(audio_allocs) + ")");
+            // the session: saved and restored on the same settings, the edit is still there (not loaded again)
+            audio(*h, 0.6);
+            adopt(*h, p);
+            const std::string state = h->machine_state();
+            auto g = host_at(p, state);
+            g->sync();
+            audio(*g, 1.5);
+            auto r = g->readouts();
+            check(state.size() == kState && r.param[size_t(a03)] == r1 && r.param[PConfig] == "43 4 Mono Reverbs" && r.status.empty(),
+                  "saved and restored: A's parameter 3 [" + r.param[size_t(a03)] + "], [" + r.param[PConfig] + "]");
+            // an edit on the panel: EDIT (unit A's page last edited: Room Decay), the data knob up twice; adopted
+            press(*g, {dp4plug::KeyEdit});
+            const std::string page = g->panel().alpha;
+            press(*g, {dp4plug::KeyKnobUp, dp4plug::KeyKnobUp});
+            audio(*g, 1.5);
+            const bool offered = adopt(*g, p);
+            const std::string r2 = g->readouts().param[size_t(a03)];
+            check(offered && r2 != r1 && std::fabs(p.v[size_t(a03)].load() - 102.0f / 127.0f) < 1e-4f,
+                  "EDIT [" + page + "], knob up 2: A's parameter 3 [" + r2 + "], adopted as " + std::to_string(p.v[size_t(a03)].load()));
+        }
+
+        // the levels: plain gain around the converters
+        {
+            auto level = [&](float in_db, float out_db) {
+                Params p(t.info);
+                p.v[PConfig].store(43);
+                p.v[PInputs34].store(0);
+                p.v[POutputs].store(0);
+                p.v[PInput].store(in_db);
+                p.v[POutput].store(out_db);
+                auto h = host_at(p);
+                h->sync();
+                Run o;
+                audio(*h, 2.0, &noise, &o);
+                return rms(o.l, 48000, 96000);
+            };
+            const double l0 = level(0, 0), lo = level(0, 6.0206f), li = level(6.0206f, 0), loff = level(-60, 0), ooff = level(0, -60);
+            char b[240];
+            std::snprintf(b, sizeof b, "output 1, noise in: output +6.02 dB x%.4f, input +6.02 dB x%.4f; input at its stop %.2g, output at its stop %.2g "
+                          "(levels %.4f); ranges up to %+.2f / %+.2f dB", lo / l0, li / l0, loff, ooff, l0, double(t.info.params[PInput].max),
+                          double(t.info.params[POutput].max));
+            // the input at its stop leaves the unit's own residue (a few LSB from its fixed-point loops, as in ring())
+            check(std::fabs(lo / l0 - 2.0) < 0.002 && std::fabs(li / l0 - 2.0) < 0.05 && loff < 4.0 / 32768 && ooff == 0.0, b);
+        }
     }
 
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);

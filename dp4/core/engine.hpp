@@ -36,7 +36,24 @@
 // and each unit is then marked as set on the panel (preset -2) until the host sends a target, which
 // the driver loads over it.
 //
-// The battery RAM (32 KB) is copied out every half second for the session (battery()).
+// Edits (set_edits): per unit, the first kSlots fields of its algorithm's edit pages, and its bypass. The
+// driver sends them, between loads and while the panel keys are quiet, the way a MIDI editor does: a SysEx
+// parameter change, F0 0F 40 00 <channel> 01 then nybbles of 01 <unit> <field> <value hi> <value lo>, F7
+// ($BBE0: the OS's SysEx parser; sub-command 1 goes through $B5F8, which shows the field's edit page,
+// checks the value against the field's range and sets it as the data knob would). Bypass is the unit's
+// key, sent as a SysEx virtual key (sub-command 2: key 0-3, then the same with bit 7 for its release),
+// pressed until the unit's bypass bit ($510D + u*$3C, bit 7) is as asked: the first press selects the
+// unit, the next toggles it, as on the panel. One message at a time: the OS has taken it when its command
+// buffer pointer ($D7) is back at $50D0 and the panel ring ($A4/$A6) is empty. An edit holds the load it
+// was worked out against (load_gen); one from before a load or a panel key is dropped.
+//
+// Levels (set_gains): the front panel's input and output pots, a plain gain before the converters and
+// after them.
+//
+// The RAM (32 KB) is copied out every half second, after each load and after each edit: ram() for the
+// readouts (core/pagereader.h reads the edit pages from it), battery() for the session, with a trailer
+// naming what the driver had loaded, so a session that comes back to the same configuration keeps the
+// units' edits rather than loading the configuration again.
 #pragma once
 #include "dp4.h"
 #include "../../ensoniq/analog.hpp"
@@ -59,6 +76,8 @@ constexpr long kRateNum = 1536000, kRateDen = 43;
 constexpr double kFs = double(kRateNum) / double(kRateDen);
 constexpr uint64_t frames_ms(double t) { return uint64_t(t * kFs / 1000.0); }
 
+constexpr int kSlots = 16;   // per unit, fields 1-16 of its algorithm (plugin/dp4_machine.cpp says why 16)
+
 struct Target {
     int config = 14;
     int preset[4] = {-1, -1, -1, -1};   // -1 = the configuration's own
@@ -69,6 +88,26 @@ struct Target {
 };
 
 enum class Outs { Out12 = 0, Out34 = 1, Mix = 2 };
+
+// What the host wants sent to the OS (Engine::set_edits): the whole set each time; what moved is what has a
+// new serial.
+struct Edits {
+    uint32_t load_gen = 0;             // the load the words were worked out against (Loaded::load_gen)
+    uint16_t word[4][kSlots] = {};     // per unit and slot (field slot + 1): the value as the SysEx message carries it
+    uint32_t serial[4][kSlots] = {};   // moves when the host changes the slot
+    uint8_t bypass[4] = {};            // per unit: 1 bypassed
+    uint32_t bypass_serial[4] = {};
+};
+
+// What the driver had loaded when a RAM copy was taken (Engine::ram).
+struct Loaded {
+    uint32_t serial = 0;    // the copy's: moves with every copy
+    uint32_t load_gen = 0;  // moves with every load (and panel key): edits are worked out against one
+    int config = -1;        // as Shown
+    int preset[4] = {-2, -2, -2, -2};
+    int units = 0;          // bit u: unit u takes presets (and edits) of its own
+    int arrangement = -1;   // the configuration's unit arrangement ($4979 [M])
+};
 
 struct Shown {
     bool valid = false, stopped = false, busy = false;
@@ -83,11 +122,15 @@ struct Shown {
     int ignored = -1;                   // the last program change the OS did not act on: channel (0-4) * 128 + program
     int adopt_config = -1;
     uint32_t adopt_serial = 0;
+    uint32_t load_gen = 0;
+    bool editing = false;               // edits not yet taken by the OS
+    int edit_note = 0;                  // 1: SysEx is off on the unit's SYSTEM pages; 2: an edit was not taken
 };
 
 class Engine {
 public:
     static constexpr int kBattery = 0x8000;
+    static constexpr int kTrailer = 16;   // battery(): "DP4S", version 1, configuration, presets A-D (signed), 7 zeros
     static constexpr int kKnobDown = 20, kKnobUp = 21;
 
     // ---- control thread ----
@@ -98,7 +141,9 @@ public:
         m_ = std::make_unique<Machine>(os, data);
         m_->set_realtime(true);   // nothing grows on the run path
         m_->power_on(0x00);
-        if (battery.size() == size_t(kBattery)) m_->load_ram(reinterpret_cast<const uint8_t*>(battery.data()), battery.size());
+        const bool trailer = battery.size() == size_t(kBattery + kTrailer) && !std::memcmp(battery.data() + kBattery, "DP4S", 4) &&
+                             battery[kBattery + 4] == 1;
+        if (battery.size() == size_t(kBattery) || trailer) m_->load_ram(reinterpret_cast<const uint8_t*>(battery.data()), size_t(kBattery));
         // logo, the battery RAM's check (a cold init when it fails), the configuration it loads
         const uint64_t most = uint64_t(25 * kFs);
         bool seen = false;
@@ -110,21 +155,48 @@ public:
             if (released && settled(released)) break;
         }
         state_ = State::Idle;
+        // the session's loads, if the OS came back on the same configuration (it keeps the units' programs,
+        // edits and all, in the battery RAM)
+        if (trailer) {
+            const auto* t = reinterpret_cast<const uint8_t*>(battery.data() + kBattery);
+            const int cfg = int8_t(t[5]);
+            if (cfg >= 0 && cfg <= 51 && m_->peek(kConfigAddr) == cfg) {
+                loaded_config_ = cfg;
+                units_ = units_of(m_->peek(kArrangeAddr));
+                for (int u = 0; u < 4; u++) loaded_preset_[u] = std::clamp(int(int8_t(t[6 + u])), -2, 99);
+            }
+        }
+        load_gen_ = 1;
         snapshot_battery();
         publish();
         return !m_->cpu_stopped();
     }
 
+    // The session's state: the battery RAM and the trailer (kTrailer).
     std::string battery() const {
-        std::string out(size_t(kBattery), '\0');
+        std::string out(size_t(kBattery + kTrailer), '\0');
+        Loaded l;
+        ram(reinterpret_cast<uint8_t*>(&out[0]), &l);
+        char* t = &out[size_t(kBattery)];
+        std::memcpy(t, "DP4S", 4);
+        t[4] = 1;
+        t[5] = char(int8_t(l.config));
+        for (int u = 0; u < 4; u++) t[6 + u] = char(int8_t(l.preset[u]));
+        return out;
+    }
+    // The latest RAM copy (32 KB, as Machine::ram_at gives it) and what was loaded then. Any thread.
+    void ram(uint8_t* out, Loaded* l) const {
         for (;;) {
             uint32_t s0 = bseq_.load(std::memory_order_acquire);
             if (s0 & 1) continue;
-            std::memcpy(&out[0], bat_, size_t(kBattery));
+            std::memcpy(out, bat_, size_t(kBattery));
+            *l = bat_loaded_;
             std::atomic_thread_fence(std::memory_order_acquire);
-            if (bseq_.load(std::memory_order_relaxed) == s0) return out;
+            if (bseq_.load(std::memory_order_relaxed) == s0) return;
         }
     }
+    // The serial of the latest copy (Loaded::serial), to tell whether ram() has something new.
+    uint32_t ram_serial() const { return bseq_.load(std::memory_order_acquire) / 2; }
 
     // A panel key: raw codes 0-15 as the panel sends them, or kKnobDown / kKnobUp for one detent of the
     // data knob. From one control thread at a time.
@@ -139,6 +211,12 @@ public:
         return bridge_.latency() + (analog_ ? std::lround(analog_->latency() * bridge_rate_ / kFs) : 0);
     }
     void set_target(const Target& t) { mailbox_.post(t); }
+    void set_edits(const Edits& e) { edits_mb_.post(e); }
+    // The input and output pots as plain gains (1 = unity).
+    void set_gains(float in, float out) {
+        in_gain_.store(in, std::memory_order_relaxed);
+        out_gain_.store(out, std::memory_order_relaxed);
+    }
     void set_io(bool in34, Outs outs) {
         in34_.store(in34, std::memory_order_relaxed);
         outs_.store(int(outs), std::memory_order_relaxed);
@@ -152,6 +230,9 @@ public:
     void run_until_idle(double max_seconds = 20.0) {
         if (!m_) return;
         take_target();
+        take_edits();
+        gin_ = in_gain_.load(std::memory_order_relaxed);   // no glide into the first block
+        gout_ = out_gain_.load(std::memory_order_relaxed);
         const long n = long(max_seconds * kFs);
         for (long i = 0; i < n; i++) {
             step(nullptr, nullptr);
@@ -180,12 +261,17 @@ public:
             return;
         }
         take_target();
+        take_edits();
         const bool in34 = in34_.load(std::memory_order_relaxed);
         const Outs outs = Outs(outs_.load(std::memory_order_relaxed));
+        const float gi = in_gain_.load(std::memory_order_relaxed), go = out_gain_.load(std::memory_order_relaxed);
         const float* ins[2] = {in[0], in[1] ? in[1] : in[0]};
         bridge_.process(ins, out_l, out_r, n, [&](const float* const* x, float* l, float* r, int count) {
             for (int i = 0; i < count; i++) {
-                const float s[4] = {x[0][i], x[1][i], in34 ? x[0][i] : 0.0f, in34 ? x[1][i] : 0.0f};
+                gin_ = std::fabs(gi - gin_) < 1e-6f ? gi : gin_ + (gi - gin_) * kGlide;
+                gout_ = std::fabs(go - gout_) < 1e-6f ? go : gout_ + (go - gout_) * kGlide;
+                const float a = x[0][i] * gin_, b = x[1][i] * gin_;
+                const float s[4] = {a, b, in34 ? a : 0.0f, in34 ? b : 0.0f};
                 int16_t c[4], o[4] = {0, 0, 0, 0};
                 float y[4];
                 if (analog_) analog_->adc(s, c);
@@ -193,6 +279,7 @@ public:
                 step(c, o);
                 if (analog_) analog_->dac(o, y);
                 else for (int k = 0; k < 4; k++) y[k] = ensoniq::dac_plain(o[k]);
+                for (int k = 0; k < 4; k++) y[k] *= gout_;
                 if (outs == Outs::Out12 || (outs == Outs::Mix && m_->four_u_mixed())) l[i] = y[0], r[i] = y[1];
                 else if (outs == Outs::Out34) l[i] = y[2], r[i] = y[3];
                 else l[i] = 0.5f * (y[0] + y[2]), r[i] = 0.5f * (y[1] + y[3]);
@@ -213,9 +300,35 @@ private:
     static constexpr uint16_t kNumberAddr = 0x49A5;        // the number the digits show [M]
     static constexpr uint16_t kConfigAddr = 0x51FF;        // the configuration loaded [M]
     static constexpr uint16_t kArrangeAddr = 0x4979;       // the configuration's unit arrangement [M]
+    static constexpr uint64_t kEditGiveUp = frames_ms(1000);   // a SysEx message not taken this long after it went
+    static constexpr int kMostPresses = 4;                  // unit key presses for one bypass change
+    static constexpr float kGlide = 0.0056f;                // level changes: a 5 ms glide at the machine's rate
 
     void take_target() {
         if (mailbox_.take(next_)) have_next_ = true, ignored_ = -1;
+    }
+    void take_edits() {
+        if (!edits_mb_.take(wants_)) return;
+        if (wants_.load_gen != load_gen_) drop_edits();
+    }
+    // Edits from before the latest load (or panel key) are not sent.
+    void drop_edits() {
+        std::memcpy(done_serial_, wants_.serial, sizeof done_serial_);
+        std::memcpy(bypass_done_, wants_.bypass_serial, sizeof bypass_done_);
+    }
+    void new_load() {
+        load_gen_++;
+        drop_edits();
+        ed_ = Ed::None;
+    }
+    bool edits_pending() const {
+        if (ed_ != Ed::None) return true;
+        for (int u = 0; u < 4; u++) {
+            if (wants_.bypass_serial[u] != bypass_done_[u]) return true;
+            for (int k = 0; k < kSlots; k++)
+                if (wants_.serial[u][k] != done_serial_[u][k]) return true;
+        }
+        return false;
     }
 
     // One frame of the machine, and the driver between frames (whichever thread owns it).
@@ -255,10 +368,109 @@ private:
         }
         return false;
     }
-    bool idle() const {
+    bool loads_idle() const {
         if (state_ != State::Idle) return false;
         uint8_t s, p;
         return !have_next_ || !next_step(&s, &p);
+    }
+    bool idle() const { return loads_idle() && !edits_pending(); }
+
+    // ---- the SysEx path for edits ----
+    uint16_t word(uint16_t a) const { return uint16_t(m_->peek(a) << 8 | m_->peek(uint16_t(a + 1))); }
+    bool bypassed(int u) const { return (m_->peek(uint16_t(0x510d + u * 0x3c)) & 0x80) != 0; }
+    void sysex(int sub, const uint8_t* bytes, int n, uint64_t now) {
+        uint8_t m[24];
+        int k = 0;
+        m[k++] = 0xF0, m[k++] = 0x0F, m[k++] = 0x40, m[k++] = 0x00, m[k++] = m_->peek(0x49BE), m[k++] = 0x01;
+        m[k++] = uint8_t(sub >> 4 & 15), m[k++] = uint8_t(sub & 15);
+        for (int i = 0; i < n; i++) m[k++] = uint8_t(bytes[i] >> 4 & 15), m[k++] = uint8_t(bytes[i] & 15);
+        m[k++] = 0xF7;
+        m_->midi_in(m, size_t(k));
+        ed_at_ = now;
+        ed_min_ = frames_ms(0.32 * k + 3.0);   // the bytes at 31,250 baud, and a little
+    }
+    void send_key(int key, uint64_t now) {
+        const uint8_t b[1] = {uint8_t(key)};
+        sysex(2, b, 1, now);
+    }
+    // the OS has taken the message: the command buffer pointer back at its start, the panel ring empty
+    bool sysex_taken(uint64_t now) const {
+        return now - ed_at_ >= ed_min_ && word(0xD7) == 0x50D0 && word(0xA4) == word(0xA6);
+    }
+    void edit_tick(uint64_t now) {
+        if (ed_ == Ed::None) {
+            start_edit(now);
+            return;
+        }
+        if (!sysex_taken(now)) {
+            if (now - ed_at_ >= kEditGiveUp) {   // not taken: let it go
+                if (ed_ == Ed::Param) done_serial_[ed_unit_][ed_slot_] = ed_serial_;
+                else bypass_done_[ed_unit_] = ed_serial_;
+                ed_ = Ed::None;
+                edit_note_ = 2;
+            }
+            return;
+        }
+        switch (ed_) {
+        case Ed::Param:
+            done_serial_[ed_unit_][ed_slot_] = ed_serial_;
+            ed_ = Ed::None;
+            edit_note_ = 0;
+            snapshot_battery();
+            break;
+        case Ed::KeyDown:
+            send_key(ed_unit_ | 0x80, now);
+            ed_ = Ed::KeyUp;
+            break;
+        case Ed::KeyUp:
+            ed_ = Ed::None;
+            presses_++;
+            if (bypassed(ed_unit_) == (wants_.bypass[ed_unit_] != 0) || presses_ >= kMostPresses) {
+                if (presses_ >= kMostPresses && bypassed(ed_unit_) != (wants_.bypass[ed_unit_] != 0)) edit_note_ = 2;
+                bypass_done_[ed_unit_] = ed_serial_;
+                presses_ = 0;
+                snapshot_battery();
+            }
+            break;
+        case Ed::None:
+            break;
+        }
+    }
+    void start_edit(uint64_t now) {
+        for (int u = 0; u < 4; u++) {
+            if (wants_.bypass_serial[u] == bypass_done_[u]) continue;
+            if (!(units_ >> u & 1) || bypassed(u) == (wants_.bypass[u] != 0)) {
+                bypass_done_[u] = wants_.bypass_serial[u];
+                presses_ = 0;
+                continue;
+            }
+            if (!sysex_on()) return drop_edits();
+            ed_unit_ = u, ed_serial_ = wants_.bypass_serial[u];
+            send_key(u, now);
+            ed_ = Ed::KeyDown;
+            return;
+        }
+        for (int u = 0; u < 4; u++)
+            for (int k = 0; k < kSlots; k++) {
+                if (wants_.serial[u][k] == done_serial_[u][k]) continue;
+                if (!(units_ >> u & 1)) {
+                    done_serial_[u][k] = wants_.serial[u][k];
+                    continue;
+                }
+                if (!sysex_on()) return drop_edits();
+                const uint16_t v = wants_.word[u][k];
+                const uint8_t b[4] = {uint8_t(u), uint8_t(k + 1), uint8_t(v >> 8), uint8_t(v)};
+                sysex(1, b, 4, now);
+                ed_unit_ = u, ed_slot_ = k, ed_serial_ = wants_.serial[u][k];
+                ed_ = Ed::Param;
+                return;
+            }
+    }
+    // SysEx reception on ($49BD, set at a cold start; the SYSTEM pages can turn it off) [V $BBE0]
+    bool sysex_on() {
+        if (m_->peek(0x49BD) != 0) return true;
+        edit_note_ = 1;
+        return false;
     }
 
     void tick() {
@@ -275,6 +487,7 @@ private:
             loaded_since_keys_ = false;
             have_next_ = false;
             state_ = State::Idle;
+            new_load();   // and any edit worked out before the keys
         }
         if (keys_used_ && halted()) loaded_since_keys_ = true;
         const bool quiet = !keyq_.any_held() && now - keyq_.last_at() >= kQuiet;
@@ -282,12 +495,17 @@ private:
         switch (state_) {
         case State::Idle: {
             uint8_t s, p;
-            if (have_next_ && (quiet || keyq_.events() == 0) && next_step(&s, &p)) {
+            const bool may = quiet || keyq_.events() == 0;
+            if (ed_ != Ed::None) {   // a SysEx message in flight: see it through first
+                edit_tick(now);
+            } else if (have_next_ && may && next_step(&s, &p)) {
                 const uint8_t msg[2] = {s, p};
                 m_->midi_in(msg, 2);
                 step_status_ = s, step_program_ = p;
                 sent_at_ = now;
                 state_ = State::Sent;
+            } else if (may && !keys_used_ && !halted()) {
+                edit_tick(now);
             }
             break;
         }
@@ -309,6 +527,7 @@ private:
 
     void finish(bool loaded) {
         state_ = State::Idle;
+        new_load();
         if (step_status_ == 0xC4) {
             loaded_config_ = step_program_;
             for (int u = 0; u < 4; u++) loaded_preset_[u] = -1, unit_name_[u][0] = 0;
@@ -320,6 +539,7 @@ private:
             if (loaded) take_line(unit_name_[u]);
             else unit_name_[u][0] = 0;
         }
+        snapshot_battery();
     }
     void take_line(char* to) const {
         int n = 16;
@@ -343,6 +563,7 @@ private:
         take_line(name_);
         adopt_config_ = cfg;
         adopt_serial_++;
+        snapshot_battery();
     }
 
     void snapshot_battery() {
@@ -351,6 +572,12 @@ private:
         bseq_.store(s + 1, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_release);
         for (uint32_t i = 0; i < uint32_t(kBattery); i++) bat_[i] = m_->ram_at(i);
+        bat_loaded_.serial = s / 2 + 1;
+        bat_loaded_.load_gen = load_gen_;
+        bat_loaded_.config = loaded_config_;
+        std::copy(loaded_preset_, loaded_preset_ + 4, bat_loaded_.preset);
+        bat_loaded_.units = units_;
+        bat_loaded_.arrangement = m_->peek(kArrangeAddr);
         bseq_.store(s + 2, std::memory_order_release);
     }
 
@@ -358,7 +585,7 @@ private:
         Shown p;
         p.valid = true;
         p.stopped = m_->cpu_stopped();
-        p.busy = !idle();
+        p.busy = !loads_idle();
         std::memcpy(p.lcd, m_->panel().lcd, 32);
         p.led_on = m_->panel().led_on;
         p.led_blink = m_->panel().led_blink;
@@ -371,6 +598,9 @@ private:
         p.ignored = ignored_;
         p.adopt_config = adopt_config_;
         p.adopt_serial = adopt_serial_;
+        p.load_gen = load_gen_;
+        p.editing = edits_pending();
+        p.edit_note = edit_note_;
         uint32_t s = seq_.load(std::memory_order_relaxed);
         seq_.store(s + 1, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_release);
@@ -378,8 +608,17 @@ private:
         seq_.store(s + 2, std::memory_order_release);
     }
 
+    enum class Ed { None, Param, KeyDown, KeyUp };
+
     std::unique_ptr<Machine> m_;
     ensoniq::AnalogStage* analog_ = nullptr;
+    Edits wants_;
+    uint32_t done_serial_[4][kSlots] = {}, bypass_done_[4] = {};
+    Ed ed_ = Ed::None;
+    int ed_unit_ = 0, ed_slot_ = 0, presses_ = 0, edit_note_ = 0;
+    uint32_t ed_serial_ = 0, load_gen_ = 0;
+    uint64_t ed_at_ = 0, ed_min_ = 0;
+    float gin_ = 1.0f, gout_ = 1.0f;
     int bridge_rate_ = 48000;
     State state_ = State::Idle;
     Target next_;
@@ -392,11 +631,14 @@ private:
     char name_[17] = {};
     char unit_name_[4][17] = {};
     kit::Mailbox<Target> mailbox_;
+    kit::Mailbox<Edits> edits_mb_;
+    std::atomic<float> in_gain_{1.0f}, out_gain_{1.0f};
     kit::PanelKeyQueue<64> keyq_;
     kit::RateBridgeT<32> bridge_;
     std::atomic<bool> in34_{true};
     std::atomic<int> outs_{int(Outs::Mix)};
     uint8_t bat_[kBattery] = {};
+    Loaded bat_loaded_;
     std::atomic<uint32_t> bseq_{0};
     std::atomic<uint32_t> seq_{0};
     Shown pub_;

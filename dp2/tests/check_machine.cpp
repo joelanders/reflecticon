@@ -4,7 +4,10 @@
 //   3. the kit's checks every machine runs (shared/tests/host_checks.hpp run_standard_checks);
 //   4. a live program change while audio runs: how long until the display shows it;
 //   5. the hardware panel: NEXT and the data knob on the keys, adopting what they set, SYSTEM/MIDI and
-//      back, and the battery RAM across a reboot.
+//      back, and the battery RAM across a reboot;
+//   6. the easy controls: the preset menu, the units' parameter slots (readouts, values set through
+//      the OS and heard, offered back after a load), bypass, the INPUT and OUTPUT pots, no allocation
+//      while they change, and a saved session keeping the edits.
 #define KIT_COUNT_ALLOCATIONS
 #include "../plugin/dp2_machine.hpp"
 #include "../plugin/dp2_panel.hpp"
@@ -12,10 +15,26 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <random>
 
 namespace {
 
 const kit::MachineType& T() { return dp2plug::machine_type(); }
+
+int param(const char* id) {
+    const auto& ps = T().info.params;
+    for (size_t i = 0; i < ps.size(); i++)
+        if (ps[i].id == id) return int(i);
+    std::fprintf(stderr, "no parameter %s\n", id);
+    std::exit(2);
+}
+// Every parameter at its default, the program set.
+std::vector<float> vals(int program) {
+    std::vector<float> v;
+    for (auto& p : T().info.params) v.push_back(p.def);
+    v[0] = float(program);
+    return v;
+}
 
 struct Run {
     std::vector<float> l, r;
@@ -98,7 +117,7 @@ int main(int argc, char** argv) {
         const Case cases[] = {{2, "02 Versatile Hall"}, {0, "00 Best Small Space"}, {29, "29 Tight Pop Drums"},
                               {30, "30 Drums in Big Rm"}, {75, "75 Parallel Rooms"},  {99, "99 Old Tape Echo"}};
         for (auto& c : cases) {
-            m->set_params({float(c.program)});
+            m->set_params(vals(c.program));
             auto r = m->readouts();
             check(r.param[0] == c.want && r.status.empty(),
                   "program " + std::to_string(c.program) + ": [" + r.param[0] + "] display [" + r.panel + "]" +
@@ -216,6 +235,228 @@ int main(int argc, char** argv) {
         if (m2) {
             m2->prepare(48000, 512);
             check(m2->readouts().panel.rfind("Tube Plate", 0) == 0, "after a reboot with that state: [" + m2->readouts().panel + "]");
+        }
+    }
+
+    std::printf("6. the easy controls\n");
+    {
+        const int a01 = param("a01"), a03 = param("a03"), a05 = param("a05"), b01 = param("b01"), b03 = param("b03");
+        const int b14 = param("b14"), b15 = param("b15"), byA = param("aBypass"), byB = param("bBypass");
+        const int in = param("input"), out = param("output");
+        // a host whose machine is installed and set, before any audio
+        auto live = [&](Params& p) {
+            kit::Host* hp = nullptr;
+            render(t, roms, p, 48000, 0.0, [](int) { return 512; }, &hp);
+            std::unique_ptr<kit::Host> h(hp);
+            h->refresh_readouts();
+            return h;
+        };
+        auto set = [&](kit::Host& h, Params& p, std::vector<std::pair<int, float>> to) {
+            for (auto& [i, v] : to) p.v[size_t(i)].store(v);
+            h.sync();
+            h.refresh_readouts();
+            h.refresh_panel();
+            return h.readouts();
+        };
+        auto slots = [&](const kit::Readouts& r, int first) {
+            std::string s;
+            for (int k = 0; k < 23; k++)
+                if (!r.param[size_t(first + k)].empty()) s += (s.empty() ? "" : " | ") + r.param[size_t(first + k)];
+            return s;
+        };
+
+        // the preset menu: the 100 programs under the names the unit loads them by
+        {
+            std::string err;
+            auto m = t.boot(roms, "", &err);
+            m->prepare(48000, 512);
+            const auto pr = m->presets();
+            check(pr.size() == 100, "the preset menu: " + std::to_string(pr.size()) + " programs");
+            if (pr.size() == 100) {
+                bool named = true;
+                for (auto [n, name] : {std::pair<int, const char*>{0, "00 Best Small Space"}, {2, "02 Versatile Hall"},
+                                       {29, "29 Tight Pop Drums"}, {30, "30 Drums in Big Rm"}, {45, "45 Airplane Hangar"},
+                                       {69, "69 Delay & Reverb 2"}, {99, "99 Old Tape Echo"}})
+                    named = named && pr[size_t(n)].name == name && pr[size_t(n)].values == std::vector<float>{float(n)};
+                check(named, "named as the display names them: [" + pr[0].name + "] [" + pr[2].name + "] ... [" + pr[99].name + "]");
+                bool same = true;
+                std::string seen;
+                for (int n : {0, 31, 49, 50, 77, 99}) {   // the RAM half and the ROM half, against what a load shows
+                    m->set_params(vals(n));
+                    same = same && m->readouts().param[0] == pr[size_t(n)].name;
+                    seen += " [" + m->readouts().param[0] + "]";
+                }
+                check(same, "each the name a load shows:" + seen);
+            }
+        }
+
+        // the slots: the OS's own edit pages, per program; blank past the algorithm's entries
+        {
+            Params p(t.info);
+            auto h = live(p);
+            const auto r2 = h->readouts();
+            std::printf("    program 2, unit A: %s\n    unit B: %s\n", slots(r2, a01).c_str(), slots(r2, b01).c_str());
+            check(r2.param[size_t(a01)] == "Mix=99" && r2.param[size_t(a03)] == "Decay=2.15 sec" &&
+                      r2.param[size_t(b03)] == "Decay=0.90 sec",
+                  "program 2: A1 [" + r2.param[size_t(a01)] + "], A3 [" + r2.param[size_t(a03)] + "], B3 [" + r2.param[size_t(b03)] + "]");
+            bool blank = !r2.param[size_t(b14)].empty();
+            for (int k = b15; k < b01 + 23; k++) blank = blank && r2.param[size_t(k)].empty();
+            check(blank, "unit B's Small Plate has 14 entries: B14 [" + r2.param[size_t(b14)] + "], B15-B23 blank");
+            bool parsed = true;
+            for (int k = a01; k < b01 + 23; k++) parsed = parsed && r2.param[size_t(k)].find(" / ") == std::string::npos;
+            const auto r69 = set(*h, p, {{0, 69.0f}});
+            std::printf("    program 69, unit A: %s\n    unit B: %s\n", slots(r69, a01).c_str(), slots(r69, b01).c_str());
+            for (int k = a01; k < b01 + 23; k++) parsed = parsed && r69.param[size_t(k)].find(" / ") == std::string::npos;
+            check(parsed, "every entry read as name=value");
+            const auto r0 = set(*h, p, {{0, 0.0f}});
+            check(r0.param[size_t(a03)] == "Decay=0.61 sec" && r0.param[size_t(a03)] != r2.param[size_t(a03)],
+                  "the readouts change with the program: program 0, A3 [" + r0.param[size_t(a03)] + "]");
+            // a host program change: the loaded values are offered back, to adopt as the plugin does
+            const bool offered = adopt(*h, p);
+            h->sync();
+            check(offered && std::abs(p.v[size_t(a03)].load() - 18.0f / 127.0f) < 1e-6f && std::abs(p.v[size_t(a01)].load() - 1.0f) < 1e-6f,
+                  "and offered back after the load: A1 " + std::to_string(p.v[size_t(a01)].load()) + ", A3 " +
+                      std::to_string(p.v[size_t(a03)].load()) + " (18 of 0-127)");
+            // values set through the OS: A's decay to the top, A's LF decay to the bottom (signed), B's decay
+            const double tail0 = h->tail();
+            const auto r = set(*h, p, {{a03, 1.0f}});
+            const double tail1 = h->tail();
+            const auto rs = set(*h, p, {{a05, 0.0f}, {b03, 0.5f}});
+            check(r.param[size_t(a03)] != r0.param[size_t(a03)] && r.status.empty() && rs.status.empty() &&
+                      rs.param[size_t(a05)].find("=-") != std::string::npos && rs.param[size_t(b03)] != r0.param[size_t(b03)],
+                  "set through the OS: A3 [" + r.param[size_t(a03)] + "], A5 [" + rs.param[size_t(a05)] + "], B3 [" +
+                      r0.param[size_t(b03)] + "] -> [" + rs.param[size_t(b03)] + "], display [" + rs.panel + "]");
+            check(tail0 < 0 && std::isinf(tail1), "the tail: the kit's 30 s as loaded, endless once edited (the digits show --): " +
+                                                      std::to_string(tail0) + " -> " + std::to_string(tail1) + " [" + rs.panel + "]");
+            const auto rk = set(*h, p, {{param("b23"), 0.7f}});   // program 0's unit B has 22 entries: nothing to set
+            check(rk.status.empty() && rk.param[size_t(param("b23"))].empty() && rk.param[size_t(param("b22"))] == rs.param[size_t(param("b22"))],
+                  "a slot past the algorithm's entries changes nothing: B22 [" + rk.param[size_t(param("b22"))] + "], B23 blank");
+        }
+
+        // heard: program 2's hall with A's decay at the top rings longer
+        {
+            auto ring_of = [&](std::vector<std::pair<int, float>> to, std::string* readout) {
+                Params p(t.info);
+                auto h = live(p);
+                const auto r = set(*h, p, to);
+                if (readout) *readout = r.param[size_t(a03)];
+                const int total = 14 * 48000;
+                std::vector<float> x(size_t(total), 0.0f);
+                x[100] = 0.5f;
+                Run o{std::vector<float>(size_t(total)), std::vector<float>(size_t(total))};
+                for (int a = 0; a < total; a += 512) {
+                    const float* ins[2] = {x.data() + a, x.data() + a};
+                    h->process(ins, o.l.data() + a, o.r.data() + a, std::min(512, total - a));
+                }
+                return ring(o);
+            };
+            std::string d0, d1;
+            const double g0 = ring_of({}, &d0), g1 = ring_of({{a03, 1.0f}}, &d1);
+            char b[160];
+            std::snprintf(b, sizeof b, "program 2's hall rings %.2f s at [%s], %.2f s at [%s]", g0, d0.c_str(), g1, d1.c_str());
+            check(g1 > g0 * 1.5, b);
+        }
+
+        // bypass and the pots, on a second of noise
+        {
+            struct Out {
+                double rms_l, rms_r;
+                kit::Readouts r;
+                std::string lcd;
+            };
+            auto noise_of = [&](std::vector<std::pair<int, float>> to) {
+                Params p(t.info);
+                auto h = live(p);
+                Out o;
+                o.r = set(*h, p, to);
+                const int total = 48000;
+                std::mt19937 rng(11);
+                std::normal_distribution<float> nd(0, 0.02f);
+                const size_t len = size_t(total);
+                std::vector<float> xl(len), xr(len), l(len), r(len);
+                for (int i = 0; i < total; i++) xl[size_t(i)] = nd(rng), xr[size_t(i)] = nd(rng);
+                for (int a = 0; a < total; a += 512) {
+                    const float* ins[2] = {xl.data() + a, xr.data() + a};
+                    h->process(ins, l.data() + a, r.data() + a, std::min(512, total - a));
+                }
+                double el = 0, er = 0;
+                for (int i = total / 2; i < total; i++) el += double(l[size_t(i)]) * l[size_t(i)], er += double(r[size_t(i)]) * r[size_t(i)];
+                o.rms_l = std::sqrt(el / (total / 2)), o.rms_r = std::sqrt(er / (total / 2));
+                h->refresh_panel();
+                o.lcd = h->panel().alpha;
+                return o;
+            };
+            auto db = [](double a, double b) { return 20 * std::log10((a + 1e-12) / (b + 1e-12)); };
+            const Out base = noise_of({}), byp = noise_of({{byA, 1.0f}}), both = noise_of({{byA, 1.0f}, {byB, 1.0f}});
+            char b[200];
+            std::snprintf(b, sizeof b, "bypass: A [%s] %+.1f / %+.1f dB, A and B [%s %s] %+.1f / %+.1f dB against both on",
+                          byp.r.param[size_t(byA)].c_str(), db(byp.rms_l, base.rms_l), db(byp.rms_r, base.rms_r),
+                          both.r.param[size_t(byA)].c_str(), both.r.param[size_t(byB)].c_str(), db(both.rms_l, base.rms_l),
+                          db(both.rms_r, base.rms_r));
+            check(base.r.param[size_t(byA)] == "on" && byp.r.param[size_t(byA)] == "bypassed" && byp.r.param[size_t(byB)] == "on" &&
+                      both.r.param[size_t(byB)] == "bypassed" && std::abs(db(byp.rms_l, base.rms_l)) + std::abs(db(byp.rms_r, base.rms_r)) > 0.5,
+                  b);
+            const Out o6 = noise_of({{out, 6.0f}}), ooff = noise_of({{out, -60.0f}}), i6 = noise_of({{in, 6.0f}}), ioff = noise_of({{in, -60.0f}});
+            std::snprintf(b, sizeof b, "OUTPUT +6 dB [%s]: %+.2f dB; off [%s]: %s", o6.r.param[size_t(out)].c_str(), db(o6.rms_l, base.rms_l),
+                          ooff.r.param[size_t(out)].c_str(), ooff.rms_l == 0 && ooff.rms_r == 0 ? "silent" : "not silent");
+            check(std::abs(db(o6.rms_l, base.rms_l) - 6.0) < 0.01 && ooff.rms_l == 0 && ooff.rms_r == 0, b);
+            std::snprintf(b, sizeof b, "INPUT +6 dB [%s]: %+.2f dB; off [%s]: %+.1f dB (the unit's own noise)", i6.r.param[size_t(in)].c_str(),
+                          db(i6.rms_l, base.rms_l), ioff.r.param[size_t(in)].c_str(), db(ioff.rms_l, base.rms_l));
+            check(std::abs(db(i6.rms_l, base.rms_l) - 6.0) < 0.5 && db(ioff.rms_l, base.rms_l) < -40, b);
+        }
+
+        // while audio runs: slots, bypass and a pot change without allocating, one SysEx message at a
+        // time (no "Receive Error" on the display); then the session's state brings the edits back
+        {
+            Params p(t.info);
+            auto h = live(p);
+            run_audio(*h, 0.5);
+            set(*h, p, {{a03, 0.9f}, {a05, 0.25f}, {b03, 0.2f}, {b01, 0.6f}, {byB, 1.0f}, {in, 3.0f}});
+            std::vector<float> z(256, 0.0f), ol(256), orr(256);
+            const float* zi[2] = {z.data(), z.data()};
+            bool error_seen = false;
+            allocations = 0;
+            for (int k = 0; k < int(3.0 * 48000 / 256); k++) {
+                counting = true;
+                h->process(zi, ol.data(), orr.data(), 256);
+                counting = false;
+                if (k % 16 == 0) {
+                    h->refresh_panel();
+                    error_seen = error_seen || h->panel().alpha.find("Error") != std::string::npos;
+                }
+            }
+            check(allocations == 0, "slots, bypass and a pot changed while audio runs: no allocation on the audio thread");
+            h->refresh_readouts();
+            const auto r = h->readouts();
+            check(!error_seen && r.status.empty(), "the OS took them one at a time: no SysEx error shown, status [" + r.status + "]");
+            run_audio(*h, 0.6);   // the battery RAM copy is half a second old at most
+            const std::string state = h->machine_state();
+            Params q(t.info);
+            for (size_t i = 0; i < p.v.size(); i++) q.v[i].store(p.v[i].load());
+            kit::Host g(t, q.ptrs());
+            std::string err;
+            g.prepare(48000, 512);
+            g.install(t.boot(roms, state, &err));
+            g.refresh_readouts();
+            const auto rr = g.readouts();
+            bool same = rr.param[0] == r.param[0];
+            std::string differ;
+            for (int k = 0; k < b01 + 23; k++)
+                if (rr.param[size_t(k)] != r.param[size_t(k)])
+                    same = false, differ += " " + t.info.params[size_t(k)].id + " [" + r.param[size_t(k)] + "] -> [" + rr.param[size_t(k)] + "]";
+            // and offers the host what it does not hold already, as after a load: A1 (the host here never
+            // took the first offer: 0 against the unit's 99), not A3 (0.9 is the unit's 114 of 0-127) nor
+            // B's bypass, nor the program
+            g.refresh_panel();
+            const auto ga = g.panel().adopt;
+            auto off = [&](int i) { return ga.size() > size_t(i) ? ga[size_t(i)] : std::nanf(""); };
+            const bool back = std::abs(off(a01) - 1.0f) < 1e-6f && std::isnan(off(a03)) && std::isnan(off(byB)) && std::isnan(off(0));
+            check(back, "and offers the host what it does not hold: A1 " + std::to_string(off(a01)) + ", A3 " + std::to_string(off(a03)) +
+                            ", B bypass " + std::to_string(off(byB)) + ", program " + std::to_string(off(0)));
+            check(same && rr.status.empty(), "a session saved and reopened keeps the edits: A3 [" + rr.param[size_t(a03)] + "], A5 [" +
+                                                 rr.param[size_t(a05)] + "], B1 [" + rr.param[size_t(b01)] + "], B3 [" +
+                                                 rr.param[size_t(b03)] + "], B bypass [" + rr.param[size_t(byB)] + "]" + differ +
+                                                 (rr.status.empty() ? "" : " (" + rr.status + ")"));
         }
     }
 

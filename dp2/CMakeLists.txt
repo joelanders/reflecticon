@@ -14,6 +14,7 @@ add_machine_plugin(dp2
         ${CMAKE_CURRENT_SOURCE_DIR}/../ensoniq/es5510/es5510.cpp)
 
 # check_machine ROM_DIR: programs read back from the display, an impulse through the host, the kit's
-# checks, a live program change, the hardware panel and the battery RAM.
+# checks, a live program change, the hardware panel and the battery RAM, and the easy controls (the
+# preset menu, the units' parameter slots, bypass, the pots, a session's edits).
 add_executable(dp2_check_machine tests/check_machine.cpp plugin/dp2_machine.cpp ../ensoniq/es5510/es5510.cpp)
 target_compile_options(dp2_check_machine PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/O2,-O2 -g -Wall>)

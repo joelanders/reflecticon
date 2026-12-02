@@ -7,17 +7,181 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <map>
 #include <memory>
+#include <set>
 
 namespace dp2plug {
 namespace {
 
-enum P { Program, NumParams };
+constexpr int kSlots = dp2::kSlots;
+enum P {
+    Program,
+    BypassA,
+    BypassB,
+    SlotA,                       // unit A's list entries 1-23
+    SlotB = SlotA + kSlots,      // unit B's
+    Input = SlotB + kSlots,
+    Output,
+    NumParams
+};
+constexpr int slot_param(int u, int s) { return (u ? SlotB : SlotA) + s; }
+constexpr int bypass_param(int u) { return u ? BypassB : BypassA; }
+
+// The front panel's INPUT and OUTPUT pots, taken as on the DP/4+ keypad-display board 401024101 Rev D,
+// sheet 3 (the DP/2 has no schematic; assumed the same), computed as dp4_machine.cpp does: a 50k pot in an
+// inverting stage, the wiper splitting it into Ra, in series with the stage's input resistor, and Rb, in its
+// feedback with 1M across. Full up (Ra 0, Rb 50k):
+//   input   (50k || 1M) / 2.80k                                   = 17.0  (+24.6 dB)
+//   output  1.27k / 2.80k divider (0.688 from 0.874k), then 11.8k:
+//           0.688 * (50k || 1M) / (0.874k + 11.8k)                = 2.58  (+8.2 dB)
+// The parameters are that gain in dB (0 dB = unity); fully down (Rb 0) silences the stage.
+double par(double a, double b) { return a * b / (a + b); }
+const float kInMax = float(20.0 * std::log10(par(50e3, 1e6) / 2.80e3));
+const float kOutMax = float(20.0 * std::log10(2.80 / (1.27 + 2.80) * par(50e3, 1e6) / (par(1.27e3, 2.80e3) + 11.8e3)));
+constexpr float kInMin = -60.0f, kOutMin = -60.0f;
+float pot_gain(float db, float lo) { return db <= lo + 1e-3f ? 0.0f : std::pow(10.0f, db / 20.0f); }
 
 std::string trim(const char* s, size_t n) {
     std::string t(s, n);
     while (!t.empty() && t.back() == ' ') t.pop_back();
     return t;
+}
+// Trimmed, with each run of spaces one space.
+std::string squeeze(const std::string& s) {
+    std::string o;
+    for (char c : s) {
+        if (c == ' ' && (o.empty() || o.back() == ' ')) continue;
+        o += c;
+    }
+    while (!o.empty() && o.back() == ' ') o.pop_back();
+    return o;
+}
+std::vector<std::string> words(const std::string& s) {
+    std::vector<std::string> w;
+    std::string cur;
+    for (char c : s + " ") {
+        if (c != ' ') cur += c;
+        else if (!cur.empty()) w.push_back(cur), cur.clear();
+    }
+    return w;
+}
+// A line split where two or more spaces stand: "Hall      Detune" -> {"Hall", "Detune"}.
+std::vector<std::string> parts(const std::string& line) {
+    std::vector<std::string> p;
+    std::string cur;
+    int spaces = 0;
+    for (char c : line + "  ") {
+        if (c == ' ') {
+            spaces++;
+            continue;
+        }
+        if (spaces >= 2 && !cur.empty()) p.push_back(cur), cur.clear();
+        else if (spaces == 1 && !cur.empty()) cur += ' ';
+        spaces = 0;
+        cur += c;
+    }
+    if (!cur.empty()) p.push_back(cur);
+    return p;
+}
+
+// The edit pages as the LCD shows them, 16 characters a line: "name=value" fields, one or more to a
+// line ("Mix=99 Volume=99", "  Decay=2.15 sec", "Ref1 Time=  55ms"), headings with no field
+// ("Hall      Detune"), or values alone ("     +32 -46 +28").
+struct Field {
+    int line;
+    std::string name, value;
+};
+std::vector<Field> fields_of(const char* page) {
+    std::vector<Field> out;
+    for (int l = 0; l < 2; l++) {
+        const std::string t(page + 16 * l, 16);
+        std::vector<int> eq;
+        for (int i = 0; i < 16; i++)
+            if (t[size_t(i)] == '=') eq.push_back(i);
+        std::vector<int> start(eq.size(), 0);
+        for (size_t k = 1; k < eq.size(); k++) {   // a later field's name is the one word before its '='
+            int a = eq[k] - 1;
+            while (a > eq[k - 1] && t[size_t(a)] == ' ') a--;
+            while (a > eq[k - 1] + 1 && t[size_t(a - 1)] != ' ') a--;
+            start[k] = a;
+        }
+        for (size_t k = 0; k < eq.size(); k++) {
+            const int end = k + 1 < eq.size() ? start[k + 1] : 16;
+            out.push_back({l, squeeze(t.substr(size_t(start[k]), size_t(eq[k] - start[k]))),
+                           squeeze(t.substr(size_t(eq[k] + 1), size_t(std::max(0, end - eq[k] - 1))))});
+        }
+    }
+    return out;
+}
+
+// A unit's label: the algorithm's short name its pages begin with ("Hall", "Small Plate", "DDL+LFO"),
+// left out of the readouts. It is what begins line 1 on two or more pages, alone or before a field's
+// own name ("Hall Diffusn1=79"); a group heading ("Ref1", "Bass", "Position Balance") begins one.
+std::set<std::string> labels(const dp2::UnitShown& U) {
+    std::map<std::string, int> seen;
+    std::set<std::string> pages;
+    for (int s = 0; s < U.used; s++) {
+        const dp2::Slot& S = U.slot[s];
+        if (!S.page[0] || S.zero || !pages.insert(S.page).second) continue;
+        const std::string l1(S.page, 16);
+        if (l1.find('=') == std::string::npos) {
+            const auto p = parts(l1);
+            if (!p.empty()) seen[p[0]]++;
+        } else {
+            const auto f = fields_of(S.page);
+            const auto w = words(f.empty() ? std::string() : f[0].name);
+            if (w.size() >= 2) seen[w[0]]++;
+        }
+    }
+    std::set<std::string> out;
+    for (auto& [k, n] : seen)
+        if (n >= 2) out.insert(k);
+    return out;
+}
+
+// Slot s's readout: its field on its edit page as "name=value", with the page's heading where the
+// field's own name needs it ("Predelay Time=6", "Detune Rate=27", "Ref1 Send=32", "Bass EQ Gain=+00 dB")
+// and without the unit's label. "" = no entry.
+std::string slot_text(const dp2::UnitShown& U, int s, const std::set<std::string>& label) {
+    const dp2::Slot& S = U.slot[s];
+    if (s >= U.used || !S.page[0]) return "";
+    const std::string l1(S.page, 16), l2(S.page + 16, 16);
+    const auto f = fields_of(S.page);
+    const int need = S.of - S.zero, idx = S.pos - S.zero;
+    if (idx < 0) return "";
+    auto strip = [&](const std::string& name) {   // "Hall Diffusn1" -> "Diffusn1"
+        auto w = words(name);
+        if (w.size() >= 2 && label.count(w[0])) return name.substr(w[0].size() + 1);
+        return name;
+    };
+    auto heading = [&]() -> std::string {   // for a field on line 2
+        if (S.zero) return "";   // line 1 is "A:<algorithm>"
+        if (l1.find('=') == std::string::npos) {
+            auto p = parts(l1);
+            if (!p.empty() && label.count(p[0])) p.erase(p.begin());
+            std::string h;
+            for (auto& x : p) h += (h.empty() ? "" : " ") + x;
+            return h;
+        }
+        const auto w = words(f[0].name);
+        return w.size() >= 2 && !label.count(w[0]) ? w[0] : std::string();
+    };
+    if (int(f.size()) == need) {
+        const Field& x = f[size_t(idx)];
+        std::string value = x.value;
+        if (value.empty() && x.line == 0 && l2.find('=') == std::string::npos) value = squeeze(l2);   // "LFO= |Out-of-Phase"
+        const std::string h = x.line == 1 ? heading() : std::string();
+        return (h.empty() ? "" : h + " ") + (x.line == 0 ? strip(x.name) : x.name) + "=" + value;
+    }
+    if (f.empty()) {   // values alone under a heading: "Position Balance|     +32 -46 +28"
+        const auto v = words(l2);
+        if (int(v.size()) == need) {
+            const std::string h = heading();
+            return (h.empty() ? "" : h + " ") + std::to_string(idx + 1) + "=" + v[size_t(idx)];
+        }
+    }
+    return squeeze(l1) + " / " + squeeze(l2);
 }
 
 class Dp2Machine final : public kit::Machine {
@@ -27,6 +191,8 @@ public:
             *err = "the OS did not start (not the DP/2 1.02 ROMs?)";
             return false;
         }
+        host_.assign(NumParams, 0.0f);
+        offered_.assign(NumParams, std::nanf(""));
         return true;
     }
 
@@ -35,18 +201,43 @@ public:
     bool live_readouts() const override { return true; }
     // Two ROM presets hold what they are given for good: 56 (30th St. Station) settles into a steady
     // -65 dBFS cycle 35 dB under a burst, 90 (Blazing Phaser) feeds back at a loop gain of 1 or more
-    // and keeps sounding near -27 dBFS (both measured to 115 s). Every other program reports
-    // Info::tail_seconds (see "Tails" in shared/README.md for what that figure does not cover).
+    // and keeps sounding near -27 dBFS (both measured to 115 s). An edited program can ring longer
+    // than any fixed figure (Versatile Hall's decay goes to 250 s), so it reports no end either.
+    // Every other program reports Info::tail_seconds (see "Tails" in shared/README.md).
     double tail_seconds() const override {
-        return program_ == 56 || program_ == 90 ? std::numeric_limits<double>::infinity() : -1.0;
+        const dp2::Shown p = engine_.panel();
+        const bool edited = p.valid && (p.unit[0].edited || p.unit[1].edited);
+        return edited || target_.program == 56 || target_.program == 90 ? std::numeric_limits<double>::infinity() : -1.0;
     }
 
+    // The program is always the host's. A unit's parameters and bypass go to the OS once the host has
+    // moved them. What the host has not moved is the OS's: after each program load, and when a session
+    // opens (the battery RAM holds its edits), the OS's own values are offered back to the host
+    // (panel()), as are the panel's after it was used.
     void set_params(const std::vector<float>& v) override {
         offer_.host_set(v);
-        dp2::Target t;
-        t.program = std::clamp(int(std::lround(v[Program])), 0, 99);
-        program_ = t.program;
-        engine_.set_target(t);
+        const int prog = std::clamp(int(std::lround(v[Program])), 0, 99);
+        const bool new_program = !first_ && prog != target_.program;
+        auto moved = [&](int i) {
+            return std::abs(v[size_t(i)] - host_[size_t(i)]) > 1e-6f &&
+                   !(std::abs(v[size_t(i)] - offered_[size_t(i)]) <= 1e-6f);   // NaN: not offered
+        };
+        for (int u = 0; u < 2; u++) {
+            for (int s = 0; s < kSlots; s++) {
+                const int i = slot_param(u, s);
+                if (new_program) target_.set[u][s] = 0;   // a new program brings its own
+                else if (!first_ && moved(i)) target_.set[u][s] = 1;
+                target_.value[u][s] = v[size_t(i)];
+            }
+            if (!first_ && moved(bypass_param(u))) bypass_set_[u] = true;   // the bypass outlasts a load
+            target_.bypass[u] = int8_t(bypass_set_[u] ? (v[size_t(bypass_param(u))] > 0.5f ? 1 : 0) : -1);
+        }
+        if (new_program || first_) target_.adopt++;
+        first_ = false;
+        target_.program = prog;
+        host_ = v;
+        engine_.set_target(target_);
+        engine_.set_levels(pot_gain(v[Input], kInMin), pot_gain(v[Output], kOutMin));
         // before audio starts, load it here so the first block hears it (a session load, an offline
         // render); once audio runs, the audio thread's driver loads it
         if (!audio_started_.load(std::memory_order_acquire)) {
@@ -69,18 +260,54 @@ public:
             return o;
         }
         char num[8];
-        std::snprintf(num, sizeof num, "%02d", p.loaded >= 0 ? p.loaded : program_);
+        std::snprintf(num, sizeof num, "%02d", p.loaded >= 0 ? p.loaded : target_.program);
         o.param[Program] = p.loaded >= 0 && p.name[0] ? std::string(num) + " " + p.name : std::string(num);
-        if (p.busy) o.status = "loading program " + std::string(num) + "...";
+        for (int u = 0; u < 2; u++) {
+            const dp2::UnitShown& U = p.unit[u];
+            const auto label = labels(U);
+            for (int s = 0; s < kSlots; s++) o.param[size_t(slot_param(u, s))] = slot_text(U, s, label);
+            o.param[size_t(bypass_param(u))] = U.bypass ? "bypassed" : "on";
+        }
+        auto db = [](float x, float lo) {
+            if (x <= lo + 1e-3f) return std::string("off");
+            char b[24];
+            std::snprintf(b, sizeof b, "%+.1f dB", double(x));
+            return std::string(b);
+        };
+        o.param[Input] = db(host_[Input], kInMin);
+        o.param[Output] = db(host_[Output], kOutMin);
+        if (p.loading) o.status = "loading program " + std::string(num) + "...";
+        else if (p.setting) o.status = "setting parameters on the unit...";
+        else if (p.reading) o.status = "reading the unit's edit pages...";
         else if (p.gave_up)
             o.status = "the unit did not take program change " + std::to_string(p.failed) +
-                       " (its MIDI settings, on the SYS/MIDI page, may have changed)";
+                       " (its MIDI settings, on the SYS/MIDI pages, may have changed)";
+        else if (p.sysex_off)
+            o.status = "the unit's SysEx is off (SYS/MIDI pages): parameter changes cannot reach it";
+        else if (p.refused >= 0)
+            o.status = std::string("the unit did not take the value for ") + (p.refused / 100 ? "B" : "A") + " " +
+                       std::to_string(p.refused % 100 + 1);
+        else if (p.read_failed)
+            o.status = "the unit's edit pages did not answer as expected: some readouts may be missing";
         else if (p.panel_list && p.loaded < 0)
             o.status = std::string("a configuration from the panel: ") + p.name;
         return o;
     }
 
-    // The battery RAM: user presets, configurations, the MIDI settings and the last selection.
+    // The 2U presets as the unit holds them: 0-49 in the battery RAM (factory copies after a cold
+    // start, until rewritten on the panel), 50-99 in ROM.
+    std::vector<kit::Preset> presets() const override {
+        std::vector<kit::Preset> out;
+        const auto names = engine_.program_names();
+        for (int n = 0; n < int(names.size()); n++) {
+            char b[40];
+            std::snprintf(b, sizeof b, "%02d %s", n, names[size_t(n)].c_str());
+            out.push_back({b, {float(n)}});
+        }
+        return out;
+    }
+
+    // The battery RAM: user presets, configurations, the MIDI settings, the last selection and its edits.
     std::string state() const override { return engine_.battery(); }
 
     void panel_key(int id, bool down) override { engine_.panel_key(id, down); }
@@ -106,9 +333,39 @@ public:
         }
         s.alpha.assign(p.lcd, size_t(kLcd));
         if (p.adopt_serial) {
-            s.adopt.assign(NumParams, std::nanf(""));
-            if (p.adopt_program >= 0) s.adopt[Program] = float(p.adopt_program);
+            const float nan = std::nanf("");
+            s.adopt.assign(SlotB + kSlots, nan);
+            if (p.adopt_panel && p.adopt_program >= 0) s.adopt[Program] = float(p.adopt_program);
+            // After a load or when a session opens: what the host has set since stays the host's, and what
+            // it holds already (its value gives the unit's) is left alone, so nothing moves for nothing.
+            // After the panel: all of it (the host's values may be older than set_params() has seen).
+            for (int u = 0; u < 2; u++) {
+                const int bi = bypass_param(u);
+                if (p.adopt_panel || (!bypass_set_[u] && (host_[size_t(bi)] > 0.5f) != p.unit[u].bypass))
+                    s.adopt[size_t(bi)] = p.unit[u].bypass ? 1.0f : 0.0f;
+                const dp2::UnitShown& U = p.unit[u];
+                for (int sl = 0; sl < U.used; sl++) {
+                    const dp2::Slot& S = U.slot[sl];
+                    const int i = slot_param(u, sl);
+                    if (S.ok < 2) continue;
+                    if (!p.adopt_panel) {
+                        const double h = std::clamp(double(host_[size_t(i)]), 0.0, 1.0);
+                        if (target_.set[u][sl] || S.lo + int(std::lround(h * double(S.hi - S.lo))) == S.raw) continue;
+                    }
+                    s.adopt[size_t(i)] = float(double(S.raw - S.lo) / double(S.hi - S.lo));
+                }
+            }
             s.adopt_serial = p.adopt_serial;
+            if (p.adopt_serial != seen_serial_) {   // a new offer: note it; after the panel, its values stand
+                seen_serial_ = p.adopt_serial;
+                for (int i = 0; i < NumParams; i++) offered_[size_t(i)] = i < int(s.adopt.size()) ? s.adopt[size_t(i)] : nan;
+                if (p.adopt_panel)
+                    for (int u = 0; u < 2; u++) {
+                        bypass_set_[u] = false;
+                        for (int sl = 0; sl < kSlots; sl++)
+                            if (!std::isnan(s.adopt[size_t(slot_param(u, sl))])) target_.set[u][sl] = 0;
+                    }
+            }
         }
         offer_.report(s);   // withdrawn if the host has moved what the keys set
         return s;
@@ -130,8 +387,14 @@ private:
     dp2::Engine engine_;
     std::atomic<int> owner_{0};   // 0 free, 1 control (loading before audio), 2 audio
     std::atomic<bool> audio_started_{false};
-    int program_ = 2;                    // control thread: the program asked for
-    mutable kit::FirmwareOffer offer_;   // control thread: what the keys set, offered to the host
+    // control thread
+    bool first_ = true;
+    mutable dp2::Target target_;               // what the host asks for (panel() clears what the panel took over)
+    mutable bool bypass_set_[2] = {false, false};
+    std::vector<float> host_;                  // the values set_params() last had
+    mutable std::vector<float> offered_;       // the last offer, NaN where none
+    mutable uint32_t seen_serial_ = 0;
+    mutable kit::FirmwareOffer offer_;         // what the keys set, offered to the host
 };
 
 std::unique_ptr<kit::Machine> boot(const kit::RomSet& roms, const std::string& state, std::string* err) {
@@ -153,17 +416,49 @@ kit::Info make_info() {
     i.inputs = 2;
     i.tail_seconds = 30;   // fixed (shared/README.md, Tails): the longest decaying program, 69, rings 21.3 s
     using K = kit::Param;
-    i.params = {
-        {"program", "Program", K::Int, 0, 99, 2, {}, ""},
-    };
+    i.params.resize(NumParams);
+    i.params[Program] = {"program", "Program", K::Int, 0, 99, 2, {}, ""};
+    for (int u = 0; u < 2; u++) {
+        const std::string U(1, char('A' + u)), id(1, char('a' + u));
+        K& b = i.params[size_t(bypass_param(u))];
+        b = {id + "Bypass", U + " Bypass", K::Bool, 0, 1, 0, {}, ""};
+        b.group = "Unit " + U, b.short_name = "Bypass", b.group_pos = 0;
+        b.help = "Unit " + U + "'s key on the panel, pressed with the unit selected: the unit bypassed, or back. "
+                               "A program load leaves it as it is.";
+        for (int s = 0; s < kSlots; s++) {
+            char pid[8];
+            std::snprintf(pid, sizeof pid, "%s%02d", id.c_str(), s + 1);
+            const std::string what = s == 0 ? "Mix" : s == 1 ? "Volume" : "Param " + std::to_string(s + 1);
+            K& p = i.params[size_t(slot_param(u, s))];
+            p = {pid, U + " " + what, K::Float, 0, 1, 0, {}, ""};
+            p.group = "Unit " + U, p.short_name = what, p.group_pos = s + 1;
+            p.help = (s == 0 ? std::string("The unit's own mix of effect and input")
+                      : s == 1 ? std::string("The unit's output volume")
+                               : "Entry " + std::to_string(s + 1) + " of the algorithm on unit " + U + ", in its edit pages' order") +
+                     ", across the range the OS allows. The readout is the unit's own name and value. Set through the OS as a "
+                     "SysEx parameter change; a new program brings its own values." +
+                     (s >= 2 ? " Unused when the algorithm has fewer entries. One entry, GainChange in seven algorithms, "
+                               "takes no value that way: its slot reads but does not set (the panel's knob still does)."
+                             : "");
+        }
+    }
+    i.params[Input] = {"input", "Input", K::Float, kInMin, kInMax, 0, {}, "dB"};
+    i.params[Output] = {"output", "Output", K::Float, kOutMin, kOutMax, 0, {}, "dB"};
     kit::group(i.params, "Program", {{"program", "Program"}});
-    i.groups = {"Program"};
-    i.mix_group = "Program";
+    kit::group(i.params, "In / Out", {{"input", "Input"}, {"output", "Output"}});
+    i.groups = {"Program", "In / Out", "Unit A", "Unit B"};
+    i.mix_group = "In / Out";
     kit::describe(i.params, {
         {"program",
-         "The 2U preset, 0-99, loaded by the unit's own OS as a MIDI program change loads it (0-29 are the "
-         "user presets, factory copies until rewritten on the panel; 30-99 are in ROM). The readout is the "
-         "name on the unit's display."},
+         "The 2U preset, 0-99, loaded by the unit's own OS as a MIDI program change loads it (0-49 are the "
+         "user presets in the battery RAM, factory copies until rewritten on the panel; 50-99 are in ROM). "
+         "The readout is the name on the unit's display; the units' parameters then show what it loaded."},
+        {"input",
+         "The front panel's INPUT pot, before the converters: unity at 0 dB, up to +24.6 dB, off at the bottom. "
+         "Its circuit is taken from the DP/4+ (assumed the same)."},
+        {"output",
+         "The front panel's OUTPUT pot, after the converters: unity at 0 dB, up to +8.2 dB, off at the bottom. "
+         "Its circuit is taken from the DP/4+ (assumed the same)."},
     });
     i.roms = {
         {"OS EPROM U28", {32768}, {{"564a38bda5c6829f4160751d10ee6f5f1905db9a29e1b6864f873678ea5bf6a6", "1.02"}}, {"u28", "os"}},
