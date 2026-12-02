@@ -648,6 +648,7 @@ int main(int argc, char** argv) {
         s.change_param = ProgA;
         s.change_to = 160;   // an algorithm the power-on memories do not run: SHARC code first reached while audio runs
         s.settle_seconds = 3.0;   // the firmware loads the memory in about a second of unit time
+        s.names_settle = 0.3;     // one setting, as "word sliders" waits: 270 of them, the memory lists not stepped
         s.tail_settings = longest();   // with Delay and Xover at 99 % feedback: the tail told follows them
         s.tail_preset_every = std::getenv("VVERB_ALL_TAILS") ? 1 : 25;   // 300-odd memories and combis
         // PRESET one detent clockwise, then OK: engine A loads memory 2, offered to the host

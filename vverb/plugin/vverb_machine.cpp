@@ -1233,6 +1233,10 @@ kit::Info make_info() {
         {"dsp", "DSP emulation", K::Choice, 0, 1, 0, {"Native code", "Interpreter"}, ""},
     };
     kit::group(i.params, "Memories", {{"progA", "Engine A"}, {"progB", "Engine B"}, {"combi", "Combi"}});
+    // the memories and combis are the flash image's, under their stored names: lists, left out while
+    // there is no image to name them (Param::listed)
+    for (auto& p : i.params)
+        if (p.id == "progA" || p.id == "progB" || p.id == "combi") p.listed = true;
     kit::group(i.params, "In / Out", {{"inputs", "Inputs"}, {"output", "Output"}, {"dsp", "DSP"}});
     i.groups = {"Memories", "In / Out"};
     // engine A's keep their plain ids ("decay"), engine B's are prefixed ("bDecay")

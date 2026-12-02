@@ -100,7 +100,7 @@ are sub-headings inside their box. Low cut, high frequency and high gain filter 
 reflections' input on V-Verb (its ER tab; the reverb has three of its own) and the effect's input
 in the other reverbs, so their sub-heading follows the algorithm. Numbered boxes stay in reading order
 (Delay 1 before Delay 2, Taps 1-4 in turn). Every memory's and combi's pages fit 1512 x 900 points, the 14-inch MacBook Pro's screen less the
-menu bar and a window title bar (`vverb_editor_shot fit`; three columns on a page where two would be taller). The memories and combis are lists of their stored names. The
+menu bar and a window title bar (`vverb_editor_shot fit presets`; three columns on a page where two would be taller). The memories and combis are lists of their stored names. The
 settings whose every value the display names (ER type, material, modulation type, the crossover
 slopes, chorus mode, pan, the side-chain filter, the compressor's mode, X-mode) are lists too, of the running algorithm's
 names, made by the same drawing routine at each value up to the slot's own maximum in the

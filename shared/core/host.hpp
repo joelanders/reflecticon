@@ -97,6 +97,13 @@ public:
         std::lock_guard<std::mutex> g(readouts_m_);
         return readouts_;
     }
+    // One parameter's readout and label (Readouts::param[i], label[i]; "" when there is none). Not the
+    // audio thread.
+    std::pair<std::string, std::string> readout(size_t i) const {
+        std::lock_guard<std::mutex> g(readouts_m_);
+        return {i < readouts_.param.size() ? readouts_.param[i] : std::string(),
+                i < readouts_.label.size() ? readouts_.label[i] : std::string()};
+    }
     std::vector<Preset> presets() const {
         std::lock_guard<std::mutex> g(control_);
         return control_machine_ ? control_machine_->presets() : std::vector<Preset>{};

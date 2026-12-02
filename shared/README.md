@@ -56,27 +56,47 @@ Optional parts of `kit::Machine`, each with what goes wrong if it is left out:
   order: a later one never left of an earlier one); `pages` puts groups whose title starts with a
   page's prefix behind that page's button, with the prefix left off. With no machine running
   (no ROMs yet) nothing says what is used, so `hide_unused` hides the paged groups and the page
-  buttons. Left out, every parameter shows. Where two columns would make the window taller than
-  900 points (a 14-inch MacBook Pro's 982-point screen less the menu bar and a plugin window's
-  title bar), it uses three narrower ones, the first three groups heading them, within 1512 points
-  wide. `<target>_editor_shot <png> fit` opens each factory preset (`fit=5`: every 5th) on every page
-  and fails where the window is over 1512 x 900.
-- A setting whose values are words ("PEAK", "RMS1" ... "RMS20", "HALLWY") is a list, not a slider:
-  `run_standard_checks` sets each slider with a readout to six values across its range and fails
-  where four or more readouts are words (no digit, or letters then digits alone).
+  buttons; a page whose groups are all hidden (a unit joined to another) loses its button, and the
+  first page with something on it shows instead. Left out, every parameter shows. Where two columns
+  would make the window taller than 900 points (a 14-inch MacBook Pro's 982-point screen less the
+  menu bar and a plugin window's title bar), it uses three narrower ones, the first three groups
+  heading them, within 1512 points wide (not on a page with a wide group, below).
+- `Info::wide_groups`: groups drawn as wide as two columns, their rows running down the left half
+  and then the right, for one long list that should read in order (an algorithm's parameters). A
+  wide group goes under everything before it. Left out, a long list is one tall column.
+- A setting whose values are names is a list, never a slider: a mode or a type ("PEAK", "RMS1" ...
+  "RMS20", "HALLWY"), and a program, preset or configuration selector ("02 Versatile Hall").
+  `run_standard_checks` holds every machine to it with two checks: "word sliders" sets each slider
+  with a readout to six values across its range and fails where four or more readouts are words (no
+  digit, or letters then digits alone); "names" sets each to twelve, the soft slots in use among
+  them, and fails where the readouts are words or numbers carrying names.
 - `Readouts::choices`: per parameter, what the editor offers now, where the machine knows better
   than the fixed range: `names` (a name per value from the parameter's minimum) turns a slider into
   a list of them, and `top` cuts the slider to the values that do anything now. The host parameter
   stays a stepped number. Return the same pointer while nothing in it changes (readouts are copied
-  for the editor many times a second); the editor refills a list only when its names differ.
+  for the editor many times a second); the editor refills a list only when its names differ. Mark a
+  parameter whose values are always names (a program selector) `Param::listed`: the editor leaves it
+  out while there are no names to show (no ROMs yet) instead of drawing its number, and the "names"
+  check fails it if the machine gives none while it is in use.
 - `Param::section`: a sub-heading inside the parameter's box, drawn above the first of a run of
   parameters that share it (a reverb's "Bass" pair). Left empty, a box is plain rows. A machine
   whose controls change meaning with its program can give a different one now through
   `Readouts::Choice::section` (set, even to "", it replaces `Param::section`).
+- `Readouts::Choice::meter`: the parameter now shows a value the unit measures (a compressor's gain
+  change), so the editor shows its readout alone, without a control. Left false, a meter gets a
+  slider that does nothing.
 - `adopt_through_params()`: return true if panel keys only ask for a setting and the machine takes
   it in `set_params()` (use `kit::PanelSettings` in `core/panel.hpp` for those). A machine whose
   firmware takes the keys itself leaves it false. Wrong either way and a key changes the host's
   parameter without the machine following, or the firmware gets its own setting typed back.
+- Soft parameters (`kit::soft()`, `Readouts::label`): for a unit whose parameter list depends on the
+  loaded algorithm, a fixed set of slots that the machine names and fills per setting, as the
+  224 plugin's slider_k are. The editor gives each slot the machine's name, and the host shows the
+  name with the value. With `hide_unused` the slots the setting does not use leave the editor, and
+  `Readouts::choices` turns a slot whose values are names into a list (its `values` give the Float
+  slot's value for each name). With `hide_unused` a slot is also hidden while the machine gives it
+  no name, and whenever no machine runs, so the table's placeholder name never shows. Without them,
+  every slot carries one fixed name ("Param 3") with the real name pushed into the readout.
 - A panel may read `std::chrono::steady_clock` (meter fall, key holds). In the browser the worklet
   supplies that clock from audio time (`web/page/worklet.mjs`).
 
@@ -102,6 +122,13 @@ build/sst282/sst282_check_machine <folder with the U35 and U19 PROM images, bina
 build/sp2016/sp2016_check_machine <folder with the seven 4 KB program ROM dumps>
 build/vverb/vverb_check_machine <folder with the REV2496 v1.2 flash image rev2496_1-2.bin>
 ```
+
+The editor must fit the screen: every page and the hardware view at most 1512 x 900 points (a 14"
+MacBook Pro's screen less its menu bar, Dock and the window's title bar). `<target>_editor_shot fit`
+measures them as set, on each factory preset as well with `presets` (`presets=5`: every 5th), and on
+each value of a setting that changes the layout with `sweep=program:0:99`; it exits 1 if any is
+larger. Under an empty `CFFIXED_USER_HOME` it measures the editor with no ROMs. A machine whose
+layout follows its program gives its sweeps at the top of `tests/check_machine.cpp`.
 
 ## Checks on a pull request
 
