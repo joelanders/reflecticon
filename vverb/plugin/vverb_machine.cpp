@@ -226,6 +226,17 @@ constexpr uint32_t kDrawValue[14] = {0xC001DD60, 0xC001AD10, 0xC0014CD4, 0xC0025
                                      0xC00167F4, 0xC0022828, 0xC0026AEC, 0xC0019598};
 constexpr uint32_t kDrawText = 0xC000055C, kEditEngine = 0xC0200810, kValueRowY = 0xC003DC48;
 constexpr int kTextLen = 23;
+// Settings whose every value the display names (ER type, material, modulation type, crossover
+// slopes, chorus mode, pan, side-chain filter, X-mode): the editor lists the running algorithm's
+// names, made by the same drawing code, up to the slot's own maximum in the firmware's table
+// (past it the routine reads a neighbouring table).
+constexpr int kNamedNrpn[] = {7, 14, 27, 57, 59, 87, 99, 125, 131};
+constexpr int kNamed = int(sizeof kNamedNrpn / sizeof kNamedNrpn[0]), kMaxNames = 16;
+constexpr int setting_index(int nrpn) {
+    for (int i = 0; i < NumSettings; i++)
+        if (kSettings[i].nrpn == nrpn) return i;
+    return -1;
+}
 
 // The DSP's audio words: 32-bit two's complement, full scale 2^31 (an input of 0x20000000 is a
 // quarter of full scale). The converters are 24-bit [assumed from the unit's 24-bit/96 kHz
@@ -292,13 +303,16 @@ bool display_text_in(vverb::Unit& u, int e, int slot, int v, char* out) {
     sys.w32(kEditEngine, old_e);
     if (!ok || c.n == 0) return false;
     std::sort(c.part, c.part + c.n, [](const Caught::Part& x, const Caught::Part& y) { return x.x < y.x; });
-    // the display's narrow space (`) and degree sign (7f); runs of spaces made one, ends trimmed
+    // the display's narrow space (`), degree sign (7f) and infinity (10 11, read as such from its
+    // place: a minus before it and "dB" after, at a level's bottom); runs of spaces made one, ends trimmed
     int n = 0;
     for (int k = 0; k < c.n; k++)
-        for (const char* q = c.part[k].s; *q && n < kTextLen - 2; q++) {
+        for (const char* q = c.part[k].s; *q && n < kTextLen - 3; q++) {
             const char ch = *q == '`' ? ' ' : *q;
             if (uint8_t(ch) == 0x7f) {
                 out[n++] = char(0xC2), out[n++] = char(0xB0);
+            } else if (uint8_t(ch) == 0x10) {
+                out[n++] = char(0xE2), out[n++] = char(0x88), out[n++] = char(0x9E);
             } else if (ch == ' ') {
                 if (n > 0 && out[n - 1] != ' ') out[n++] = ' ';
             } else if (uint8_t(ch) >= 0x20 && uint8_t(ch) < 0x7f) {
@@ -315,7 +329,8 @@ bool display_text_in(vverb::Unit& u, int e, int slot, int v, char* out) {
         if (ch == ' ' && k > 0 && (out[k - 1] == '-' || out[k - 1] == '+') && k + 1 < n && std::isdigit(uint8_t(out[k + 1])))
             continue;
         t[m++] = ch;
-        if (std::isdigit(uint8_t(ch)) && k + 1 < n && std::isalpha(uint8_t(out[k + 1])) && m < kTextLen) t[m++] = ' ';
+        if ((std::isdigit(uint8_t(ch)) || uint8_t(ch) == 0x9E) && k + 1 < n && std::isalpha(uint8_t(out[k + 1])) && m < kTextLen)
+            t[m++] = ' ';
     }
     std::memcpy(out, t, size_t(m));
     out[m] = 0;
@@ -516,7 +531,51 @@ public:
                       s.routing, unit_->rate_hz());
         o.panel = b;
         if (failed_.load()) o.status = std::string("The DSP emulation stopped: ") + fail_msg_.data();
+        o.choices = choices();
         return o;
+    }
+
+    // what the editor offers (Readouts::choices): the memories and combis by name; each setting's
+    // range cut to the running algorithm's maximum; the named settings as lists. Made again only
+    // when something in it changes.
+    std::shared_ptr<const std::vector<kit::Readouts::Choice>> choices() const {
+        uint64_t sig = 1469598103934665603ull;
+        auto mix = [&](uint64_t x) { sig = (sig ^ x) * 1099511628211ull; };
+        for (int e = 0; e < 2; e++) {
+            for (int k = 0; k < kNamed; k++) mix(name_gen_[e][size_t(k)].load(std::memory_order_acquire));
+            for (size_t i = 0; i < size_t(NumSettings); i++) mix(uint64_t(top_pub_[e][i].load(std::memory_order_relaxed) + 2));
+        }
+        if (choices_ && sig == choices_sig_) return choices_;
+        auto c = std::make_shared<std::vector<kit::Readouts::Choice>>(size_t(NumAll));
+        bool whole = true;
+        for (int n = 1; n <= 200; n++) {
+            const std::string name = std::to_string(n) + " " + names_[0][size_t(n)];
+            (*c)[ProgA].names.push_back(name);
+            (*c)[ProgB].names.push_back(name);
+        }
+        (*c)[Combi].names.push_back("none");
+        for (int n = 1; n <= 200; n++)
+            (*c)[Combi].names.push_back(std::to_string(n) + " " + (names_[1][size_t(n)].empty() ? std::string("(empty)") : names_[1][size_t(n)]));
+        for (int e = 0; e < 2; e++) {
+            for (size_t i = 0; i < size_t(NumSettings); i++) (*c)[pidx(e, i)].top = top_pub_[e][i].load(std::memory_order_relaxed);
+            for (int k = 0; k < kNamed; k++) {
+                const uint32_t g = name_gen_[e][size_t(k)].load(std::memory_order_acquire);
+                const int count = name_count_[e][size_t(k)].load(std::memory_order_relaxed);
+                if (g & 1) whole = false;
+                if ((g & 1) || count <= 0) continue;
+                std::vector<std::string> list(static_cast<size_t>(count));
+                bool ok = true;
+                for (int v = 0; v < count && ok; v++) ok = get_text(name_text_[e][size_t(k)][size_t(v)], v, list[size_t(v)]);
+                if (!ok || name_gen_[e][size_t(k)].load(std::memory_order_acquire) != g) {
+                    whole = false;
+                    continue;
+                }
+                (*c)[pidx(e, size_t(setting_index(kNamedNrpn[k])))].names = std::move(list);
+            }
+        }
+        choices_ = std::move(c);
+        choices_sig_ = whole ? sig : 0;   // a list still being made: look again next time
+        return choices_;
     }
 
     // Each engine's memory and its settings as the firmware holds them, so a session reopens with the
@@ -646,6 +705,16 @@ private:
                         }
                     }
                 }
+                for (size_t i = 0; i < size_t(NumSettings); i++)
+                    top_pub_[e][i].store(slot[i] < 0 ? int16_t(-1) : slot_max_[e][i], std::memory_order_relaxed);
+                for (int k = 0; k < kNamed; k++) {   // the names are made again for this algorithm
+                    auto& gen = name_gen_[e][size_t(k)];
+                    if (!(gen.load(std::memory_order_relaxed) & 1)) gen.fetch_add(1, std::memory_order_acq_rel);
+                    name_count_[e][size_t(k)].store(0, std::memory_order_relaxed);
+                    const int i = setting_index(kNamedNrpn[k]);
+                    name_next_[e][size_t(k)] = i >= 0 && slot[size_t(i)] >= 0 ? 0 : -1;
+                    if (name_next_[e][size_t(k)] < 0) gen.fetch_add(1, std::memory_order_release);
+                }
             }
             for (size_t i = 0; i < size_t(NumSettings); i++)
                 fw_[e][i] = slot[i] < 0 ? int16_t(-1)
@@ -762,6 +831,24 @@ private:
                 }
                 put_text(text_[e][i], f, b);
                 fmt_val_[e][i] = int16_t(f);
+            }
+            for (int k = 0; k < kNamed && budget > 0; k++) {   // the named settings' lists, one name per text
+                int& v = name_next_[e][size_t(k)];
+                if (v < 0) continue;
+                const size_t i = size_t(setting_index(kNamedNrpn[k]));
+                const int top = std::min(int(slot_max_[e][i]), kMaxNames - 1);
+                char b[kTextLen + 1];
+                budget--;
+                if (!format(e, i, v, b)) {
+                    if (!vverb_settled()) return;
+                    std::snprintf(b, sizeof b, "%d", v);
+                }
+                put_text(name_text_[e][size_t(k)][size_t(v)], v, b);
+                if (++v > top) {
+                    name_count_[e][size_t(k)].store(top + 1, std::memory_order_relaxed);
+                    name_gen_[e][size_t(k)].fetch_add(1, std::memory_order_release);
+                    v = -1;
+                }
             }
         }
         if (budget <= 0 || now < next_refresh_ms_) return;
@@ -974,6 +1061,15 @@ private:
     double again_at_[2] = {0, 0}, next_refresh_ms_ = 0;
     int refresh_ = 0;
     std::array<std::array<Text, NumSettings>, 2> text_{};
+    // the named settings' lists (kNamedNrpn) for the running algorithm: made by the unit owner, a
+    // generation odd while being made; and each setting's maximum in the running algorithm (-1: none)
+    std::array<std::array<int, kNamed>, 2> name_next_{};
+    std::array<std::array<std::atomic<uint32_t>, kNamed>, 2> name_gen_{};
+    std::array<std::array<std::atomic<int>, kNamed>, 2> name_count_{};
+    std::array<std::array<std::array<Text, kMaxNames>, kNamed>, 2> name_text_{};
+    std::array<std::array<std::atomic<int16_t>, NumSettings>, 2> top_pub_{};
+    mutable uint64_t choices_sig_ = 0;   // readouts(): what the list below was made from
+    mutable std::shared_ptr<const std::vector<kit::Readouts::Choice>> choices_;
     template <int N = NumSettings>
     static std::array<int16_t, N> filled(int16_t v) {
         std::array<int16_t, N> a;

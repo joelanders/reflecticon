@@ -60,8 +60,16 @@ private:
         int group = -1;   // index in groups_, or -1: the shared controls under the boxes
         int pos = 0;      // order in its box (Param::group_pos)
         bool hidden = false;   // Info::hide_unused: the readout says it does nothing now
+        // Readouts::choices: the machine's names for the values, a list in place of the slider while
+        // it gives them; and the slider's range cut to what does anything now
+        std::unique_ptr<juce::ComboBox> named;
+        std::vector<std::string> namesShown;
+        bool useNamed = false;
+        int topShown = -1;
+        juce::NormalisableRange<double> fullRange;
         juce::Component* control() const {
-            return slider ? (juce::Component*)slider.get()
+            return useNamed && named ? (juce::Component*)named.get()
+                   : slider ? (juce::Component*)slider.get()
                    : combo ? (juce::Component*)combo.get()
                    : push  ? (juce::Component*)push.get()
                            : toggle.get();

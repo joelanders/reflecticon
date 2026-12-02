@@ -667,6 +667,23 @@ int main(int argc, char** argv) {
               "readouts are the display's text, from the firmware's own drawing code: DECAY '" + r.param[size_t(decay)] +
                   "', HI FREQ '" + r.param[size_t(param_index(t, "hiFreq"))] + "', ER TYPE '" +
                   r.param[size_t(param_index(t, "erType"))] + "', DRY '" + r.param[size_t(param_index(t, "dry"))] + "'");
+        {   // what the editor offers (Readouts::choices)
+            auto names = [&](const char* id) {
+                std::string j;
+                if (r.choices)
+                    for (auto& n : (*r.choices)[size_t(param_index(t, id))].names) j += (j.empty() ? "" : "|") + n;
+                return j;
+            };
+            auto top = [&](const char* id) { return r.choices ? (*r.choices)[size_t(param_index(t, id))].top : -9; };
+            const std::string er = names("erType"), mat = names("material"), mod = names("modType");
+            check(er == "AUDITO|CATHED|CONCER|HALLWY|HANGAR|CHAMBE|STADIU|STAGE" && std::count(mat.begin(), mat.end(), '|') == 11 &&
+                      mod == "LINEAR|RAND" && names("decay").empty() && top("predelay") == 150 && top("erDelay") == 150 &&
+                      top("density") == -1 && r.choices && (*r.choices)[ProgA].names.size() == 200 &&
+                      (*r.choices)[ProgA].names[0] == "1 V-VERB" && (*r.choices)[Combi].names[0] == "none",
+                  "the editor's lists, from the drawing code up to each slot's own maximum: ER TYPE " + er + "; MATERIAL " + mat +
+                      "; MOD TYPE " + mod + "; PRE-DELAY and ER DELAY to " + std::to_string(top("predelay")) + "/" +
+                      std::to_string(top("erDelay")) + " (the parameter's 200); the memories by name");
+        }
         const std::string b0 = fw_str(t, *mm, bdecay);
         auto p = mm->panel();
         check(p.adopt.size() == t.info.params.size() && p.adopt[size_t(decay)] == 84.0f && std::isnan(p.adopt[size_t(density)]),
@@ -683,6 +700,18 @@ int main(int argc, char** argv) {
         play(0.3);
         check(fw_str(t, *mm, decay) == "40" && mm->panel().adopt.empty(),
               "the host sets DECAY 40: the firmware holds 40 (NRPN 16 on engine A's channel), and does not offer it back");
+        {
+            const size_t dry = size_t(param_index(t, "dry"));
+            const float was = v[dry];
+            v[dry] = 0;
+            mm->set_params(v);
+            play(0.5);
+            const std::string d = mm->readouts().param[dry];
+            check(d == "-\xE2\x88\x9E dB", "DRY 0 reads '" + d + "' (the display's 10 11 glyph after the minus)");
+            v[dry] = was;
+            mm->set_params(v);
+            play(0.5);
+        }
         v[size_t(predelay)] = 200;
         mm->set_params(v);
         play(0.5);
@@ -745,6 +774,20 @@ int main(int argc, char** argv) {
                   std::to_string(st.size()) + " chars)");
         check(allocs == 0, "the audio thread allocated nothing for the settings (" + std::to_string(allocs) + ")");
         check(mm->readouts().status.empty(), "the DSP kept running");
+        {   // another algorithm's lists: XOVER DELAY (memory 10)
+            auto v2 = v;
+            v2[ProgA] = 10;
+            m2->set_params(v2);
+            for (int k = 0; k < int(2.5 * 48000 / 512); k++) m2->process(zi, ol.data(), orr.data(), 512);
+            const auto r2 = m2->readouts();
+            std::string lo, er;
+            if (r2.choices) {
+                for (auto& n : (*r2.choices)[size_t(param_index(t, "xoLoType"))].names) lo += (lo.empty() ? "" : "|") + n;
+                er = std::to_string((*r2.choices)[size_t(param_index(t, "erType"))].names.size());
+            }
+            check(r2.param[ProgA].rfind("10 ", 0) == 0 && lo == "6 dB|12 dB|18 dB" && er == "0",
+                  "memory 10 (" + r2.param[ProgA] + "): X-OVER LOW TYPE lists " + lo + "; ER TYPE, not in it, lists " + er);
+        }
 
         // heard: DECAY 10 against 100 on memory 1 (set before audio): 1 s of noise, then the tail
         // from 0.5 to 2.5 s after the input stops

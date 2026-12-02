@@ -54,6 +54,11 @@ Optional parts of `kit::Machine`, each with what goes wrong if it is left out:
   page's prefix behind that page's button, with the prefix left off. With no machine running
   (no ROMs yet) nothing says what is used, so `hide_unused` hides the paged groups and the page
   buttons. Left out, every parameter shows.
+- `Readouts::choices`: per parameter, what the editor offers now, where the machine knows better
+  than the fixed range: `names` (a name per value from the parameter's minimum) turns a slider into
+  a list of them, and `top` cuts the slider to the values that do anything now. The host parameter
+  stays a stepped number. Return the same pointer while nothing in it changes (readouts are copied
+  for the editor many times a second); the editor refills a list only when its names differ.
 - `adopt_through_params()`: return true if panel keys only ask for a setting and the machine takes
   it in `set_params()` (use `kit::PanelSettings` in `core/panel.hpp` for those). A machine whose
   firmware takes the keys itself leaves it false. Wrong either way and a key changes the host's

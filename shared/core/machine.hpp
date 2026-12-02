@@ -80,6 +80,14 @@ struct Readouts {
     std::vector<std::string> param;
     std::string panel;    // the front panel's display as text, or "" (for tests and logs; the editor does not show it)
     std::string status;   // a line for the user (program, warnings), or ""
+    // Optional, per parameter in table order: what the editor offers for it now, where the machine
+    // knows better than the parameter's fixed range (a firmware whose settings change with its
+    // program). The same pointer while nothing in it changes, so the editor rebuilds only then.
+    struct Choice {
+        int top = -1;                     // the highest plain value that does anything now; -1: the parameter's max
+        std::vector<std::string> names;   // a name for each plain value from the parameter's min: shown as a list
+    };
+    std::shared_ptr<const std::vector<Choice>> choices;
 };
 
 class Machine {

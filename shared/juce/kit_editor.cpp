@@ -77,6 +77,19 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
         } else {
             r->slider = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::NoTextBox);
             r->sa = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(proc_.params, prm.id, *r->slider);
+            r->fullRange = r->slider->getNormalisableRange();
+            r->named = std::make_unique<juce::ComboBox>();
+            r->named->setTooltip(prm.help);
+            r->named->onChange = [this, cb = r->named.get(), id = prm.id, lo = prm.min] {
+                auto* p = dynamic_cast<juce::RangedAudioParameter*>(proc_.params.getParameter(id));
+                if (!p || cb->getSelectedId() <= 0) return;
+                const float v = p->convertTo0to1(lo + float(cb->getSelectedId() - 1));
+                if (std::abs(v - p->getValue()) < 1e-6f) return;
+                p->beginChangeGesture();
+                p->setValueNotifyingHost(v);
+                p->endChangeGesture();
+            };
+            addChildComponent(*r->named);
         }
         addAndMakeVisible(r->control());
         if (prm.tempo_sync) {
@@ -201,6 +214,7 @@ void Editor::showRows() {
         r->name.setVisible(show);
         r->readout.setVisible(show);
         r->control()->setVisible(show);
+        if (r->named) (r->useNamed ? (juce::Component*)r->slider.get() : r->named.get())->setVisible(false);
         if (r->sync) r->sync->setVisible(show && !proc_.hardwareMode());
     }
     for (auto& b : pageButtons_) b->setVisible(!proc_.hardwareMode() && pagesShown());
@@ -450,10 +464,36 @@ void Editor::timerCallback() {
         } else if (auto* prm = proc_.params.getParameter(id)) {
             text = prm->getCurrentValueAsText();
         }
+        if (row.named && i < info.params.size()) {   // the machine's names and live range (Readouts::choices)
+            const Readouts::Choice* ch = have && r.choices && i < r.choices->size() ? &(*r.choices)[i] : nullptr;
+            const bool want = ch && !ch->names.empty();
+            if (want && row.namesShown != ch->names) {
+                row.named->clear(juce::dontSendNotification);
+                for (size_t k = 0; k < ch->names.size(); k++) row.named->addItem(juce::String::fromUTF8(ch->names[k].c_str()), int(k) + 1);
+                row.namesShown = ch->names;
+            }
+            if (want != row.useNamed) row.useNamed = want, relayout = true;
+            if (want && !row.named->isPopupActive()) {
+                auto* p = dynamic_cast<juce::RangedAudioParameter*>(proc_.params.getParameter(id));
+                const float plain = p ? p->convertFrom0to1(p->getValue()) : info.params[i].min;
+                const int sel = int(std::lround(plain - info.params[i].min)) + 1;
+                row.named->setSelectedId(sel >= 1 && sel <= int(ch->names.size()) ? sel : 0, juce::dontSendNotification);
+            }
+            const int top = ch ? ch->top : -1;
+            if (top != row.topShown) {
+                row.topShown = top;
+                auto range = row.fullRange;
+                if (top > range.start && top < range.end) range.end = top;
+                const double v = row.slider->getValue();
+                row.slider->setNormalisableRange(range);
+                row.slider->setValue(v, juce::dontSendNotification);
+            }
+        }
         const int sc = row.sync ? proc_.syncChoice(i) : 0;
         if (sc > 0 && used) text = Processor::syncChoices()[sc] + juce::String(juce::CharPointer_UTF8(" \xc2\xb7 ")) + text;
         // a dropdown's readout that only says what the dropdown says ("Room 3", "1 AMBIENCE") is left blank
-        if (used && row.combo && row.combo->getText().isNotEmpty() && text.endsWith(row.combo->getText())) text = {};
+        auto* list = row.useNamed ? row.named.get() : row.combo.get();
+        if (used && list && list->getText().isNotEmpty() && text.endsWith(list->getText())) text = {};
         row.readout.setText(used ? text : juce::String(juce::CharPointer_UTF8("\xe2\x80\x94")), juce::dontSendNotification);
         row.name.setAlpha(used ? 1.0f : 0.4f);
         row.control()->setAlpha(used && sc == 0 ? 1.0f : 0.4f);   // the tempo sets it
