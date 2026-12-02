@@ -54,6 +54,13 @@ public:
 		                           // page of fields without names of their own (e.g. four levels under one
 		                           // title): "<the first field's name> <place on the page>: <value>"
 		char lcd[33] = {};         // the whole page as the LCD shows it
+		// the same page in parts (parts() below):
+		char own[33] = {};         // the field's own name: what its name string prints, less the unit of the
+		                           // value before it and a trailing '=' or ':' ("Decay", "Ref1 Time", "Level")
+		char reading[33] = {};     // its value with the unit printed after it ("0.75 sec", "4ms", "+01dB")
+		char title[33] = {};       // the page's lines no value is on ("Room" over "Decay=0.75 sec"), or ""
+		int follows = -1;          // the place on the page of the field whose value this one's goes straight on
+		                           // from, or -1 ("Time=   0." + "00" + " ms": the fine part of a delay time)
 	};
 
 	struct Unit {
@@ -93,6 +100,64 @@ public:
 			if (rec >= 0x8000 && uint16_t(base + rd16(uint16_t(rec + 4))) == addr) return f;
 		}
 		return -1;
+	}
+
+	static constexpr int kAlgorithms = 62;   // the OS's algorithm table ($CECB [V $8CAE])
+
+	// Point unit u of the RAM copy at algorithm a, as the OS sets a unit up for it ($96F3): the field list and
+	// last field number from the algorithm's descriptor ($CECB + 2a: +4 the list, +6 the last field), the
+	// algorithm number at the unit's base, and (least) every field's value at its least. For reading any
+	// algorithm's fields without loading it (a catalog), or a unit's values written in from a record
+	// (catalog.h predict_*, least = false); the copy then no longer stands for the machine until the next
+	// load(). False if a is not an algorithm or the unit has no struct.
+	bool set_algorithm(int u, int a, bool least = true) {
+		if (u < 0 || u > 3 || a < 0 || a >= kAlgorithms) return false;
+		const uint16_t d = rd16(uint16_t(0xcecb + 2 * a));
+		const uint16_t list = rd16(uint16_t(d + 4));
+		const int last = rd(uint16_t(d + 6));
+		if (d < 0x8000 || list < 0x8000 || last >= 64) return false;
+		const uint16_t s = ustruct(u);
+		const uint16_t base = rd16(uint16_t(s + 0x1e));
+		if (base < 0x4000) return false;
+		wr16(uint16_t(s + 0x09), list);
+		wr(uint16_t(s + 0x0b), uint8_t(last));
+		wr(uint16_t(s + 0x11), 1);
+		wr(base, uint8_t(a));
+		for (int f = 1; f <= last && least; f++) {
+			const uint16_t rec = rd16(uint16_t(list + 2 * f));
+			if (rec < 0x8000) continue;
+			Field o;
+			o.type = rd(uint16_t(rec + 1)) & 0xbf;
+			range(rec, &o);
+			const uint16_t at = uint16_t(base + rd16(uint16_t(rec + 4)));
+			const int v = o.max >= o.min ? o.min : 0;
+			if (o.type == 0x06 || o.type == 0x12) wr16(at, uint16_t(v));
+			else wr(at, uint8_t(v));
+		}
+		return true;
+	}
+	// Set field f of unit u to v in the RAM copy (as a SysEx parameter change would store it; no range check).
+	bool set_value(int u, int f, int v) {
+		const Unit un = unit(u);
+		if (!un.ok || f < 0 || f > un.last) return false;
+		const uint16_t s = ustruct(u);
+		const uint16_t rec = rd16(uint16_t(rd16(uint16_t(s + 0x09)) + 2 * f));
+		if (rec < 0x8000) return false;
+		const int t = rd(uint16_t(rec + 1)) & 0xbf;
+		const uint16_t at = uint16_t(rd16(uint16_t(s + 0x1e)) + rd16(uint16_t(rec + 4)));
+		if (t == 0x06 || t == 0x12) wr16(at, uint16_t(v));
+		else wr(at, uint8_t(v));
+		return true;
+	}
+	// The algorithm's name as the OS lists it ($CF4A: a width, a count, then the names), or "".
+	void algorithm_name(int a, char out[17]) const {
+		out[0] = 0;
+		const int width = rd(0xcf49), count = rd(0xcf4a);
+		if (a < 0 || a >= count || width <= 0 || width > 16) return;
+		int n = 0;
+		for (int i = 0; i < width; i++) out[n++] = char(rd(uint16_t(0xcf4b + a * width + i)));
+		while (n > 0 && out[n - 1] == ' ') n--;
+		out[n] = 0;
 	}
 
 	// Field f of unit u: its record, its value now, and the OS's drawing of its page.
@@ -139,6 +204,7 @@ public:
 		} else {
 			shown_text(o.on_page, o.shown);
 		}
+		o.follows = parts(o.on_page, o.own, o.reading, o.title);
 		std::memcpy(o.lcd, panel_.lcd, 32);
 		o.lcd[32] = 0;
 		o.ok = true;
@@ -323,39 +389,122 @@ private:
 	//     "Room Detune" over "Rate=18 Depth=06");
 	//   - and the unit: characters another field's name prints right after a value, with no space ("Hz",
 	//     "ms", "dB" in "Gain=+01dB  Q=08"), go with that value rather than with their own field.
-	void shown_text(int k, char *out) const {
-		Cell cells[32];
-		layout(cells);
+	// the cells' roles: unit_of[i] = the field whose value cell i is the unit of (-1 none); returns the lines
+	// (bit 0 the top) that some field's value is on
+	int roles(const Cell cells[32], int unit_of[32]) const {
 		int vlines[7] = {}, last[7];   // per field: bit L = some of its value is on line L; its last value cell
 		for (int j = 0; j < 7; j++) last[j] = -1;
 		for (int i = 0; i < 32; i++)
 			if (cells[i].owner >= 0 && cells[i].value && cells[i].c != ' ') vlines[cells[i].owner] |= 1 << (i / 16), last[cells[i].owner] = i;
-		const int any = vlines[0] | vlines[1] | vlines[2] | vlines[3] | vlines[4] | vlines[5] | vlines[6];
-		int unit_of[32];   // the field whose value this cell is the unit of, or -1
 		for (int i = 0; i < 32; i++) unit_of[i] = -1;
 		for (int j = 0; j < 7; j++) {
 			if (last[j] < 0) continue;
-			for (int i = last[j] + 1; i < (last[j] / 16 + 1) * 16; i++) {
+			const int end = (last[j] / 16 + 1) * 16;
+			for (int i = last[j] + 1; i < end; i++) {
 				const Cell &c = cells[i];
 				if (c.c == ' ' || c.owner < 0 || c.owner == j || c.value) break;
 				unit_of[i] = j;
 			}
+			// or a unit after one space, at the front of another field's name ("Slapback   0 ms Level=00")
+			int i = last[j] + 1;
+			if (i + 1 < end && unit_of[i] < 0 && cells[i].c == ' ' && cells[i + 1].c != ' ') {
+				const int from = i + 1, owner = cells[from].owner;
+				int to = from;
+				while (to < end && cells[to].c != ' ' && cells[to].owner == owner && !cells[to].value) to++;
+				char word[8] = {};
+				for (int k = from; k < to && k - from < 7; k++) word[k - from] = cells[k].c;
+				static const char *const kUnits[] = {"ms", "s", "sec", "us", "Hz", "KHz", "kHz", "dB", "db", "%", "bpm"};
+				bool unit = owner >= 0 && owner != j && to - from < 7 && (to == end || cells[to].c == ' ');
+				if (unit) {
+					unit = false;
+					for (const char *u : kUnits) unit = unit || !std::strcmp(word, u);
+				}
+				if (unit)
+					for (int k = from; k < to; k++) unit_of[k] = j;
+			}
 		}
-		bool take[32] = {};
-		for (int i = 0; i < 32; i++)
-			take[i] = !(any >> (i / 16) & 1) || (cells[i].owner == k && unit_of[i] < 0) || unit_of[i] == k;
+		return vlines[0] | vlines[1] | vlines[2] | vlines[3] | vlines[4] | vlines[5] | vlines[6];
+	}
+	// the cells marked in take[], in display order, runs of spaces as one
+	static void gather(const Cell cells[32], const bool take[32], char *out, int most) {
 		int n = 0;
 		bool space = false;
-		for (int i = 0; i < 32 && n < 46; i++) {
+		for (int i = 0; i < 32 && n < most; i++) {
 			if (!take[i]) { if (n) space = true; continue; }
 			const char c = cells[i].c;
 			if (i == 16 && n) space = true;
 			if (c == ' ') { if (n) space = true; continue; }
-			if (space) out[n++] = ' ';
+			if (space && n < most - 1) out[n++] = ' ';
 			space = false;
 			out[n++] = c;
 		}
 		out[n] = 0;
+	}
+	void shown_text(int k, char *out) const {
+		Cell cells[32];
+		layout(cells);
+		int unit_of[32];
+		const int any = roles(cells, unit_of);
+		bool take[32] = {};
+		for (int i = 0; i < 32; i++)
+			take[i] = !(any >> (i / 16) & 1) || (cells[i].owner == k && unit_of[i] < 0) || unit_of[i] == k;
+		gather(cells, take, out, 46);
+	}
+	// The field at place k in parts:
+	//   own      its own name: its name string's characters on the lines values are on, less the unit of the
+	//            value before it and its own unit, and a trailing '=' or ':';
+	//   reading  its value (less the '=' the printer puts first) with its unit: another field's name printed
+	//            right after it ("0" + "ms" in "Time=   0msLevel=00"), or what its own name string prints after
+	//            it on the same line (" sec" in "Decay=0.70 sec", "%" in "Min=00%");
+	//            (and what its name string prints between an '=' and the value: "1:" in "Ratio=1:  1");
+	//   title    the page's lines no value is on ("Hall" over "Decay=0.70 sec").
+	// Returns the place of the field whose value this one's goes straight on from, or -1.
+	int parts(int k, char *own, char *reading, char *title) const {
+		Cell cells[32];
+		layout(cells);
+		int unit_of[32];
+		const int any = roles(cells, unit_of);
+		int first = -1, last = -1;
+		for (int i = 0; i < 32; i++)
+			if (cells[i].owner == k && cells[i].value) {
+				if (first < 0) first = i;
+				if (cells[i].c != ' ') last = i;
+			}
+		bool suffix[32] = {};   // its own name's characters after its value, on that line, up to another field's
+		if (last >= 0)
+			for (int i = last + 1; i < (last / 16 + 1) * 16 && (cells[i].owner < 0 || cells[i].owner == k); i++)
+				suffix[i] = cells[i].owner == k && !cells[i].value;
+		bool prefix[32] = {};   // its own name's characters between an '=' and its value
+		if (first > 0) {
+			int i = first - 1;
+			while (i >= (first / 16) * 16 && cells[i].owner == k && !cells[i].value && cells[i].c != ' ' && cells[i].c != '=') i--;
+			if (i >= 0 && i < first - 1 && cells[i].owner == k && !cells[i].value && cells[i].c == '=')
+				for (int j = i + 1; j < first; j++) prefix[j] = true;
+		}
+		bool take[32];
+		for (int i = 0; i < 32; i++)
+			take[i] = (any >> (i / 16) & 1) && cells[i].owner == k && !cells[i].value && unit_of[i] < 0 && !suffix[i] && !prefix[i];
+		gather(cells, take, own, 32);
+		for (int n = int(std::strlen(own)); n > 0 && (own[n - 1] == '=' || own[n - 1] == ':' || own[n - 1] == ' ');) own[--n] = 0;
+		char front[33];
+		gather(cells, prefix, front, 32);
+		for (int i = 0; i < 32; i++) take[i] = (cells[i].owner == k && cells[i].value) || unit_of[i] == k || suffix[i];
+		char val[33];
+		gather(cells, take, val, 32);
+		int lead = 0;
+		while (val[lead] == '=' || val[lead] == ' ') lead++;
+		std::snprintf(reading, 33, "%s%s", front, val + lead);
+		for (int i = 0; i < 32; i++) take[i] = !(any >> (i / 16) & 1);
+		gather(cells, take, title, 32);
+		int shown = first;   // its first character on show: does it touch another field's value?
+		while (shown >= 0 && shown < 32 && cells[shown].owner == k && cells[shown].value && cells[shown].c == ' ') shown++;
+		// (that field's value or what goes with it: the '.' in "   0." + "00", which this field's name prints)
+		if (shown <= 0 || shown >= 32 || cells[shown].owner != k) return -1;
+		if (unit_of[shown - 1] >= 0 && unit_of[shown - 1] != k) return unit_of[shown - 1];   // its '.' printed by this one
+		const Cell &t = cells[shown - 1];
+		const bool touches = t.owner >= 0 && t.owner != k && t.c != ' ' &&
+		                     (t.value || (shown >= 2 && cells[shown - 2].owner == t.owner && cells[shown - 2].value && cells[shown - 2].c != ' '));
+		return touches ? t.owner : -1;
 	}
 	static constexpr uint16_t kSentinel = 0xfff0;
 	static constexpr long kMaxSteps = 200000;

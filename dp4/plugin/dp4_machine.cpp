@@ -2,6 +2,7 @@
 #include "dp4_panel.hpp"
 #include "../core/analog_stage.hpp"
 #include "../core/engine.hpp"
+#include "../core/catalog.h"
 #include "../core/pagereader.h"
 #include <algorithm>
 #include <atomic>
@@ -88,7 +89,18 @@ public:
             return false;
         }
         reader_ = std::make_unique<dp4::PageReader>(os_.data(), data_.data());
+        side_ = std::make_unique<dp4::PageReader>(os_.data(), data_.data());
         ram_.assign(size_t(dp4::Engine::kBattery), 0);
+        pred_.assign(size_t(dp4::Engine::kBattery), 0);
+        // every algorithm's fields, named, from the OS's tables in the user's ROMs (about 20 ms): a program
+        // change is named at once, without waiting for the unit to load it
+        engine_.ram(ram_.data(), &snap_);
+        catalog_ = std::make_unique<dp4::Catalog>();
+        if (!catalog_->build(*side_, ram_.data())) {
+            *err = "the OS's algorithm tables could not be read (not the DP/4 1.15 ROMs?)";
+            return false;
+        }
+        snap_ = dp4::Loaded();
         offer_vec_.assign(NumParams, std::nanf(""));
         for (auto& row : offered_raw_)
             for (int& x : row) x = kNone;
@@ -134,6 +146,7 @@ public:
         for (int u = 0; u < 4; u++) t.preset[u] = std::clamp(int(std::lround(v[PresetA + u])), -1, 99);
         const bool reload = t != target_;
         target_ = t;
+        if (reload) target_gen_++;
         engine_.set_target(t);
         engine_.set_io(std::lround(v[Inputs34]) == 1, dp4::Outs(std::clamp(int(std::lround(v[Outputs])), 0, 2)));
         engine_.set_gains(level_gain(v[Input]), level_gain(v[Output]));
@@ -172,7 +185,11 @@ public:
         for (int u = 0; u < 4; u++) {
             std::string& r = o.param[size_t(PresetA + u)];
             const int v = have ? p.preset[u] : target_.preset[u];
-            if (have && !(p.units >> u & 1)) r = "not in this configuration";
+            if (have && !(p.units >> u & 1)) {   // joined to the nearest separate unit before it (its 2U/4U preset)
+                int k = u - 1;
+                while (k > 0 && !(p.units >> k & 1)) k--;
+                r = std::string("part of ") + char('A' + std::max(k, 0));
+            }
             else if (v == -2) r = "set on the panel";
             else if (v < 0) r = "the configuration's";
             else {
@@ -192,14 +209,23 @@ public:
         };
         o.param[Input] = db(in_db_);
         o.param[Output] = db(out_db_);
-        // the units' bypass and parameters, as the latest RAM copy holds them
+        // the units' bypass, as the latest RAM copy holds it: nothing beside the box while the unit is on (only
+        // spaces: in use), and what a bypass does while it is bypassed; the mode's box says it all
+        o.label.assign(NumParams, "");
         for (int u = 0; u < 4; u++) {
             if (!(snap_.units >> u & 1)) continue;
-            o.param[size_t(BypassA + u)] = !bypassed_[u] ? "on" : mode_[u] ? "killed" : "bypassed (dry)";
-            if (mode_field_[u] >= 0) o.param[size_t(ModeA + u)] = mode_[u] ? "kill" : "bypass (dry)";
-            for (int k = 0; k < kSlots; k++)
-                if (slot_[u][k].ok) o.param[size_t(slot_param(u, k))] = slot_[u][k].shown;
+            o.param[size_t(BypassA + u)] = !bypassed_[u] ? " " : mode_[u] ? "silent" : "dry";
+            if (mode_field_[u] >= 0) o.param[size_t(ModeA + u)] = " ";
         }
+        // the parameters: named from the catalog for the unit's algorithm, the value as the unit's page prints
+        // it; from the latest RAM copy, or, while a load is on its way, from what it will load (predict())
+        for (int u = 0; u < 4; u++)
+            for (int k = 0; k < kSlots; k++) {
+                const Slot& s = slot_[u][k];
+                if (!s.ok) continue;
+                o.param[size_t(slot_param(u, k))] = s.reading;
+                o.label[size_t(slot_param(u, k))] = s.label;
+            }
         if (p.busy) o.status = "loading...";
         else if (p.ignored >= 0)
             o.status = "the unit did not take program change " + std::to_string(p.ignored % 128) + " on channel " +
@@ -281,7 +307,7 @@ private:
     struct Slot {
         bool ok = false, settable = false, wide = false;
         int min = 0, max = 0, value = 0;
-        std::string shown;
+        std::string label, reading;   // the catalog's name for the field, its value with its unit
         float norm(int raw) const { return max > min ? float(raw - min) / float(max - min) : 0.0f; }
         int raw(float x) const { return min + int(std::lround(std::clamp(x, 0.0f, 1.0f) * float(max - min))); }
     };
@@ -289,13 +315,77 @@ private:
     // ---- control thread: the latest RAM copy, read into the slots ----
     // The offers are worked out on every call, not only with a new copy: a copy taken while the driver was
     // still finishing a load offers nothing, and the next copy is half a second of machine time away.
+    // The slots follow the latest copy while the driver is not loading; while it is (or a target is on its way
+    // to it), they show what the load will bring, from the records (predict()), so a program change is named
+    // and read at once.
     void refresh() const {
         if (!reader_) return;
         const dp4::Shown p = engine_.panel();
-        if (engine_.ram_serial() != snap_.serial) read_copy(p);
+        if (engine_.ram_serial() != snap_.serial) read_copy();
+        if (p.busy) {
+            if (predicted_gen_ != target_gen_) predict();
+        } else if (slots_serial_ != snap_.serial) {
+            fill_slots(*reader_, snap_.units);
+            slots_serial_ = snap_.serial;
+            if (!p.editing)   // the OS holds what was sent: start again from what it holds
+                for (int u = 0; u < 4; u++)
+                    for (int k = 0; k < kSlots; k++) posted_raw_[u][k] = slot_[u][k].value;
+        }
         offer(p);
     }
-    void read_copy(const dp4::Shown& p) const {
+    // the slots from a RAM image pr has loaded, for the units in `units`
+    void fill_slots(dp4::PageReader& pr, int units) const {
+        for (int u = 0; u < 4; u++) {
+            const auto un = pr.unit(u);
+            const dp4::Catalog::Algorithm* al = (units >> u & 1) && un.ok ? catalog_->algorithm(un.algorithm) : nullptr;
+            for (int k = 0; k < kSlots; k++) {
+                Slot& s = slot_[u][k];
+                s = Slot();
+                dp4::PageReader::Field f;
+                if (!al || k + 1 > un.last || k + 1 > al->last || !pr.field(u, k + 1, &f)) continue;
+                s.ok = true;
+                s.settable = !f.read_only && f.max > f.min;
+                s.wide = f.wide;
+                s.min = f.min, s.max = f.max, s.value = f.value;
+                s.label = al->field[k + 1].label;
+                // the only read-only fields (all 300 presets) are the expanders' and gates' GainChange: a meter of
+                // the gain reduction now (DP/4+ manual, Section 2), which the RAM copy does not follow
+                s.reading = f.read_only ? std::string("(meter)") : std::string(f.reading);
+                if (s.reading.empty()) s.reading = " ";
+            }
+        }
+    }
+    // What the driver's load will leave in the units: the target's configuration and presets written over a
+    // copy of the RAM as the OS's load writes them (catalog.h, checked against the OS by pagecheck). A unit
+    // whose configuration and preset stay keeps what the copy holds (its edits).
+    void predict() const {
+        predicted_gen_ = target_gen_;
+        slots_serial_ = 0;   // the copy's slots again once the load is done
+        if (snap_.config < 0) return;
+        pred_ = ram_;
+        // as the driver goes (Engine::next_step): the configuration first, when it is new or a unit goes back
+        // to the configuration's own preset (which reloads it, every unit), then the presets that differ
+        const dp4::Target& t = target_;
+        const int arrangement = t.config == snap_.config
+                                    ? snap_.arrangement
+                                    : dp4::Catalog::config_arrangement(ram_.data(), data_.data(), t.config);
+        const int units = dp4::Catalog::units_of(arrangement);
+        bool reload = t.config != snap_.config;
+        for (int u = 0; u < 4; u++)
+            reload = reload || ((units >> u & 1) && t.preset[u] < 0 && snap_.preset[u] != -1);
+        if (reload && !dp4::Catalog::predict_config(pred_.data(), data_.data(), t.config)) return;
+        for (int u = 0; u < 4; u++) {
+            dp4::PresetKind k;
+            if (!(units >> u & 1) || !preset_kind(arrangement, u, &k) || t.preset[u] < 0) continue;
+            if (reload || t.preset[u] != snap_.preset[u])
+                dp4::Catalog::predict_preset(pred_.data(), data_.data(), u, k, t.preset[u]);
+        }
+        side_->load(pred_.data());
+        for (int u = 0; u < 4; u++)
+            if (units >> u & 1) side_->set_algorithm(u, dp4::Catalog::area_algorithm(pred_.data(), u), false);
+        fill_slots(*side_, units);
+    }
+    void read_copy() const {
         engine_.ram(ram_.data(), &snap_);
         reader_->load(ram_.data());
         for (int u = 0; u < 4; u++) {
@@ -305,25 +395,6 @@ private:
             mode_field_[u] = reader_->find_field(4, uint16_t(0x497e + u));
             const bool separate = snap_.units >> u & 1;
             edited_[u] = separate && (flags & 0x04) != 0;
-            const auto un = reader_->unit(u);
-            for (int k = 0; k < kSlots; k++) {
-                Slot& s = slot_[u][k];
-                s = Slot();
-                dp4::PageReader::Field f;
-                if (!separate || !un.ok || k + 1 > un.last || !reader_->field(u, k + 1, &f)) continue;
-                s.ok = true;
-                s.settable = !f.read_only && f.max > f.min;
-                s.wide = f.wide;
-                s.min = f.min, s.max = f.max, s.value = f.value;
-                s.shown = f.shown;
-                // the only read-only fields (all 300 presets) are the expanders' and gates' GainChange: a meter of
-                // the gain reduction now (DP/4+ manual, Section 2), which the RAM copy does not follow
-                if (f.read_only) s.shown = std::string(f.name) + " (meter)";
-            }
-        }
-        if (!p.editing) {   // the OS holds what was sent: start again from what it holds
-            for (int u = 0; u < 4; u++)
-                for (int k = 0; k < kSlots; k++) posted_raw_[u][k] = slot_[u][k].value;
         }
     }
 
@@ -474,7 +545,11 @@ private:
     dp4::Edits edits_;
     std::vector<float> host_seen_;   // the host's values at its last set_params
     mutable std::unique_ptr<dp4::PageReader> reader_;
-    mutable std::vector<uint8_t> ram_;
+    mutable std::unique_ptr<dp4::PageReader> side_;   // the catalog's and the predictions' drawings
+    std::unique_ptr<dp4::Catalog> catalog_;
+    mutable std::vector<uint8_t> ram_, pred_;
+    uint32_t target_gen_ = 0;                          // moves when the host's target changes
+    mutable uint32_t predicted_gen_ = ~0u, slots_serial_ = 0;
     mutable dp4::Loaded snap_;
     mutable Slot slot_[4][kSlots];
     mutable bool bypassed_[4] = {};
@@ -540,7 +615,7 @@ kit::Info make_info() {
         }
     for (int u = 0; u < 4; u++)
         i.params.push_back({std::string("mode") + kUnit[u], std::string("Bypass mode ") + kUnit[u], K::Choice, 0, 1, 0,
-                            {"bypass (dry)", "kill"}, ""});
+                            {"bypass (dry)", "kill (silent)"}, ""});
     kit::group(i.params, "Configuration", {{"config", "Configuration"}, {"inputs34", "Inputs 3/4"}, {"outputs", "Outputs"}});
     kit::group(i.params, "Levels", {{"input", "Input"}, {"output", "Output"}});
     for (int u = 0; u < 4; u++) {
@@ -556,6 +631,10 @@ kit::Info make_info() {
             p.group_pos = p.id[0] == 'p' ? 0 : p.id[0] == 'b' ? 1 : p.id[0] == 'm' ? 2 : 2 + std::stoi(p.id.substr(5));
         }
     }
+    // the slots are soft: each row takes the name the unit's algorithm gives the field (Readouts::label) and
+    // is hidden where the algorithm has no such field; the host keeps the table's names
+    for (auto& p : i.params)
+        if (p.id.size() == 7 && p.id.compare(0, 4, "slot") == 0) p.soft = true;
     i.groups = {"Configuration", "Levels", "Unit A", "Unit B", "Unit C", "Unit D"};
     i.mix_group = "Configuration";
     kit::describe(i.params, {
@@ -594,22 +673,23 @@ kit::Info make_info() {
             p.help = std::string("Unit ") + p.id[6] +
                      "'s bypass, as its key on the panel sets it (the unit's key, sent as a MIDI SysEx key press: "
                      "once to select the unit, again to bypass it). Only where the unit runs on its own; a load "
-                     "clears it. What a bypass does is the unit's bypass mode: the readout says bypassed (dry) or "
-                     "killed.";
+                     "clears it. What a bypass does is the unit's bypass mode: while bypassed, the readout says dry "
+                     "(only the dry signal passes) or silent.";
         else if (p.id.compare(0, 4, "mode") == 0)
             p.help = std::string("What bypassing unit ") + p.id[4] +
                      " does: the configuration's (b)ypass (k)ill setting for it, set through the OS (a MIDI SysEx "
-                     "parameter change on the configuration). Bypass: only the dry signal passes through the unit, "
-                     "like Mix 00. Kill: no signal passes, like Volume 00 with the preset's values kept. Each "
+                     "parameter change on the configuration). Bypass (dry): only the dry signal passes through the "
+                     "unit, like Mix 00. Kill (silent): no signal passes, like Volume 00 with the preset's values "
+                     "kept. Each "
                      "configuration has its own (43, 4 Mono Reverbs, kills all four); a configuration load brings "
                      "its own back. On the DP/4+ (OS 2.0) a killed unit's red LED flashes; OS 1.15 lights it solid "
                      "either way.";
         else if (p.id.compare(0, 4, "slot") == 0)
-            p.help = std::string("Parameter ") + std::to_string(std::stoi(p.id.substr(5))) + " of unit " + p.id[4] +
-                     "'s edit pages, for the algorithm it runs now: the readout is the unit's own name and value as its "
-                     "display shows them. Sent as a MIDI SysEx parameter change, as an editor sends it, so the unit "
-                     "shows the page; after a load the slot takes the loaded value. Blank where the unit has fewer "
-                     "parameters or does not run on its own.";
+            p.help = std::string("A parameter of the algorithm unit ") + p.id[4] +
+                     " runs now, in the order of its edit pages (Mix and Volume first), named as the unit's pages "
+                     "name it and shown as its display prints the value. Sent as a MIDI SysEx parameter change, as "
+                     "an editor sends it, so the unit shows the page; after a load it takes the loaded value. Hidden "
+                     "where the algorithm has fewer parameters or the unit does not run on its own.";
     }
     i.roms = {
         {"OS EPROM", {32768}, {{"664c7c0f89ca9a4055bc5d19b84e5f561065dd44ee8dd3282f87ac2e1d7c2465", "1.15"}}, {"os"}},

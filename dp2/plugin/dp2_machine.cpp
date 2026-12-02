@@ -1,16 +1,14 @@
 #include "dp2_machine.hpp"
 #include "dp2_panel.hpp"
+#include "../core/catalog.h"
 #include "../core/engine.hpp"
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <limits>
-#include <map>
 #include <memory>
-#include <set>
 
 namespace dp2plug {
 namespace {
@@ -51,228 +49,6 @@ std::string trim(const char* s, size_t n) {
     while (!t.empty() && t.back() == ' ') t.pop_back();
     return t;
 }
-// Trimmed, with each run of spaces one space.
-std::string squeeze(const std::string& s) {
-    std::string o;
-    for (char c : s) {
-        if (c == ' ' && (o.empty() || o.back() == ' ')) continue;
-        o += c;
-    }
-    while (!o.empty() && o.back() == ' ') o.pop_back();
-    return o;
-}
-std::vector<std::string> words(const std::string& s) {
-    std::vector<std::string> w;
-    std::string cur;
-    for (char c : s + " ") {
-        if (c != ' ') cur += c;
-        else if (!cur.empty()) w.push_back(cur), cur.clear();
-    }
-    return w;
-}
-// A line split where two or more spaces stand: "Hall      Detune" -> {"Hall", "Detune"}.
-std::vector<std::string> parts(const std::string& line) {
-    std::vector<std::string> p;
-    std::string cur;
-    int spaces = 0;
-    for (char c : line + "  ") {
-        if (c == ' ') {
-            spaces++;
-            continue;
-        }
-        if (spaces >= 2 && !cur.empty()) p.push_back(cur), cur.clear();
-        else if (spaces == 1 && !cur.empty()) cur += ' ';
-        spaces = 0;
-        cur += c;
-    }
-    if (!cur.empty()) p.push_back(cur);
-    return p;
-}
-
-// The edit pages as the LCD shows them, 16 characters a line: "name=value" fields, one or more to a
-// line ("Mix=99 Volume=99", "  Decay=2.15 sec", "Ref1 Time=  55ms"), headings with no field
-// ("Hall      Detune"), or values alone ("     +32 -46 +28").
-struct Field {
-    int line;
-    std::string name, value;
-};
-std::vector<Field> fields_of(const char* page) {
-    std::vector<Field> out;
-    for (int l = 0; l < 2; l++) {
-        const std::string t(page + 16 * l, 16);
-        std::vector<int> eq;
-        for (int i = 0; i < 16; i++)
-            if (t[size_t(i)] == '=') eq.push_back(i);
-        std::vector<int> start(eq.size(), 0);
-        for (size_t k = 1; k < eq.size(); k++) {   // a later field's name is the one word before its '='
-            int a = eq[k] - 1;
-            while (a > eq[k - 1] && t[size_t(a)] == ' ') a--;
-            while (a > eq[k - 1] + 1 && t[size_t(a - 1)] != ' ') a--;
-            start[k] = a;
-        }
-        for (size_t k = 0; k < eq.size(); k++) {
-            const int end = k + 1 < eq.size() ? start[k + 1] : 16;
-            out.push_back({l, squeeze(t.substr(size_t(start[k]), size_t(eq[k] - start[k]))),
-                           squeeze(t.substr(size_t(eq[k] + 1), size_t(std::max(0, end - eq[k] - 1))))});
-        }
-    }
-    return out;
-}
-bool digit_first(const std::string& w) { return !w.empty() && std::isdigit(static_cast<unsigned char>(w[0])); }
-std::string join(const std::vector<std::string>& w, size_t from, size_t to) {
-    std::string o;
-    for (size_t i = from; i < to && i < w.size(); i++) o += (o.empty() ? "" : " ") + w[i];
-    return o;
-}
-// "Fine+00" -> "Fine", "+00": a name and a signed number printed without an '='.
-bool signed_token(const std::string& t, std::string& name, std::string& value) {
-    size_t a = 0;
-    while (a < t.size() && std::isalpha(static_cast<unsigned char>(t[a]))) a++;
-    if (a == 0 || a + 1 >= t.size() || (t[a] != '+' && t[a] != '-')) return false;
-    if (!std::all_of(t.begin() + long(a) + 1, t.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; })) return false;
-    name = t.substr(0, a), value = t.substr(a);
-    return true;
-}
-// Fields the OS prints without an '=' of their own: a value carried onto line 2 ("MultiTap 1 Time=|
-// 750ms  Level=76"); and where a page shows fewer fields than it has entries, a trailing "Fine+00"
-// after a value ("Semi=-04 Fine+00") and a value before the line's first field ("101 ms Level=00").
-std::vector<Field> refine(std::vector<Field> f, int need) {
-    for (size_t k = 0; k + 1 < f.size(); k++) {
-        const auto w = words(f[k + 1].name);
-        if (f[k].line == 0 && f[k].value.empty() && f[k + 1].line == 1 && w.size() >= 2)
-            f[k].value = join(w, 0, w.size() - 1), f[k + 1].name = w.back();
-    }
-    for (size_t k = 0; k < f.size() && int(f.size()) < need; k++) {
-        const auto w = words(f[k].value);
-        std::string name, value;
-        if (w.size() >= 2 && signed_token(w.back(), name, value)) {
-            f[k].value = join(w, 0, w.size() - 1);
-            f.insert(f.begin() + long(k) + 1, Field{f[k].line, name, value});
-        }
-    }
-    for (size_t k = 0; k < f.size() && int(f.size()) < need; k++) {
-        if (k > 0 && f[k - 1].line == f[k].line) continue;   // a line's first field only
-        const auto w = words(f[k].name);
-        if (w.size() >= 2 && digit_first(w[0])) {
-            f[k].name = w.back();
-            f.insert(f.begin() + long(k), Field{f[k].line, "", join(w, 0, w.size() - 1)});
-            k++;
-        }
-    }
-    return f;
-}
-
-// A unit's label: the algorithm's short name its pages begin with ("Hall", "Small Plate", "DDL+LFO"),
-// left out of the readouts. It is what begins line 1 on two or more pages, alone or before a field's
-// own name ("Hall Diffusn1=79"); a group heading ("Ref1", "Bass", "Position Balance") begins one.
-std::set<std::string> labels(const dp2::UnitShown& U) {
-    std::map<std::string, int> seen;
-    std::set<std::string> pages;
-    for (int s = 0; s < U.used; s++) {
-        const dp2::Slot& S = U.slot[s];
-        if (!S.page[0] || S.zero || !pages.insert(S.page).second) continue;
-        const std::string l1(S.page, 16);
-        if (l1.find('=') == std::string::npos) {
-            const auto p = parts(l1);
-            if (!p.empty()) seen[p[0]]++;
-        } else {
-            const auto f = fields_of(S.page);
-            const auto w = words(f.empty() ? std::string() : f[0].name);
-            if (w.size() >= 2) seen[w[0]]++;
-        }
-    }
-    std::set<std::string> out;
-    for (auto& [k, n] : seen)
-        if (n >= 2) out.insert(k);
-    return out;
-}
-
-// A meter the unit draws live ("GainChange   0dB", a bar on line 2): its name, not the value it showed
-// when its page was read.
-std::string meter_text(const dp2::UnitShown& U, int s) {
-    const dp2::Slot& S = U.slot[s];
-    if (s >= U.used || !S.page[0]) return "";
-    const auto p = parts(std::string(S.page, 16));
-    return p.empty() ? "" : p[0] + " (meter)";
-}
-
-// Slot s's readout: its field on its edit page as "name=value", with the page's heading where the
-// field's own name needs it ("Predelay Time=6", "Detune Rate=27", "Ref1 Send=32", "Bass EQ Gain=+00 dB")
-// and without the unit's label. "" = no entry.
-std::string slot_text(const dp2::UnitShown& U, int s, const std::set<std::string>& label) {
-    const dp2::Slot& S = U.slot[s];
-    if (s >= U.used || !S.page[0]) return "";
-    const std::string l1(S.page, 16), l2(S.page + 16, 16);
-    const int need = S.of - S.zero, idx = S.pos - S.zero;
-    if (idx < 0) return "";
-    const auto f = refine(fields_of(S.page), need);
-    auto strip = [&](const std::string& name) {   // "Hall Diffusn1" -> "Diffusn1"; "MultiTap 1 Time" stays
-        auto w = words(name);
-        if (w.size() >= 2 && label.count(w[0]) && !digit_first(w[1])) return name.substr(w[0].size() + 1);
-        return name;
-    };
-    auto heading = [&]() -> std::string {   // for a field on line 2
-        if (S.zero) return "";   // line 1 is "A:<algorithm>"
-        if (l1.find('=') == std::string::npos) {
-            auto p = parts(l1);
-            if (!p.empty() && label.count(p[0])) p.erase(p.begin());
-            std::string h;
-            for (auto& x : p) h += (h.empty() ? "" : " ") + x;
-            return h;
-        }
-        auto w = words(f[0].name);   // line 1's first field's name but its own: "Bass Fc" -> "Bass"
-        if (w.size() < 2) return "";
-        w.pop_back();
-        if (label.count(w[0]) && !(w.size() >= 2 && digit_first(w[1]))) w.erase(w.begin());
-        return join(w, 0, w.size());
-    };
-    if (int(f.size()) == need) {
-        const Field& x = f[size_t(idx)];
-        std::string value = x.value;
-        if (value.empty() && x.line == 0 && l2.find('=') == std::string::npos) value = squeeze(l2);   // "LFO= |Out-of-Phase"
-        // a field on line 2 takes line 1's heading ("Bass Fc" over "EQ Gain"), unless the two are a pair
-        // named alike ("HighPass Fc" over "LowPass Fc")
-        const auto w1 = words(f[0].name), wx = words(x.name);
-        const bool pair = x.line == 1 && f[0].line == 0 && w1.size() >= 2 && wx.size() >= 2 && w1.back() == wx.back();
-        const std::string h = x.line == 1 && !pair ? heading() : std::string();
-        if (x.name.empty()) return h.empty() ? value : h + "=" + value;   // a value before the line's first field
-        return (h.empty() ? "" : h + " ") + (x.line == 0 ? strip(x.name) : x.name) + "=" + value;
-    }
-    if (f.empty()) {   // values alone under a heading: "Position Balance|     +32 -46 +28"
-        const auto v = words(l2);
-        if (need == 1 && !v.empty()) {   // a page's one entry, its value last: "Noise Gate| Off Below -75dB"
-            auto p = parts(l1);
-            if (p.size() >= 2 && label.count(p[0])) p.erase(p.begin());
-            std::string h;
-            for (auto& x : p) h += (h.empty() ? "" : " ") + x;
-            for (size_t i = 0; i + 1 < v.size(); i++) h += (h.empty() ? "" : " ") + v[i];   // "Noise Gate Off Below"
-            std::string name, value;
-            if (signed_token(v.back(), name, value)) return (h.empty() ? "" : h + " ") + name + "=" + value;   // "Vc1|Fine-06"
-            if (!h.empty()) return h + "=" + v.back();
-        }
-        if (int(v.size()) == need) {
-            const std::string h = heading();
-            return (h.empty() ? "" : h + " ") + std::to_string(idx + 1) + "=" + v[size_t(idx)];
-        }
-    }
-    return squeeze(l1) + " / " + squeeze(l2);
-}
-
-// A unit's 23 readouts. Where taking the label out leaves two slots the same name (a pitch shifter's
-// "Vc1"/"Vc2" pages both begin with its name, so it passes for the label), those keep their heading.
-std::vector<std::string> unit_texts(const dp2::UnitShown& U) {
-    const auto label = labels(U);
-    std::vector<std::string> t(static_cast<size_t>(kSlots));
-    std::map<std::string, int> names;
-    auto name = [](const std::string& x) { return x.substr(0, x.find('=')); };
-    for (int s = 0; s < kSlots; s++) {
-        t[size_t(s)] = U.slot[s].meter ? meter_text(U, s) : slot_text(U, s, label);
-        if (!t[size_t(s)].empty()) names[name(t[size_t(s)])]++;
-    }
-    for (int s = 0; s < kSlots; s++)
-        if (!U.slot[s].meter && !t[size_t(s)].empty() && names[name(t[size_t(s)])] > 1) t[size_t(s)] = slot_text(U, s, {});
-    return t;
-}
 
 class Dp2Machine final : public kit::Machine {
 public:
@@ -283,6 +59,11 @@ public:
         }
         host_.assign(NumParams, 0.0f);
         offered_.assign(NumParams, std::nanf(""));
+        // the catalog: every algorithm's entries, drawn by the OS's own page code (about 40 ms)
+        u28_ = roms.bytes(0), u27_ = roms.bytes(1);
+        reader_ = std::make_unique<dp2::PageReader>(u28_.data(), u27_.data());
+        const std::string bat = engine_.battery();
+        catalog_.build(*reader_, reinterpret_cast<const uint8_t*>(bat.data()));
         return true;
     }
 
@@ -324,7 +105,7 @@ public:
             if (!first_ && moved(mode_param(u))) mode_set_[u] = true;       // so does the mode (the configuration's)
             target_.kill[u] = int8_t(mode_set_[u] ? (v[size_t(mode_param(u))] > 0.5f ? 1 : 0) : -1);
         }
-        if (new_program || first_) target_.adopt++;
+        if (new_program || first_) target_.adopt++, want_load_ = true;
         first_ = false;
         target_.program = prog;
         host_ = v;
@@ -341,9 +122,14 @@ public:
         }
     }
 
+    // Each slot's row is named from the catalog (catalog.h) by the unit's algorithm, and shows the value
+    // as the OS's own page code draws it ("2.15 sec", "-75dB", "Out-of-Phase") on the newest copy of the
+    // battery RAM. Until the host's program is loaded, both come from that program's record, so a
+    // program change shows its names and values at once.
     kit::Readouts readouts() const override {
         kit::Readouts o;
         o.param.assign(NumParams, "");
+        o.label.assign(NumParams, "");
         const dp2::Shown p = engine_.panel();
         if (!p.valid) return o;
         o.panel = trim(p.lcd, 16) + "|" + trim(p.lcd + 16, 16);
@@ -351,15 +137,21 @@ public:
             o.status = "the OS stopped";
             return o;
         }
+        if (want_load_ && (p.loaded == target_.program || (p.gave_up && p.failed == target_.program))) want_load_ = false;
+        const bool pending = want_load_ && p.loaded != target_.program;
+        draw(pending);
         char num[8];
-        std::snprintf(num, sizeof num, "%02d", p.loaded >= 0 ? p.loaded : target_.program);
-        o.param[Program] = p.loaded >= 0 && p.name[0] ? std::string(num) + " " + p.name : std::string(num);
+        std::snprintf(num, sizeof num, "%02d", pending || p.loaded < 0 ? target_.program : p.loaded);
+        const std::string name = pending ? drawn_.name : std::string(p.name);
+        o.param[Program] = (pending || p.loaded >= 0) && !name.empty() ? std::string(num) + " " + name : std::string(num);
         for (int u = 0; u < 2; u++) {
             const dp2::UnitShown& U = p.unit[u];
-            const auto texts = unit_texts(U);
-            for (int s = 0; s < kSlots; s++) o.param[size_t(slot_param(u, s))] = texts[size_t(s)];
-            o.param[size_t(bypass_param(u))] = !U.bypass ? "on" : U.kill ? "killed" : "bypassed (dry)";
-            o.param[size_t(mode_param(u))] = U.kill ? "kill (silent)" : "bypass (dry)";
+            for (int s = 0; s < kSlots; s++) {
+                o.param[size_t(slot_param(u, s))] = drawn_.text[u][s];
+                o.label[size_t(slot_param(u, s))] = drawn_.label[u][s];
+            }
+            o.param[size_t(bypass_param(u))] = !U.bypass ? " " : U.kill ? "silent" : "dry";
+            o.param[size_t(mode_param(u))] = " ";
         }
         auto db = [](float x, float lo) {
             if (x <= lo + 1e-3f) return std::string("off");
@@ -369,9 +161,8 @@ public:
         };
         o.param[Input] = db(host_[Input], kInMin);
         o.param[Output] = db(host_[Output], kOutMin);
-        if (p.loading) o.status = "loading program " + std::string(num) + "...";
+        if (p.loading || pending) o.status = "loading program " + std::string(num) + "...";
         else if (p.setting) o.status = "setting parameters on the unit...";
-        else if (p.reading) o.status = "reading the unit's edit pages...";
         else if (p.gave_up)
             o.status = "the unit did not take program change " + std::to_string(p.failed) +
                        " (its MIDI settings, on the SYS/MIDI pages, may have changed)";
@@ -379,9 +170,7 @@ public:
             o.status = "the unit's SysEx is off (SYS/MIDI pages): parameter changes cannot reach it";
         else if (p.refused >= 0)
             o.status = std::string("the unit did not take the value for ") + (p.refused / 100 ? "B" : "A") + " " +
-                       std::to_string(p.refused % 100 + 1);
-        else if (p.read_failed)
-            o.status = "the unit's edit pages did not answer as expected: some readouts may be missing";
+                       drawn_.label[p.refused / 100][p.refused % 100];
         else if (p.panel_list && p.loaded < 0)
             o.status = std::string("a configuration from the panel: ") + p.name;
         return o;
@@ -480,7 +269,54 @@ public:
     }
 
 private:
+    // The slots' labels and value text, drawn again when the battery RAM copy or the program changes: from
+    // the units as the copy has them, or (pending) from the host's program's record. A slot past the
+    // algorithm's entries is "" (hidden); GainChange, a meter the OS draws live, is "(meter)".
+    void draw(bool pending) const {
+        const uint32_t serial = engine_.battery_serial();
+        if (drawn_.serial == serial && drawn_.pending == pending && drawn_.program == target_.program) return;
+        drawn_.serial = serial, drawn_.pending = pending, drawn_.program = target_.program;
+        const std::string bat = engine_.battery();
+        dp2::PageReader& r = *reader_;
+        r.load(reinterpret_cast<const uint8_t*>(bat.data()));
+        drawn_.name.clear();
+        if (pending) {
+            uint8_t block[dp2::Engine::kBlock];
+            for (int u = 0; u < 2; u++)
+                if (engine_.program_block(bat, target_.program, u, block)) r.use_block(u, block);
+            const auto names = engine_.program_names();
+            drawn_.name = names[size_t(std::clamp(target_.program, 0, 99))];
+        }
+        for (int u = 0; u < 2; u++) {
+            const dp2::PageReader::Unit un = r.unit(u);
+            const dp2::CatalogAlgorithm* A = un.ok ? catalog_.algorithm(un.algorithm) : nullptr;
+            for (int s = 0; s < kSlots; s++) {
+                const int e = s + 1;
+                std::string& text = drawn_.text[u][s];
+                drawn_.label[u][s] = A && e <= A->used ? A->entry[size_t(e)].label : std::string();
+                text.clear();
+                if (!A || e > A->used || e > un.last) continue;
+                dp2::PageReader::Field f;
+                if (A->entry[size_t(e)].kind == dp2::CatalogEntry::Meter) text = "(meter)";
+                else if (r.field(u, e, &f) && f.value[0]) text = f.value;
+                else text = " ";   // drawn as nothing: in use, nothing to show
+            }
+        }
+    }
+
     dp2::Engine engine_;
+    std::vector<uint8_t> u28_, u27_;          // the ROMs the page reader runs
+    std::unique_ptr<dp2::PageReader> reader_;
+    dp2::Catalog catalog_;
+    struct Drawn {
+        uint32_t serial = ~0u;
+        bool pending = false;
+        int program = -1;
+        std::string name;                      // the pending program's
+        std::string text[2][kSlots], label[2][kSlots];
+    };
+    mutable Drawn drawn_;
+    mutable bool want_load_ = false;           // the host has asked for a program the OS has not loaded yet
     std::atomic<int> owner_{0};   // 0 free, 1 control (loading before audio), 2 audio
     std::atomic<bool> audio_started_{false};
     // control thread
@@ -524,7 +360,7 @@ kit::Info make_info() {
                                "What bypassing does is the Bypass mode: its input passes dry (b), or nothing passes (k). "
                                "A program load leaves it as it is.";
         K& md = i.params[size_t(mode_param(u))];
-        md = {id + "Mode", U + " Bypass mode", K::Choice, 0, 1, 0, {"bypass", "kill"}, ""};
+        md = {id + "Mode", U + " Bypass mode", K::Choice, 0, 1, 0, {"bypass (dry)", "kill (silent)"}, ""};
         md.group = "Unit " + U, md.short_name = "Bypass mode", md.group_pos = 1;
         md.help = "What bypassing unit " + U + " does, the configuration's \"(b)ypass (k)ill\" page: bypass passes the "
                   "unit's input dry (as with its Mix at 00), kill passes nothing (as with its Volume at 00; the unit's "
@@ -539,15 +375,20 @@ kit::Info make_info() {
             p.group = "Unit " + U, p.short_name = what, p.group_pos = s + 2;
             p.help = (s == 0 ? std::string("The unit's own mix of effect and input")
                       : s == 1 ? std::string("The unit's output volume")
-                               : "Entry " + std::to_string(s + 1) + " of the algorithm on unit " + U + ", in its edit pages' order") +
-                     ", across the range the OS allows. The readout is the unit's own name and value. Set through the OS as a "
+                               : "A parameter of the algorithm on unit " + U + ", in its edit pages' order, named as its page names it") +
+                     ", across the range the OS allows. The value is as the unit's display shows it. Set through the OS as a "
                      "SysEx parameter change; a new program brings its own values." +
-                     (s >= 2 ? " Unused when the algorithm has fewer entries. GainChange (in the compressors, expanders "
+                     (s >= 2 ? " Hidden when the algorithm has fewer parameters. GainChange (in the compressors, expanders "
                                "and gates of seven algorithms) is a meter of the gain change, read-only on the unit too: "
-                               "its slot shows it as one and sets nothing."
+                               "its row shows it as one and sets nothing."
                              : "");
         }
     }
+    std::vector<std::string> soft;
+    for (int u = 0; u < 2; u++)
+        for (int s = 0; s < kSlots; s++) soft.push_back(i.params[size_t(slot_param(u, s))].id);
+    for (auto& p : i.params)
+        if (std::find(soft.begin(), soft.end(), p.id) != soft.end()) p.soft = true;   // kit::soft(), for 46 ids
     i.params[Input] = {"input", "Input", K::Float, kInMin, kInMax, 0, {}, "dB"};
     i.params[Output] = {"output", "Output", K::Float, kOutMin, kOutMax, 0, {}, "dB"};
     kit::group(i.params, "Program", {{"program", "Program"}});

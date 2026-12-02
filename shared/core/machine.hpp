@@ -31,6 +31,8 @@ struct Param {
     bool momentary = false;             // Bool: a push button, on while held (momentary())
     std::string button;                 // its label
     bool tempo_sync = false;            // a time (ms) or rate (Hz) the host tempo may set (tempo_sync())
+    bool soft = false;                  // a slot the machine's setting gives its meaning (soft()): named by
+                                        // Readouts::label, hidden in the editor while its readout is ""
 };
 
 // A box in the editor for related controls (a channel's), two boxes to a row in Info::groups order,
@@ -60,6 +62,17 @@ inline void tempo_sync(std::vector<Param>& params, std::initializer_list<const c
             if (p.id == id) p.tempo_sync = true;
 }
 
+// Soft parameters: slots whose meaning the machine's current setting gives (an algorithm's parameter
+// list, as on a unit with one knob and a parameter number). The editor names each by its
+// Readouts::label and hides it while its readout is "" (the rows after it close up; the box keeps the
+// size of all its rows, so the window does not change); the host shows "label value" as its text
+// while the value is the current one. Its host name stays the table's, as hosts key automation by it.
+inline void soft(std::vector<Param>& params, std::initializer_list<const char*> ids) {
+    for (auto* id : ids)
+        for (auto& p : params)
+            if (p.id == id) p.soft = true;
+}
+
 // Tooltips by parameter id, after the table: describe(i.params, {{"decay", "..."}, ...}).
 inline void describe(std::vector<Param>& params, std::initializer_list<std::pair<const char*, const char*>> help) {
     for (auto& [id, text] : help)
@@ -76,8 +89,12 @@ struct Preset {
 // What the machine shows besides its parameters, refreshed after each set_params().
 struct Readouts {
     // per parameter, in table order: the machine's own text for the value (e.g. the firmware's
-    // display digits), "" = the parameter does nothing in this setting
+    // display digits), "" = the parameter does nothing in this setting; only spaces = it is in use and
+    // its control says it all (a switch), so nothing is shown beside it
     std::vector<std::string> param;
+    // per parameter, in table order: a soft parameter's name in the current setting ("Decay"), or "" =
+    // the table's (Param::short_name or name). Read only for Param::soft; may be left empty.
+    std::vector<std::string> label;
     std::string panel;    // the front panel's display as text, or "" (for tests and logs; the editor does not show it)
     std::string status;   // a line for the user (program, warnings), or ""
 };

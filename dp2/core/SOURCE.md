@@ -7,6 +7,8 @@ Copied on 2026-12-01 from the private Ensoniq project (`~/code/00-next-verilog-s
 |---|---|---|
 | `core/dp2.hpp`, `core/panel.h` | `emu/dp2.hpp`, `emu/panel.h` | the include paths only (`../../ensoniq/` for the shared cores, `common/` there) |
 | `core/engine.hpp` | — | new: the machine as a streaming effect (the driver that loads presets by MIDI program change, hardware-panel keys and adopt, the battery RAM, the rate bridge) |
+| `core/pagereader.h` | — | new (2026-12-02): a unit's edit pages as the 1.02 OS draws them (`$A441`), run on a side 6303 over a copy of the battery RAM; on the model of the DP/4's. Checked against the panel's own pages (the round-7 stepping through the edit pages, now retired) on program 2 and by `dp2_check_machine` |
+| `core/catalog.h` | — | new (2026-12-02): every algorithm's entries, drawn at boot with `pagereader.h`, as the editor's names for the slots |
 | `plugin/` | — | new: the kit adapter (parameters, readouts, the ROM table, the front panel) |
 
 The shared cores (the ES5510 and the 6303) are in `../../ensoniq/` (see `SOURCE.md` there). The plugin

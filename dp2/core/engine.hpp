@@ -34,14 +34,14 @@
 //                      value by the entry's type (code bank $17, $2A54) [V: private project round 6].
 //                      One at a time: a message that arrives while the last is still being handled is
 //                      refused ("Receive Error 03"). The OS shows the entry's edit page, then takes
-//                      the value 100-200 ms later; the page is read back once the value is in RAM;
-//                    - after each load: the edit pages, stepped with EDIT and the cursor keys, so each
-//                      parameter's text is the display's own ("Decay=0.64 sec"); SELECT then leaves
-//                      them. Stepping marks nothing as edited (a SysEx change does: the digits show
-//                      "--"). A page is read once the OS has sent the panel everything (its queue
+//                      the value 100-200 ms later; the job is over once the value is in RAM and the
+//                      OS has drawn the page after it: it has sent the panel everything (its queue
 //                      count, $A9, at 0) and the link has been quiet for 12 ms.
 //   either           panel(): the LCD, LEDs, the units' parameters and the driver's state, published by
 //                    the audio side through a seqlock (the audio side never waits).
+//
+// The parameters' names and value text are not read from the panel: the plugin draws each entry's page
+// with the OS's own code on a copy of the battery RAM (pagereader.h, catalog.h).
 //
 // The units' parameters come from the OS's own tables, read at run time: each unit's algorithm, entry
 // list and count (unit bytes $06, $09-$0A, $0B), each entry's record in the OS EPROM (flags, type,
@@ -60,11 +60,12 @@
 // are quiet, what the OS holds is published as an adopt (adopt_serial counts them): $5B20 is the
 // number on the unit's two digits and $5B25 says which list it is in (1 = the 2U presets, which the
 // Program parameter selects; 2 = the configurations) [M: private project round 5], with the units'
-// parameters and bypass. Pages the panel changed are read again once the keys have been quiet for 3 s
-// and the preset screen is back.
+// parameters and bypass.
 //
 // The battery RAM (32 KB: user presets, configurations, MIDI settings, the last selection and its
-// edits) is copied out every half second for the session (battery()), and boot() can restore it.
+// edits, the units' state) is copied out every half second, after each job and whenever a unit's
+// algorithm, values or bypass change (battery(), battery_serial()): for the session, which boot() can
+// restore, and for the plugin's page drawing.
 //
 // The front panel's INPUT and OUTPUT pots are plain gains around the converters (set_levels()).
 #pragma once
@@ -104,13 +105,8 @@ struct Target {
 // One parameter slot of a unit, as the OS has it.
 struct Slot {
     int32_t raw = 0, lo = 0, hi = 0;   // the value and its range, as the SysEx parameter change takes them
-    int32_t page_raw = 0;              // the value when the page was read
     uint8_t ok = 0;                    // 1: an entry of the loaded algorithm; 2: and the OS takes values for it
-    uint8_t pos = 0, of = 0;           // its place on its edit page and the entries on the page
-    uint8_t zero = 0;                  // 1: the page is the algorithm entry's (entry 0, first on the page)
     uint8_t meter = 0;                 // 1: a meter the OS draws live (GainChange, type $49): no value to set or keep
-    uint8_t fresh = 0;                 // 1: page[] shows the value the OS holds
-    char page[33] = {};                // the LCD while it was the current entry ("" = not read)
 };
 struct UnitShown {
     int alg = -1;
@@ -125,9 +121,8 @@ struct UnitShown {
 struct Shown {
     bool valid = false, stopped = false, gave_up = false, panel_list = false;
     bool busy = false;                 // the driver has work left
-    bool loading = false, reading = false, setting = false;
+    bool loading = false, setting = false;
     bool sysex_off = false;            // the OS takes no SysEx ($5B33 = 0, a MIDI setting on its SYS pages)
-    bool read_failed = false;          // the edit pages did not answer as expected
     char lcd[32] = {};
     uint32_t led_on = 0, led_blink = 0;
     int number = -1, list = 0;         // $5B20, $5B25
@@ -170,10 +165,8 @@ public:
         // a saved session's battery RAM brings its program back, with its edits
         if (m_->peek(0x5B25) == 1 && m_->peek(0x5B20) <= 99) loaded_ = m_->peek(0x5B20);
         panel_list_ = m_->peek(0x5B25) != 1;
-        pages_number_ = m_->peek(0x5B20), pages_list_ = m_->peek(0x5B25);
         take_name();
         read_units();
-        survey_due_ = true;
         snapshot_battery();
         publish();
         return !m_->cpu.stopped;
@@ -189,6 +182,21 @@ public:
             std::atomic_thread_fence(std::memory_order_acquire);
             if (bseq_.load(std::memory_order_relaxed) == s0) return out;
         }
+    }
+
+    // The serial of the newest battery() copy: it changes with each copy.
+    uint32_t battery_serial() const { return bseq_.load(std::memory_order_acquire) / 2; }
+
+    // Program n's (2U preset 0-99) value block for unit u (0 A, 1 B): kBlock bytes, byte 0 its algorithm,
+    // as a load copies it to the unit. Its record (below) holds the name, then A's block, then B's. bat: a
+    // battery() copy. False if n or u is out of range.
+    static constexpr int kBlock = 0x22;
+    bool program_block(const std::string& bat, int n, int u, uint8_t* out) const {
+        if (n < 0 || n > 99 || u < 0 || u > 1 || bat.size() != size_t(kBattery) || !m_) return false;
+        const uint8_t* r = n < 50 ? reinterpret_cast<const uint8_t*>(bat.data()) + 0x2000 + 0x09F6 + 0x57 * n
+                                  : m_->u27.data() + 0x18 * 0x2000 + 0x09F6 + 0x57 * (n - 50);
+        std::memcpy(out, r + 17 + kBlock * u, size_t(kBlock));
+        return true;
     }
 
     // The 100 programs' names as the OS would load them now: 0-49 from the battery RAM (the 2U preset
@@ -287,25 +295,24 @@ public:
     }
 
 private:
-    enum class Job { None, Load, Edit, Mode, Bypass, Survey };
+    enum class Job { None, Load, Edit, Mode, Bypass };
     static constexpr uint64_t kTick = 64;                   // driver and panel-key polling, in frames (1.8 ms)
     static constexpr uint64_t kSettle = frames_ms(300);     // no ESP writes for this long: a load is over
     static constexpr uint64_t kMaxRamp = frames_ms(1500);   // or this long after the HALT release
     static constexpr uint64_t kGiveUp = frames_ms(4000);    // no load this long after the program change
     static constexpr uint64_t kHold = frames_ms(50);        // a panel key's least hold
     static constexpr uint64_t kQuiet = frames_ms(800);      // keys quiet this long: adopt, and the driver may run
-    static constexpr uint64_t kReread = frames_ms(3000);    // and this long: pages the panel changed are read again
     static constexpr uint64_t kKnobPulse = frames_ms(5);
     static constexpr uint64_t kBatteryEvery = frames_ms(500);
     static constexpr uint64_t kReadEvery = frames_ms(50);   // the units' RAM, between jobs
     static constexpr uint64_t kStepMin = frames_ms(25);     // a driver key or message: the least wait before reading
     static constexpr uint64_t kLinkQuiet = frames_ms(12);   // the panel link quiet this long: the page is drawn
     static constexpr uint64_t kNoAnswer = frames_ms(250);   // a key the OS sends the panel nothing for: drawn anyway
-    static constexpr uint64_t kStepMax = frames_ms(800);    // a key the OS answers nothing to
+    static constexpr uint64_t kStepMax = frames_ms(800);    // a key the OS answers nothing to (a bypass)
     static constexpr uint64_t kEditMax = frames_ms(1500);   // a SysEx change the OS answers nothing to
     static constexpr double kKeyDown = 20.0;                // a driver key's hold, ms
     // raw panel keys the driver presses [M: private project rounds 5-6]
-    static constexpr int kKeyConfig = 1, kKeyB = 3, kKeyA = 4, kKeyEdit = 9, kKeyRight = 11, kKeyLeft = 12, kKeySelect = 13;
+    static constexpr int kKeyConfig = 1, kKeyB = 3, kKeyA = 4, kKeySelect = 13;
     // OS RAM the driver reads [M: private project round 6]
     static constexpr uint16_t kUnitBase[2] = {0x51C6, 0x5204};
     static constexpr int kConfigUnit = 2;   // the SysEx parameter change's unit number for the configuration
@@ -368,18 +375,17 @@ private:
         return hi > lo;
     }
 
-    // Both units' algorithm, entries and values, from the OS's RAM and its EPROM records.
+    // Both units' algorithm, entries and values, from the OS's RAM and its EPROM records; a copy of the
+    // battery RAM when any of them changed.
     void read_units() {
+        UnitShown before[2];
+        std::memcpy(before, units_, sizeof units_);
         for (int u = 0; u < 2; u++) {
             UnitShown& U = units_[u];
             const uint16_t base = kUnitBase[u];
             const int alg = m_->peek(uint16_t(base + 0x06));
             const uint16_t list = peek16(base + 0x09u), block = peek16(base + 0x20u);
             const int count = list >= 0x8000 ? m_->peek(uint16_t(base + 0x0B)) : 0;
-            if (alg != U.alg) {   // another algorithm: none of its pages is read
-                for (auto& s : U.slot) s.page[0] = 0, s.fresh = 0;
-                survey_due_ = true;
-            }
             U.alg = alg;
             U.bypass = bypassed(u);
             U.kill = killing(u);
@@ -409,42 +415,10 @@ private:
                 S.meter = rom(rec + 1u) == 0x49;
                 const uint32_t at = uint32_t(block) + rom16(rec + 4u);
                 S.raw = S.meter ? 0 : wide ? int32_t(peek16(at)) : sign ? int32_t(int8_t(m_->peek(uint16_t(at)))) : int32_t(m_->peek(uint16_t(at)));
-                // its edit page: an entry whose record flags have bit 6 shares the page of the one before
-                int a = e, b = e;
-                while (a > 0 && (rom(entry(a)) & 0x40)) a--;
-                while (b < count && (rom(entry(b + 1)) & 0x40)) b++;
-                S.pos = uint8_t(e - a), S.of = uint8_t(b - a + 1), S.zero = a == 0;
-                if (S.fresh && S.raw != S.page_raw) S.fresh = 0, survey_due_ = true;   // changed since it was read
             }
         }
+        if (std::memcmp(before, units_, sizeof units_) != 0 && !booting_) snapshot_battery();
     }
-    // The LCD shows unit u's entry e: its page, for every slot on that page.
-    void capture(int u, int e) {
-        UnitShown& U = units_[u];
-        if (e < 1 || e > U.used) return;
-        const Slot& S = U.slot[e - 1];
-        const int first = e - S.pos, last = first + S.of - 1;
-        for (int k = std::max(first, 1); k <= std::min(last, U.used); k++) {
-            Slot& K = U.slot[k - 1];
-            std::memcpy(K.page, m_->panel.lcd, 32);
-            K.page[32] = 0;
-            K.page_raw = K.raw;
-            K.fresh = 1;
-        }
-    }
-    bool unread(int u, int e) const { return !units_[u].slot[e - 1].fresh; }
-    bool any_unread(int u, int* lo = nullptr, int* hi = nullptr) const {
-        int a = 0, b = 0;
-        for (int e = 1; e <= units_[u].used; e++)
-            if (unread(u, e)) {
-                if (!a) a = e;
-                b = e;
-            }
-        if (lo) *lo = a;
-        if (hi) *hi = b;
-        return a != 0;
-    }
-
     // ---- the driver ----
     int want_raw(int u, int s) const {
         const Slot& S = units_[u].slot[s];
@@ -475,15 +449,9 @@ private:
             }
         return -1;
     }
-    bool may_read(uint64_t now) const {
-        if (!survey_due_ || survey_failed_ || halted()) return false;
-        if (!any_unread(0) && !any_unread(1)) return false;
-        if (after_panel_) return !keyq_.any_held() && now - keyq_.last_at() >= kReread && preset_screen();
-        return preset_screen() || edit_mode();
-    }
     bool idle() const {
         if (job_ != Job::None) return false;
-        return !need_load() && !need_offer() && need_mode() < 0 && need_bypass() < 0 && need_edit() < 0 && !may_read(m_->frames);
+        return !need_load() && !need_offer() && need_mode() < 0 && need_bypass() < 0 && need_edit() < 0;
     }
 
     void tick() {
@@ -504,7 +472,7 @@ private:
             }
         });
         if (keyed) {   // the player has the panel: forget the target, set nothing over them
-            keys_used_ = after_panel_ = true;
+            keys_used_ = true;
             have_next_ = false;
             job_ = Job::None;
             loaded_ = failed_ = -1;
@@ -545,8 +513,8 @@ private:
             const bool shown = edit_seen_ && now - edit_seen_ >= kStepMin && m_->peek(kSysexBusy) == 0 && selected() == u &&
                                edit_mode() && m_->peek(kEntry) == s + 1 && page_drawn(now);
             if (shown) {
-                capture(u, s + 1);
                 job_ = Job::None;
+                snapshot_battery();
             } else if (now - step_at_ >= kEditMax) {
                 refused_ = edit_, refused_value_ = edit_value_;
                 job_ = Job::None;
@@ -572,6 +540,7 @@ private:
             else if (edit_mode()) press(kKeySelect, now);
             else if (selected() != mode_before_) press(mode_before_ == 2 ? kKeyConfig : mode_before_ ? kKeyB : kKeyA, now);
             else job_ = Job::None;
+            if (job_ == Job::None) snapshot_battery();
             break;
         }
         case Job::Bypass: {
@@ -583,6 +552,7 @@ private:
             if (!have_next_ || next_.bypass[u] < 0 || bypassed(u) == (next_.bypass[u] > 0)) {
                 units_[u].bypass = bypassed(u);
                 job_ = Job::None;
+                snapshot_battery();
             } else if (++bypass_presses_ > 4) {
                 bypass_refused_[u] = next_.bypass[u];
                 job_ = Job::None;
@@ -593,15 +563,6 @@ private:
             }
             break;
         }
-        case Job::Survey:
-            if (!page_drawn(now)) {
-                if (now - step_at_ >= kStepMax) survey_failed_ = true, job_ = Job::None;
-            } else if (need_load() || need_edit() >= 0 || need_mode() >= 0 || need_bypass() >= 0) {
-                job_ = Job::None;   // newer work first: the reading starts again after it
-            } else {
-                survey_step(now);
-            }
-            break;
         }
     }
 
@@ -668,12 +629,6 @@ private:
             job_ = Job::Edit;
             return;
         }
-        if (may_read(now)) {
-            survey_steps_ = 0;
-            if (!edit_mode()) unit_before_ = selected();
-            job_ = Job::Survey;
-            survey_step(now);
-        }
     }
 
     // The OS's SysEx parameter change: command 1, unit, entry, value (16 bits, high byte first) in a
@@ -686,47 +641,15 @@ private:
         m_->midi_in(msg, int(sizeof msg));
     }
 
-    // One step of reading the edit pages, once the last key's page is drawn: read the page shown, then
-    // the next key. Unit A's entries, then B's, then SELECT back to the preset screen and the unit
-    // selected before.
-    void survey_step(uint64_t now) {
-        if (++survey_steps_ > 4 * kSlots + 16) {   // the OS is not where the driver thinks
-            survey_failed_ = true;
-            job_ = Job::None;
-            return;
-        }
-        int u = 0;
-        while (u < 2 && !any_unread(u)) u++;
-        const int sel = selected();
-        if (u == 2) {   // all read: leave the edit pages, and select the unit (or configuration) selected before
-            if (edit_mode()) press(kKeySelect, now);
-            else if (sel != unit_before_) press(unit_before_ == 2 ? kKeyConfig : unit_before_ ? kKeyB : kKeyA, now);
-            else survey_due_ = after_panel_ = false, job_ = Job::None;
-            return;
-        }
-        // the other unit's key selects it (from the configuration too), or in the edit pages moves them
-        // to it; the selected unit's key would toggle its bypass, so it is never pressed here
-        if (sel != u) return press(u ? kKeyB : kKeyA, now);
-        if (!edit_mode()) return press(kKeyEdit, now);
-        const int e = m_->peek(kEntry);
-        if (e >= 1 && e <= units_[u].used && unread(u, e)) capture(u, e);
-        int lo, hi;
-        if (!any_unread(u, &lo, &hi)) return survey_step(now);
-        const bool right = e < lo ? true : e > hi ? false : (e - lo) > (hi - e);
-        press(right ? kKeyRight : kKeyLeft, now);
-    }
-
     void finish_load() {
         loaded_ = loading_;
         failed_ = refused_ = -1;
         bypass_refused_[0] = bypass_refused_[1] = mode_refused_[0] = mode_refused_[1] = -1;
         job_ = Job::None;
         panel_list_ = false;
-        pages_number_ = loaded_, pages_list_ = 1;
         take_name();
-        for (auto& U : units_) U.alg = -1;   // a new program: every page is read again
         read_units();
-        survey_failed_ = after_panel_ = false;
+        snapshot_battery();
         if (need_offer()) offer(false);
     }
     // Offer what the OS holds to the host: after the panel was used (the program when the panel left a
@@ -757,13 +680,8 @@ private:
         panel_list_ = list != 1;
         take_name();   // a configuration's too: the Program parameter is then not what the unit holds
         if (list == 1 && number <= 99) loaded_ = number;
-        if (number != pages_number_ || list != pages_list_) {   // another program: none of its pages is read
-            for (auto& U : units_) U.alg = -1;
-            pages_number_ = number, pages_list_ = list;
-        }
-        survey_failed_ = false;
         read_units();
-        if (edit_mode() && selected() < 2) capture(selected(), m_->peek(kEntry));
+        snapshot_battery();
         offer(true);
     }
 
@@ -784,9 +702,7 @@ private:
         p.loading = job_ == Job::Load || need_load();
         p.setting = !p.loading && (job_ == Job::Edit || job_ == Job::Mode || job_ == Job::Bypass || need_edit() >= 0 ||
                                    need_mode() >= 0 || need_bypass() >= 0);
-        p.reading = !p.loading && !p.setting && (job_ == Job::Survey || may_read(m_->frames));
         p.sysex_off = sysex_off();
-        p.read_failed = survey_failed_;
         p.gave_up = failed_ >= 0;
         p.failed = failed_;
         p.refused = refused_;
@@ -817,14 +733,12 @@ private:
     Job job_ = Job::None;
     Target next_;
     bool booting_ = false, have_next_ = false, halt_seen_ = false, released_ = false, keys_used_ = false;
-    bool panel_list_ = false, survey_due_ = false, survey_failed_ = false, after_panel_ = false;
+    bool panel_list_ = false;
     int loaded_ = -1, failed_ = -1, loading_ = -1;
     int edit_ = -1, edit_value_ = 0, refused_ = -1, refused_value_ = 0;
     int bypass_unit_ = 0, bypass_presses_ = 0, bypass_refused_[2] = {-1, -1};
     int mode_unit_ = 0, mode_presses_ = 0, mode_before_ = 0, mode_refused_[2] = {-1, -1};
     bool mode_value_ = false, awaiting_ = false;
-    int survey_steps_ = 0, unit_before_ = 0;
-    int pages_number_ = -1, pages_list_ = -1;   // the program ($5B20, $5B25) the pages were read for
     bool adopt_panel_ = false;
     int adopt_program_ = -1;
     uint32_t adopt_serial_ = 0, offered_for_ = 0;

@@ -8,6 +8,7 @@ const juce::Colour kBg{0xff1d1f22}, kText{0xffe6e6e6}, kDim{0xff7a7d82},
 constexpr int kW = 560, kRowH = 30, kPad = 16, kNameW = 150, kReadW = 130;
 // grouped controls: boxes kBoxW wide, kGap apart; the shared controls in columns as wide below
 constexpr int kBoxW = 520, kGap = 16, kBoxHead = 28, kBoxFoot = 8, kBoxNameW = 104, kBoxInset = 10;
+constexpr int kSoftNameW = 170;   // the name column of a box with soft rows: the machine's names are longer
 constexpr float kPanelPxPerMm = 2.4f;   // the hardware panel's scale (a 19" face is ~1160 px)
 }  // namespace
 
@@ -37,7 +38,9 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
             r->pos = prm.group_pos;
             if (at == groups_.end()) groups_.push_back(g);
         }
-        r->name.setText(r->group >= 0 && !prm.short_name.empty() ? prm.short_name : prm.name, juce::dontSendNotification);
+        r->name0 = r->group >= 0 && !prm.short_name.empty() ? prm.short_name : prm.name;
+        r->name.setText(r->name0, juce::dontSendNotification);
+        r->soft = prm.soft;
         r->name.setColour(juce::Label::textColourId, kText);
         r->readout.setColour(juce::Label::textColourId, kAccent);
         r->readout.setJustificationType(juce::Justification::centredRight);
@@ -157,14 +160,20 @@ void Editor::setMode(bool hardware) {
         panelView_->setVisible(hardware);
         if (!hardware) panelView_->releaseAll();
     }
+    showRows();
+    layoutSize();
+}
+
+void Editor::showRows() {
+    const bool hardware = proc_.hardwareMode();
     for (auto& r : rows_) {
-        const bool show = !hardware || r.get() == mixRow();   // the kit's Mix is not on any panel: it stays
+        // the kit's Mix is not on any panel: it stays
+        const bool show = (!hardware || r.get() == mixRow()) && r->shown;
         r->name.setVisible(show);
         r->readout.setVisible(show);
         r->control()->setVisible(show);
-        if (r->sync) r->sync->setVisible(!hardware);
+        if (r->sync) r->sync->setVisible(!hardware && r->shown);
     }
-    layoutSize();
 }
 
 // The layout is made at a native size (one per mode) and drawn scaled to the window: the window
@@ -278,7 +287,9 @@ void Editor::layoutNative() {
     };
     boxes_.clear();
     if (groups_.empty()) {
-        for (auto& r : rows_) place(*r, b.removeFromTop(kRowH), kNameW);
+        auto rows = b.removeFromTop(easyHeight());
+        for (auto& r : rows_)
+            if (r->shown) place(*r, rows.removeFromTop(kRowH), kNameW);
     } else {
         const int cols = columns();
         auto rows = b.removeFromTop(easyHeight());
@@ -286,7 +297,7 @@ void Editor::layoutNative() {
         auto n = groupCounts(nShared);
         std::vector<Row*> shared;
         for (auto& r : rows_)
-            if (r->group < 0) shared.push_back(r.get());
+            if (r->group < 0 && r->shown) shared.push_back(r.get());
         for (size_t k = 0; k < n.size(); k += size_t(cols)) {
             int most = 0;
             for (size_t j = k; j < std::min(n.size(), k + size_t(cols)); j++) most = std::max(most, n[j]);
@@ -299,10 +310,13 @@ void Editor::layoutNative() {
                 auto in = box.reduced(kBoxInset, 0);
                 in.removeFromTop(kBoxHead);
                 std::vector<Row*> members;
+                bool soft = false;
                 for (auto& r : rows_)
-                    if (r->group == int(j)) members.push_back(r.get());
+                    if (r->group == int(j)) members.push_back(r.get()), soft |= r->soft;
                 std::stable_sort(members.begin(), members.end(), [](Row* a, Row* b) { return a->pos < b->pos; });
-                for (auto* r : members) place(*r, in.removeFromTop(kRowH), kBoxNameW);
+                // soft rows not in use leave no gap: the rest close up, the box keeps its size
+                for (auto* r : members)
+                    if (r->shown) place(*r, in.removeFromTop(kRowH), soft ? kSoftNameW : kBoxNameW);
             }
         }
         if (!shared.empty()) {
@@ -332,6 +346,7 @@ void Editor::timerCallback() {
     auto r = proc_.host().readouts();
     const auto& info = proc_.info();
     bool have = proc_.host().has_machine();
+    bool relayout = false;
     for (size_t i = 0; i < rows_.size(); i++) {
         auto& row = *rows_[i];
         juce::String text;
@@ -340,8 +355,17 @@ void Editor::timerCallback() {
         if (have && i < info.params.size() && i < r.param.size()) {
             text = r.param[i];
             used = !text.isEmpty();
+            if (text.trim().isEmpty()) text = {};   // only spaces: in use, the control says it
         } else if (auto* prm = proc_.params.getParameter(id)) {
             text = prm->getCurrentValueAsText();
+        }
+        if (row.soft) {   // the machine's name for it now; hidden while unused (shown while no machine runs)
+            const juce::String label = have && i < r.label.size() ? juce::String(r.label[i]).trim() : juce::String();
+            const juce::String name = label.isEmpty() ? row.name0 : label;
+            if (row.name.getText() != name) row.name.setText(name, juce::dontSendNotification);
+            const bool shown = !have || used;
+            if (shown != row.shown) row.shown = shown, relayout = true;
+            if (!have) text = {};   // the slot's number means nothing without the machine
         }
         const int sc = row.sync ? proc_.syncChoice(i) : 0;
         if (sc > 0 && used) text = Processor::syncChoices()[sc] + juce::String(juce::CharPointer_UTF8(" \xc2\xb7 ")) + text;
@@ -350,6 +374,10 @@ void Editor::timerCallback() {
         row.readout.setText(used ? text : juce::String(juce::CharPointer_UTF8("\xe2\x80\x94")), juce::dontSendNotification);
         row.name.setAlpha(used ? 1.0f : 0.4f);
         row.control()->setAlpha(used && sc == 0 ? 1.0f : 0.4f);   // the tempo sets it
+    }
+    if (relayout) {
+        showRows();
+        if (!proc_.hardwareMode()) layoutNative();
     }
     // only when something needs attention (no ROMs, a ROM problem, the machine's own notes); the
     // ROM set in use is on the ROM button's tooltip

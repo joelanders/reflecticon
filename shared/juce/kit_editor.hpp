@@ -32,6 +32,7 @@ private:
     int easyHeight() const;   // the rows' part of the easy layout
     int columns() const { return std::min(2, int(groups_.size())); }
     std::vector<int> groupCounts(int& shared) const;
+    void showRows();          // each row's components visible or not (mode, soft rows in use)
 
     struct Row {
         juce::Label name, readout;
@@ -46,6 +47,9 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> syncA;
         int group = -1;   // index in groups_, or -1: the shared controls under the boxes
         int pos = 0;      // order in its box (Param::group_pos)
+        bool soft = false;    // Param::soft: named by the machine, hidden while unused
+        bool shown = true;    // false: a soft row the machine's setting does not use
+        juce::String name0;   // the table's name, for a soft row the machine gives none
         juce::Component* control() const {
             return slider ? (juce::Component*)slider.get()
                    : combo ? (juce::Component*)combo.get()

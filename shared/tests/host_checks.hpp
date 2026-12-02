@@ -570,6 +570,58 @@ inline int run_latency_check(const kit::MachineType& t, const kit::RomSet& roms,
     return fails;
 }
 
+// ---- soft parameters ----
+// A machine with Param::soft slots names every slot its setting uses (Readouts::label), so the editor
+// never shows a used slot under the table's placeholder name; labels go to soft slots only, one per
+// parameter or none at all; within a box no two slots in use share a name; and the defaults use at
+// least one. `settle`: audio run before the readouts are read.
+inline int run_soft_check(const kit::MachineType& t, const kit::RomSet& roms, double settle) {
+    std::vector<size_t> soft;
+    for (size_t i = 0; i < t.info.params.size(); i++)
+        if (t.info.params[i].soft) soft.push_back(i);
+    if (soft.empty()) {
+        std::printf("  --   no soft parameters\n");
+        return 0;
+    }
+    Params p(t.info);
+    kit::Host* hp = nullptr;
+    render(t, roms, p, 48000, 0.3, [](int) { return 256; }, &hp);
+    std::unique_ptr<kit::Host> h(hp);
+    run_audio(*h, settle);
+    const auto r = h->readouts();
+    int fails = 0;
+    auto fail = [&](const std::string& what) {
+        std::printf("  FAIL soft parameters: %s\n", what.c_str());
+        fails++;
+    };
+    if (!r.label.empty() && r.label.size() != t.info.params.size())
+        fail(std::to_string(r.label.size()) + " labels for " + std::to_string(t.info.params.size()) + " parameters");
+    for (size_t i = 0; i < r.label.size() && i < t.info.params.size(); i++)
+        if (!r.label[i].empty() && !t.info.params[i].soft) fail(t.info.params[i].id + " is not soft but is labelled \"" + r.label[i] + "\"");
+    std::map<std::string, std::string> seen;   // group + label -> id
+    std::string some;
+    int used = 0;
+    for (size_t i : soft) {
+        const std::string text = i < r.param.size() ? r.param[i] : "";
+        if (text.empty()) continue;
+        used++;
+        const std::string label = i < r.label.size() ? r.label[i] : "";
+        const auto& prm = t.info.params[i];
+        if (label.empty()) {
+            fail(prm.id + " is in use (\"" + text + "\") with no label: the editor shows it as \"" +
+                 (prm.short_name.empty() ? prm.name : prm.short_name) + "\"");
+            continue;
+        }
+        auto [at, fresh] = seen.emplace(prm.group + "\n" + label, prm.id);
+        if (!fresh) fail(prm.id + " and " + at->second + " are both \"" + label + "\" in " + (prm.group.empty() ? "the editor" : prm.group));
+        if (used <= 4) some += (some.empty() ? "\"" : ", \"") + label + " " + text + "\"";
+    }
+    if (!used) fail("none of the " + std::to_string(soft.size()) + " is in use in the default settings");
+    if (!fails)
+        std::printf("  ok   soft parameters: %d of %zu in use, each named (%s%s)\n", used, soft.size(), some.c_str(), used > 4 ? ", ..." : "");
+    return fails;
+}
+
 // ---- every check, in one call ----
 // What only the machine knows, for run_standard_checks. Every check runs unless `skip` names it
 // with a reason; a check that needs something here and gets neither that nor a reason FAILS, so a
@@ -607,7 +659,7 @@ struct Spec {
     std::optional<Override> panel_override;
     // "latency": settings in which the output is the input, delayed only by the latency.
     std::optional<std::vector<float>> dry;
-    // Checks not run, by name ("host", "tail", "session start", "latency", "panel layout",
+    // Checks not run, by name ("host", "tail", "session start", "latency", "soft", "panel layout",
     // "panel key", "panel override"), each with the reason, which is printed.
     std::map<std::string, std::string> skip;
 };
@@ -648,6 +700,7 @@ inline int run_standard_checks(const kit::MachineType& t, const kit::RomSet& rom
         if (!s.dry) missing("latency", "dry setting");
         else fails += run_latency_check(t, roms, *s.dry);
     }
+    if (section("soft", "soft parameters are named")) fails += run_soft_check(t, roms, std::max(1.0, s.settle_seconds));
     if (section("panel layout", "the hardware panel's layout")) {
         if (!has_panel) std::printf("  --   no hardware panel\n");
         else fails += run_panel_layout_checks(t, roms);

@@ -97,6 +97,11 @@ int main(int argc, char** argv) {
         proc->host().sync();
         run(0.1);
     }
+    // what the processor's timer does in a host: take what the machine offers (a load's values)
+    proc->host().refresh_panel();
+    proc->adoptPanelSettings();
+    proc->host().sync();
+    run(0.1);
     proc->host().refresh_panel();
     proc->host().refresh_readouts();
     std::unique_ptr<juce::AudioProcessorEditor> ed(proc->createEditor());
