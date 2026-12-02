@@ -51,4 +51,7 @@ ARGS="$*"
 [ -z "$ARGS" ] || want sst282 && build sst282 sst282plug
 # the SP2016 core runs the ROM's handlers in a small VM that throws on a bad step and catches it
 [ -z "$ARGS" ] || want sp2016 && XFLAGS=-fexceptions build sp2016 sp2016plug $ROOT/sp2016/core/sp2016.cpp
+# the DP/4 and DP/2 share the ES5510 core in ensoniq/
+[ -z "$ARGS" ] || want dp4 && build dp4 dp4plug $ROOT/dp4/core/dp4.cpp $ROOT/dp4/core/analog.cpp $ROOT/ensoniq/es5510/es5510.cpp
+[ -z "$ARGS" ] || want dp2 && build dp2 dp2plug $ROOT/ensoniq/es5510/es5510.cpp
 if want stub && [ -n "$ARGS" ]; then DIR=$ROOT/shared/tests/stub build stub stubplug; fi

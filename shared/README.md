@@ -1,6 +1,6 @@
 # Shared code
 
-The plugin and web framework every machine folder (`rmx16/`, `dmx1580/`, `dn780/`, `sg323/`, `qrs/`, `sst282/`, `sp2016/`) is
+The plugin and web framework every machine folder (`rmx16/`, `dmx1580/`, `dn780/`, `sg323/`, `qrs/`, `sst282/`, `sp2016/`, `dp4/`, `dp2/`) is
 built on. Imported 2026-11-20 from the private gear-plugins repo, where it was
 `shared/plugin-kit/`; the code still calls itself the kit (`kit::`, `kit_*.cpp`,
 `add_machine_plugin`). Their plugin names and codes are listed in the top-level README. The 224's own plugin (`224/juce-plugin/`) is not built on this yet.
@@ -75,6 +75,8 @@ build/sg323/sg323_check_machine <folder with the 0803-0808 PROM images, binary>
 build/qrs/qrs_check_machine <folder with the MY U426, SIP U508 and DY U633 PROM images, binary>
 build/sst282/sst282_check_machine <folder with the U35 and U19 PROM images, binary or the text dumps>
 build/sp2016/sp2016_check_machine <folder with the seven 4 KB program ROM dumps>
+build/dp4/dp4_check_machine <folder with the 1.15 OS and data EPROM images>
+build/dp2/dp2_check_machine <folder with the 1.02 U28 and U27 EPROM images>
 ```
 
 ## Checks on a pull request
@@ -110,6 +112,8 @@ kept in the browser). See `web/README.md`.
 | QRS (PROMs MY U426, SIP U508, DY U633) | plugin builds; kit checks, readout checks, the factory programs' reverb times (within 6 % of the QRS project's measurements), an impulse through the host (delays, FREEZE, MUTE), panel checks, ROM handling (near-miss SIP repair, swapped slots, page-level diffs), changes while a tail rings, extremes, 44.1-192 kHz, blocks 1-4096, auval and pluginval (strictness 10) pass. The core is the QRS project's C++ port, bit-exact with its gate-checked model from ADC words to DAC words; the converters run at 80 kHz inside (68x real time). The known SIP dump's seven rotted bytes are repaired by masks. Hardware panel (2026-11-26) drawn from the manual. Not yet: compared with a real unit (8 kHz -5.9 dB against the spec's -3, the RT offset); ENHANCE, copying and the user memories |
 | SST-282 (PROMs U35, U19) | plugin builds; kit checks, readout checks (audition taps and reverb tap sets from the PROMs), Room 1's taps heard at their PROM times, the panel keys (PUSH TO SET with the echo pot) and pluginval (strictness 10) pass. The core is the SST-282 project's C++ port of its Python model, byte for byte with the same float flags; runs at 96 kHz inside (~180x real time). Takes the binary images or the published text dumps. Not yet: the pot tapers and which decay state is LONG are guesses; the tail is shorter above 1 kHz than one commercial IR set of a real unit (no hardware cause found) |
 | SP2016 (seven program ROMs) | plugin builds; kit checks, readout checks (decay as the unit's display shows it, pre-delay in ms), an impulse heard in every program, pre-delay moving the reverb by the set time, live knob changes without allocation, and pluginval (strictness 10) pass. The core is the SP2016 project's C++ port of its Python model, bit for bit; each knob change re-runs the program's own ROM handlers on the control thread and hands the result to the audio thread. Runs at 39,051 Hz inside (30x real time). Programs: Room, Plate, Hi Density Plate, Stereo Room, Gated Reverb (its gate decoded from the ROM's host loop; tick rate and level scale assumed), RMX Simulation + (REVERSE, NONLIN, NATURAL), Multi Tap Delay (taps, last tap from 300 ms, envelope, spacing, pre-delays; feedback at zero), Generic Reverb (no recording to compare). Hardware panel: the 16-character display with the unit's own wording, PROGRAM / PARAMETER / COMMAND / DEFINE / EXECUTE / SOFT KEY, the adjust slider (by rate on wide ranges), input, output and mix faders, meters and status lamps. Stereo Room's room size is left out: it is in the ROM's table, but its value is never read and the manual lists no such control for the program. Not yet: one parameter list for all programs (the others' knobs read blank); commands limited to the softkeys (input off, reverb clear); all seven ROMs are needed |
+| DP/4 (1.15 OS and data EPROMs) | kit checks, readout checks (configurations and 1U/2U/4U presets named as the unit's display shows them), the four inputs and outputs on the host's pair, impulses, live changes, the hardware panel and the battery RAM pass; the plugin is not built yet. The whole machine runs live (3.5x real time): the unit's OS on a 6803 core loads its four ES5510s (`ensoniq/`), and the plugin sets it as a MIDI controller does, the configuration on channel 5 and the units' presets on 1-4. Hardware panel drawn by function (no photograph): keys, data knob, LCD, digits and LEDs from the OS; a configuration loaded there is adopted. The analog model (`dp4/core/analog.h`, from the DP/4+ analog board) is behind a hook, off. Not yet: the classic DP/4's own analog board and 4U output routing (no schematic); a preset chosen on the panel is marked, not adopted |
+| DP/2 (1.02 U28 and U27 EPROMs) | kit checks, readout checks (2U presets 0-99 named as the unit's display shows them), impulses, live changes, the hardware panel and the battery RAM pass; the plugin is not built yet. The whole machine runs live (6.7x real time): the unit's OS on a 6303 core loads its two ES5510s (`ensoniq/`), and the plugin loads a preset as a MIDI program change on channel 1 does. Hardware panel drawn by function (no photograph): keys, data knob, LCD, digits and LEDs from the OS; a preset chosen there is adopted. Not yet: an analog model (the hook is there); configurations only from the panel |
 
 Planned: the others.
 
@@ -147,6 +151,8 @@ What the fixed figures do not cover, and what is not known:
 | StarGate 323 | 10 s | Every room on its longest decay rings 7.8 s at most. |
 | SP2016 | 60 s | Every program's every decay step rings 32 s at most (Hi Density Plate at 50 s), except Hi Density Plate at 100 s, which decays over about 100 s until the fixed-point loop's noise stops it, 41 dB down, at 47 s. The rings follow the decay the unit's display shows. |
 | SST-282 | 10 s | Full feedback with the longest echo rings 8.5 s. |
+| DP/4 | 30 s; configurations 4, 40 and 49 endless (with the configuration's own presets) | The other factory configurations ring 11.2 s at most (45, The Pad Maker). 4 (PitchSwept Chain) and 40 (DDL Plt Flanger) still sound 115 s after a burst, and 49 (Lunar Self-Gen) sounds with no input. A preset set on a unit (from the host or the panel) is not measured: the user presets in battery RAM can be anything. |
+| DP/2 | 30 s; programs 56 and 90 endless | The other factory programs ring 21.3 s at most (69, Delay & Reverb 2). 56 (30th St. Station) and 90 (Blazing Phaser) do not die away. A user preset in battery RAM is not measured. |
 
 An alternative considered and not built: each machine timing its own ring on an impulse whenever a
 setting changes. Exact, but it needs CPU on every change and threading in the kit, for a figure
