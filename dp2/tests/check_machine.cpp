@@ -6,8 +6,9 @@
 //   5. the hardware panel: NEXT and the data knob on the keys, adopting what they set, SYSTEM/MIDI and
 //      back, and the battery RAM across a reboot;
 //   6. the easy controls: the preset menu, the units' parameter slots (readouts, values set through
-//      the OS and heard, offered back after a load), bypass, the INPUT and OUTPUT pots, no allocation
-//      while they change, and a saved session keeping the edits.
+//      the OS and heard, offered back after a load; GainChange shown as a meter), bypass and its mode
+//      (dry or killed, heard; a program load keeps it), the INPUT and OUTPUT pots, no allocation while
+//      they change, and a saved session keeping the edits.
 #define KIT_COUNT_ALLOCATIONS
 #include "../plugin/dp2_machine.hpp"
 #include "../plugin/dp2_panel.hpp"
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <random>
+#include <set>
 
 namespace {
 
@@ -242,6 +244,7 @@ int main(int argc, char** argv) {
     {
         const int a01 = param("a01"), a03 = param("a03"), a05 = param("a05"), b01 = param("b01"), b03 = param("b03");
         const int b14 = param("b14"), b15 = param("b15"), byA = param("aBypass"), byB = param("bBypass");
+        const int mdA = param("aMode"), mdB = param("bMode");
         const int in = param("input"), out = param("output");
         // a host whose machine is installed and set, before any audio
         auto live = [&](Params& p) {
@@ -288,6 +291,36 @@ int main(int argc, char** argv) {
                 }
                 check(same, "each the name a load shows:" + seen);
             }
+            // every program's slots read as "name=value" (or a meter), no two alike in a unit
+            int odd = 0;
+            std::string first_odd, spot;
+            for (int n = 0; n < 100; n++) {
+                m->set_params(vals(n));
+                const auto r = m->readouts();
+                for (int u = 0; u < 2; u++) {
+                    std::set<std::string> names;
+                    for (int k = 0; k < 23; k++) {
+                        const std::string& x = r.param[size_t((u ? b01 : a01) + k)];
+                        if (x.empty()) continue;
+                        const bool meter = x.size() > 8 && x.compare(x.size() - 8, 8, " (meter)") == 0;
+                        if ((!meter && x.find('=') == std::string::npos) || x.find(" / ") != std::string::npos ||
+                            !names.insert(x.substr(0, x.find('='))).second) {
+                            if (!odd++) first_odd = std::to_string(n) + " " + char('A' + u) + std::to_string(k + 1) + " [" + x + "]";
+                        }
+                    }
+                }
+                if (n == 6) spot += " [" + r.param[size_t(b01 + 8)] + "] [" + r.param[size_t(b01 + 5)] + "]";
+                if (n == 26) spot += " [" + r.param[size_t(b01 + 10)] + "]";
+                if (n == 35) spot += " [" + r.param[size_t(b01 + 12)] + "]";
+                if (n == 36) spot += " [" + r.param[size_t(b01 + 3)] + "]";
+                if (n == 46) spot += " [" + r.param[size_t(a03)] + "] [" + r.param[size_t(a01 + 6)] + "]";
+                if (n == 68) spot += " [" + r.param[size_t(a03)] + "] [" + r.param[size_t(a01 + 3)] + "]";
+            }
+            check(odd == 0 && spot == " [Noise Gate Off Below=-75dB] [GainChange (meter)] [LowPass Fc=16 K] [Slapback=101 ms] "
+                                      "[PitchShifter Vc1 Fine=+06] [PitchShifter Vc1 Semi=+12] [PitchShifter Vc2 Semi=-12] "
+                                      "[MultiTap 1 Time=750ms] [MultiTap 1 Level=76]",
+                  "all 100 programs' slots read as name=value, none alike in a unit:" + spot +
+                      (odd ? " (" + std::to_string(odd) + " not, first " + first_odd + ")" : ""));
         }
 
         // the slots: the OS's own edit pages, per program; blank past the algorithm's entries
@@ -331,6 +364,50 @@ int main(int argc, char** argv) {
             const auto rk = set(*h, p, {{param("b23"), 0.7f}});   // program 0's unit B has 22 entries: nothing to set
             check(rk.status.empty() && rk.param[size_t(param("b23"))].empty() && rk.param[size_t(param("b22"))] == rs.param[size_t(param("b22"))],
                   "a slot past the algorithm's entries changes nothing: B22 [" + rk.param[size_t(param("b22"))] + "], B23 blank");
+        }
+
+        // the bypass mode belongs to the configuration: a program load keeps it, and offers nothing for it;
+        // GainChange (program 26's expander on B, entry 5) is a meter: shown as one, nothing set
+        {
+            Params p(t.info);
+            auto h = live(p);
+            const auto r0 = h->readouts();
+            const auto rk = set(*h, p, {{mdA, 1.0f}});
+            const auto rl = set(*h, p, {{0, 0.0f}});
+            const auto offer = h->panel().adopt;   // the load offers the new program's slots, not the mode
+            const bool mode_offered = size_t(mdA) < offer.size() && !std::isnan(offer[size_t(mdA)]);
+            adopt(*h, p);
+            h->sync();
+            check(r0.param[size_t(mdA)] == "bypass (dry)" && r0.param[size_t(mdB)] == "bypass (dry)" && rk.param[size_t(mdA)] == "kill (silent)" &&
+                      rk.status.empty() && rk.panel.rfind("Versatile Hall|A:REV", 0) == 0 && rl.param[size_t(mdA)] == "kill (silent)" &&
+                      rl.param[size_t(mdB)] == "bypass (dry)" && !mode_offered && p.v[size_t(mdA)].load() == 1.0f &&
+                      rl.param[0] == "00 Best Small Space",
+                  "bypass mode: A [" + r0.param[size_t(mdA)] + "] -> [" + rk.param[size_t(mdA)] + "], back on [" + rk.panel +
+                      "]; after program 0 [" + rl.param[size_t(mdA)] + "] (" + (mode_offered ? "the mode offered" : "the mode not offered") + ")");
+            // set on the panel instead (CONFIG, EDIT, four pages right, the knob, SELECT, A): offered to the host
+            {
+                Params q(t.info);
+                auto g = live(q);
+                run_audio(*g, 0.3);
+                press(*g, {dp2plug::KeyConfig, dp2plug::KeyEdit, dp2plug::KeyRight, dp2plug::KeyRight, dp2plug::KeyRight,
+                           dp2plug::KeyRight});
+                press(*g, {dp2plug::KeyKnobUp, dp2plug::KeyKnobUp, dp2plug::KeySelect, dp2plug::KeyA});   // up again: k stays k
+                run_audio(*g, 2.0);
+                const bool got = adopt(*g, q);
+                g->sync();
+                run_audio(*g, 0.5);
+                g->refresh_readouts();
+                const auto rq = g->readouts();
+                check(got && q.v[size_t(mdA)].load() == 1.0f && q.v[size_t(mdB)].load() == 0.0f && rq.param[size_t(mdA)] == "kill (silent)" &&
+                          rq.param[0] == "02 Versatile Hall" && rq.status.empty(),
+                      "set on the panel: offered A mode " + std::to_string(q.v[size_t(mdA)].load()) + " [" + rq.param[size_t(mdA)] +
+                          "], program [" + rq.param[0] + "], display [" + rq.panel + "]");
+            }
+            const int b05 = param("b05");
+            const auto r26 = set(*h, p, {{0, 26.0f}});
+            const auto rg = set(*h, p, {{b05, 0.3f}});
+            check(r26.param[size_t(b05)] == "GainChange (meter)" && rg.param[size_t(b05)] == r26.param[size_t(b05)] && rg.status.empty(),
+                  "program 26, B5 [" + r26.param[size_t(b05)] + "]; moved: [" + rg.param[size_t(b05)] + "], status [" + rg.status + "]");
         }
 
         // heard: program 2's hall with A's decay at the top rings longer
@@ -388,13 +465,23 @@ int main(int argc, char** argv) {
             };
             auto db = [](double a, double b) { return 20 * std::log10((a + 1e-12) / (b + 1e-12)); };
             const Out base = noise_of({}), byp = noise_of({{byA, 1.0f}}), both = noise_of({{byA, 1.0f}, {byB, 1.0f}});
-            char b[200];
+            const Out kmode = noise_of({{mdA, 1.0f}}), kill = noise_of({{mdA, 1.0f}, {byA, 1.0f}});
+            char b[240];
             std::snprintf(b, sizeof b, "bypass: A [%s] %+.1f / %+.1f dB, A and B [%s %s] %+.1f / %+.1f dB against both on",
                           byp.r.param[size_t(byA)].c_str(), db(byp.rms_l, base.rms_l), db(byp.rms_r, base.rms_r),
                           both.r.param[size_t(byA)].c_str(), both.r.param[size_t(byB)].c_str(), db(both.rms_l, base.rms_l),
                           db(both.rms_r, base.rms_r));
-            check(base.r.param[size_t(byA)] == "on" && byp.r.param[size_t(byA)] == "bypassed" && byp.r.param[size_t(byB)] == "on" &&
-                      both.r.param[size_t(byB)] == "bypassed" && std::abs(db(byp.rms_l, base.rms_l)) + std::abs(db(byp.rms_r, base.rms_r)) > 0.5,
+            check(base.r.param[size_t(byA)] == "on" && byp.r.param[size_t(byA)] == "bypassed (dry)" && byp.r.param[size_t(byB)] == "on" &&
+                      both.r.param[size_t(byB)] == "bypassed (dry)" && std::abs(db(byp.rms_l, base.rms_l)) + std::abs(db(byp.rms_r, base.rms_r)) > 0.5,
+                  b);
+            // kill: A's output gone (B's hall alone is quieter than both), against bypass's dry signal (louder);
+            // the mode alone changes nothing heard; the panel back on the program, A selected
+            std::snprintf(b, sizeof b, "kill: A [%s, %s] %+.1f / %+.1f dB against both on; the mode alone [%s] %+.1f dB; display [%.32s]",
+                          kill.r.param[size_t(byA)].c_str(), kill.r.param[size_t(mdA)].c_str(), db(kill.rms_l, base.rms_l), db(kill.rms_r, base.rms_r),
+                          kmode.r.param[size_t(byA)].c_str(), db(kmode.rms_l, base.rms_l), kill.lcd.c_str());
+            check(kill.r.param[size_t(byA)] == "killed" && kmode.r.param[size_t(byA)] == "on" && db(kill.rms_l, base.rms_l) < -1.0 &&
+                      db(kill.rms_r, base.rms_r) < -1.0 && db(kill.rms_l, byp.rms_l) < -3.0 && std::abs(db(kmode.rms_l, base.rms_l)) < 0.3 &&
+                      kill.lcd.rfind("Versatile Hall", 0) == 0 && kill.lcd.compare(16, 5, "A:REV") == 0,
                   b);
             const Out o6 = noise_of({{out, 6.0f}}), ooff = noise_of({{out, -60.0f}}), i6 = noise_of({{in, 6.0f}}), ioff = noise_of({{in, -60.0f}});
             std::snprintf(b, sizeof b, "OUTPUT +6 dB [%s]: %+.2f dB; off [%s]: %s", o6.r.param[size_t(out)].c_str(), db(o6.rms_l, base.rms_l),
@@ -411,7 +498,7 @@ int main(int argc, char** argv) {
             Params p(t.info);
             auto h = live(p);
             run_audio(*h, 0.5);
-            set(*h, p, {{a03, 0.9f}, {a05, 0.25f}, {b03, 0.2f}, {b01, 0.6f}, {byB, 1.0f}, {in, 3.0f}});
+            set(*h, p, {{a03, 0.9f}, {a05, 0.25f}, {b03, 0.2f}, {b01, 0.6f}, {byB, 1.0f}, {mdB, 1.0f}, {in, 3.0f}});
             std::vector<float> z(256, 0.0f), ol(256), orr(256);
             const float* zi[2] = {z.data(), z.data()};
             bool error_seen = false;
@@ -425,7 +512,7 @@ int main(int argc, char** argv) {
                     error_seen = error_seen || h->panel().alpha.find("Error") != std::string::npos;
                 }
             }
-            check(allocations == 0, "slots, bypass and a pot changed while audio runs: no allocation on the audio thread");
+            check(allocations == 0, "slots, bypass, its mode and a pot changed while audio runs: no allocation on the audio thread");
             h->refresh_readouts();
             const auto r = h->readouts();
             check(!error_seen && r.status.empty(), "the OS took them one at a time: no SysEx error shown, status [" + r.status + "]");
@@ -441,7 +528,7 @@ int main(int argc, char** argv) {
             const auto rr = g.readouts();
             bool same = rr.param[0] == r.param[0];
             std::string differ;
-            for (int k = 0; k < b01 + 23; k++)
+            for (int k = 0; k < int(r.param.size()); k++)
                 if (rr.param[size_t(k)] != r.param[size_t(k)])
                     same = false, differ += " " + t.info.params[size_t(k)].id + " [" + r.param[size_t(k)] + "] -> [" + rr.param[size_t(k)] + "]";
             // and offers the host what it does not hold already, as after a load: A1 (the host here never
@@ -450,12 +537,15 @@ int main(int argc, char** argv) {
             g.refresh_panel();
             const auto ga = g.panel().adopt;
             auto off = [&](int i) { return ga.size() > size_t(i) ? ga[size_t(i)] : std::nanf(""); };
-            const bool back = std::abs(off(a01) - 1.0f) < 1e-6f && std::isnan(off(a03)) && std::isnan(off(byB)) && std::isnan(off(0));
+            const bool back = std::abs(off(a01) - 1.0f) < 1e-6f && std::isnan(off(a03)) && std::isnan(off(byB)) && std::isnan(off(mdB)) &&
+                              std::isnan(off(0));
             check(back, "and offers the host what it does not hold: A1 " + std::to_string(off(a01)) + ", A3 " + std::to_string(off(a03)) +
-                            ", B bypass " + std::to_string(off(byB)) + ", program " + std::to_string(off(0)));
+                            ", B bypass " + std::to_string(off(byB)) + ", B mode " + std::to_string(off(mdB)) + ", program " +
+                            std::to_string(off(0)));
             check(same && rr.status.empty(), "a session saved and reopened keeps the edits: A3 [" + rr.param[size_t(a03)] + "], A5 [" +
                                                  rr.param[size_t(a05)] + "], B1 [" + rr.param[size_t(b01)] + "], B3 [" +
-                                                 rr.param[size_t(b03)] + "], B bypass [" + rr.param[size_t(byB)] + "]" + differ +
+                                                 rr.param[size_t(b03)] + "], B bypass [" + rr.param[size_t(byB)] + "], B mode [" +
+                                                 rr.param[size_t(mdB)] + "]" + differ +
                                                  (rr.status.empty() ? "" : " (" + rr.status + ")"));
         }
     }

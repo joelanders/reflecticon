@@ -3,7 +3,8 @@
 //
 // The program (2U preset 0-99) is loaded the way a MIDI controller loads it, a program change on
 // channel 1; its readout is the name the unit's display shows, and the preset menu lists the 100
-// names as the unit holds them. Per unit A and B: the bypass, as the unit's key on the panel, and 23
+// names as the unit holds them. Per unit A and B: the bypass, as the unit's key on the panel; its mode
+// (bypass passes the input dry, kill passes nothing), the configuration's "(b)ypass (k)ill" page; and 23
 // parameter slots, the loaded algorithm's own entries in the order of its edit pages, each set through
 // the OS's SysEx parameter change and read back from its edit page ("Decay=2.15 sec"); a program load
 // offers its values back to the host. INPUT and OUTPUT are the front-panel pots around the

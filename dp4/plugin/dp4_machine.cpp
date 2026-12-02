@@ -21,7 +21,8 @@ enum P {
     Config, PresetA, PresetB, PresetC, PresetD, Inputs34, Outputs, Input, Output,
     BypassA, BypassB, BypassC, BypassD,
     Slot0,                              // unit u's slot k (field k + 1) is Slot0 + u * kSlots + k
-    NumParams = Slot0 + 4 * kSlots
+    ModeA = Slot0 + 4 * kSlots,         // what a bypass does: the configuration's (b)ypass (k)ill field per unit
+    NumParams = ModeA + 4
 };
 constexpr int slot_param(int u, int k) { return Slot0 + u * kSlots + k; }
 
@@ -194,7 +195,8 @@ public:
         // the units' bypass and parameters, as the latest RAM copy holds them
         for (int u = 0; u < 4; u++) {
             if (!(snap_.units >> u & 1)) continue;
-            o.param[size_t(BypassA + u)] = bypassed_[u] ? "bypassed" : "on";
+            o.param[size_t(BypassA + u)] = !bypassed_[u] ? "on" : mode_[u] ? "killed" : "bypassed (dry)";
+            if (mode_field_[u] >= 0) o.param[size_t(ModeA + u)] = mode_[u] ? "kill" : "bypass (dry)";
             for (int k = 0; k < kSlots; k++)
                 if (slot_[u][k].ok) o.param[size_t(slot_param(u, k))] = slot_[u][k].shown;
         }
@@ -285,14 +287,22 @@ private:
     };
 
     // ---- control thread: the latest RAM copy, read into the slots ----
+    // The offers are worked out on every call, not only with a new copy: a copy taken while the driver was
+    // still finishing a load offers nothing, and the next copy is half a second of machine time away.
     void refresh() const {
-        if (!reader_ || engine_.ram_serial() == snap_.serial) return;
+        if (!reader_) return;
+        const dp4::Shown p = engine_.panel();
+        if (engine_.ram_serial() != snap_.serial) read_copy(p);
+        offer(p);
+    }
+    void read_copy(const dp4::Shown& p) const {
         engine_.ram(ram_.data(), &snap_);
         reader_->load(ram_.data());
-        const dp4::Shown p = engine_.panel();
         for (int u = 0; u < 4; u++) {
             const uint8_t flags = ram_[size_t(0x510d - 0x4000 + u * 0x3c)];
             bypassed_[u] = (flags & 0x80) != 0;
+            mode_[u] = ram_[size_t(0x497e - 0x4000 + u)] != 0;
+            mode_field_[u] = reader_->find_field(4, uint16_t(0x497e + u));
             const bool separate = snap_.units >> u & 1;
             edited_[u] = separate && (flags & 0x04) != 0;
             const auto un = reader_->unit(u);
@@ -306,13 +316,15 @@ private:
                 s.wide = f.wide;
                 s.min = f.min, s.max = f.max, s.value = f.value;
                 s.shown = f.shown;
+                // the only read-only fields (all 300 presets) are the expanders' and gates' GainChange: a meter of
+                // the gain reduction now (DP/4+ manual, Section 2), which the RAM copy does not follow
+                if (f.read_only) s.shown = std::string(f.name) + " (meter)";
             }
         }
         if (!p.editing) {   // the OS holds what was sent: start again from what it holds
             for (int u = 0; u < 4; u++)
                 for (int k = 0; k < kSlots; k++) posted_raw_[u][k] = slot_[u][k].value;
         }
-        offer(p);
     }
 
     // What the OS holds and the host does not: offered for the host to adopt (PanelState::adopt). Built up
@@ -331,6 +343,12 @@ private:
                 for (int u = 0; u < 4; u++) put(PresetA + u, -1.0f);
             }
         }
+        // what was offered for an earlier load is withdrawn as soon as another load starts (or has happened), so
+        // the host cannot adopt one preset's values into the next; they are offered again from the new copy
+        if (p.busy || p.load_gen != offers_gen_) {
+            withdraw_units();
+            if (!p.busy) offers_gen_ = p.load_gen;
+        }
         if (!host_seen_.empty() && !p.editing && !p.busy && snap_.load_gen == p.load_gen) {
             for (int u = 0; u < 4; u++) {
                 const bool separate = snap_.units >> u & 1;
@@ -339,6 +357,12 @@ private:
                 if (separate && host_byp != bypassed_[u] && offered_byp_[u] != int(bypassed_[u])) {
                     put(bi, bypassed_[u] ? 1.0f : 0.0f);
                     offered_byp_[u] = int(bypassed_[u]);
+                }
+                const int mi = ModeA + u;
+                const bool host_kill = believed(mi) > 0.5f;
+                if (separate && mode_field_[u] >= 0 && host_kill != mode_[u] && offered_mode_[u] != int(mode_[u])) {
+                    put(mi, mode_[u] ? 1.0f : 0.0f);
+                    offered_mode_[u] = int(mode_[u]);
                 }
                 for (int k = 0; k < kSlots; k++) {
                     const int i = slot_param(u, k);
@@ -355,6 +379,18 @@ private:
         }
         if (any) adopt_serial_++;
     }
+    // the units' offers (bypass, mode, slots) taken back: none of them stands for what the OS will hold next
+    void withdraw_units() const {
+        for (int u = 0; u < 4; u++) {
+            offer_vec_[size_t(BypassA + u)] = std::nanf("");
+            offer_vec_[size_t(ModeA + u)] = std::nanf("");
+            offered_byp_[u] = offered_mode_[u] = -1;
+            for (int k = 0; k < kSlots; k++) {
+                offer_vec_[size_t(slot_param(u, k))] = std::nanf("");
+                offered_raw_[u][k] = kNone;
+            }
+        }
+    }
     // what the host holds, as far as the machine can tell: the newest of its last value and what was offered
     float believed(int i) const {
         const float x = offer_vec_[size_t(i)];
@@ -369,12 +405,16 @@ private:
         const bool first = host_seen_.empty();
         if (first) host_seen_ = v;
         bool sent = false;
+        // a value the host changed since its last call, and not to a value that was on offer for it since then
+        // (an adopt: the host writes those without a set_params, so another parameter's call may come first)
+        auto changed = [&](int i) { return !first && std::fabs(v[size_t(i)] - host_seen_[size_t(i)]) >= 1e-6f; };
         auto moved = [&](int i) {
-            if (first || std::fabs(v[size_t(i)] - host_seen_[size_t(i)]) < 1e-6f) return false;
+            if (!changed(i)) return false;
             for (int h = 0; h < std::min(hist_n_[i], kHist); h++)
                 if (std::fabs(v[size_t(i)] - hist_[i][h]) < 1e-6f) return false;   // an adopted offer
             return true;
         };
+        if (reload) withdraw_units();   // the target changes: what the OS holds now is about to go
         for (int i = 0; i < NumParams; i++)
             if (moved(i) || (i <= PresetD && std::fabs(v[size_t(i)] - host_seen_[size_t(i)]) > 1e-6f)) offer_vec_[size_t(i)] = std::nanf("");
         for (int u = 0; u < 4 && !reload; u++) {
@@ -384,6 +424,14 @@ private:
                 edits_.bypass[u] = v[size_t(bi)] > 0.5f ? 1 : 0;
                 edits_.bypass_serial[u]++;
                 offered_byp_[u] = -1;
+                sent = true;
+            }
+            const int mi = ModeA + u;
+            if (moved(mi) && separate && mode_field_[u] >= 0) {
+                edits_.mode[u] = v[size_t(mi)] > 0.5f ? 1 : 0;
+                edits_.mode_field[u] = int8_t(mode_field_[u]);
+                edits_.mode_serial[u]++;
+                offered_mode_[u] = -1;
                 sent = true;
             }
             for (int k = 0; k < kSlots; k++) {
@@ -399,8 +447,13 @@ private:
                 sent = true;
             }
         }
+        // from here, what the host may adopt is what stands on offer now and what is offered later: an offer
+        // made before this call and still standing stays an adopt, not a move, if it comes in a later call
+        for (int i = 0; i < NumParams; i++) {
+            hist_n_[i] = 0;
+            if (!std::isnan(offer_vec_[size_t(i)])) hist_[i][hist_n_[i]++] = offer_vec_[size_t(i)];
+        }
         host_seen_ = v;
-        for (int i = 0; i < NumParams; i++) hist_n_[i] = 0;
         if (sent) {
             edits_.load_gen = snap_.load_gen;
             engine_.set_edits(edits_);
@@ -425,14 +478,17 @@ private:
     mutable dp4::Loaded snap_;
     mutable Slot slot_[4][kSlots];
     mutable bool bypassed_[4] = {};
+    mutable bool mode_[4] = {};                       // (b)ypass (k)ill: true = kill ($497E + u)
+    mutable int mode_field_[4] = {-1, -1, -1, -1};    // its field in the configuration (SysEx unit 4)
+    mutable int offered_mode_[4] = {-1, -1, -1, -1};
     mutable bool edited_[4] = {};   // the unit's preset is edited (byte 0 bit 2), separate units only
     mutable int posted_raw_[4][kSlots] = {};
     mutable int offered_raw_[4][kSlots] = {};
     mutable int offered_byp_[4] = {-1, -1, -1, -1};
     mutable std::vector<float> offer_vec_;
-    mutable float hist_[NumParams][kHist] = {};   // values offered since the host's last set_params
+    mutable float hist_[NumParams][kHist] = {};   // values on offer at any time since the host's last set_params
     mutable int hist_n_[NumParams] = {};
-    mutable uint32_t adopt_serial_ = 0, engine_adopt_seen_ = 0;
+    mutable uint32_t adopt_serial_ = 0, engine_adopt_seen_ = 0, offers_gen_ = 0;
     mutable kit::FirmwareOffer offer_;
 };
 
@@ -482,17 +538,22 @@ kit::Info make_info() {
             std::snprintf(name, sizeof name, "Unit %c parameter %d", kUnit[u], k + 1);
             i.params.push_back({id, name, K::Float, 0, 1, 0, {}, ""});
         }
+    for (int u = 0; u < 4; u++)
+        i.params.push_back({std::string("mode") + kUnit[u], std::string("Bypass mode ") + kUnit[u], K::Choice, 0, 1, 0,
+                            {"bypass (dry)", "kill"}, ""});
     kit::group(i.params, "Configuration", {{"config", "Configuration"}, {"inputs34", "Inputs 3/4"}, {"outputs", "Outputs"}});
     kit::group(i.params, "Levels", {{"input", "Input"}, {"output", "Output"}});
     for (int u = 0; u < 4; u++) {
         const std::string g = std::string("Unit ") + kUnit[u];
         for (auto& p : i.params) {
             const bool mine = p.id == std::string("preset") + kUnit[u] || p.id == std::string("bypass") + kUnit[u] ||
+                              p.id == std::string("mode") + kUnit[u] ||
                               (p.id.size() == 7 && p.id.compare(0, 4, "slot") == 0 && p.id[4] == kUnit[u]);
             if (!mine) continue;
             p.group = g;
-            p.short_name = p.id[0] == 'p' ? "Preset" : p.id[0] == 'b' ? "Bypass" : "Param " + std::to_string(std::stoi(p.id.substr(5)));
-            p.group_pos = p.id[0] == 'p' ? 0 : p.id[0] == 'b' ? 1 : 1 + std::stoi(p.id.substr(5));
+            p.short_name = p.id[0] == 'p' ? "Preset" : p.id[0] == 'b' ? "Bypass" : p.id[0] == 'm' ? "Bypass mode"
+                                                                                  : "Param " + std::to_string(std::stoi(p.id.substr(5)));
+            p.group_pos = p.id[0] == 'p' ? 0 : p.id[0] == 'b' ? 1 : p.id[0] == 'm' ? 2 : 2 + std::stoi(p.id.substr(5));
         }
     }
     i.groups = {"Configuration", "Levels", "Unit A", "Unit B", "Unit C", "Unit D"};
@@ -516,9 +577,10 @@ kit::Info make_info() {
          "The DP/4 has four inputs: the host's pair always feeds inputs 1/2; this sets whether it feeds 3/4 too "
          "(configurations with more than one source then hear it on each)."},
         {"outputs",
-         "The DP/4 has four outputs: which the host hears. 1/2 and 3/4 mixes the pairs at half level each. In "
-         "configurations of one 4U unit, outputs 1/2 carry the whole unit and 3/4 are muted, as on the DP/4+ "
-         "board, so 1/2 and 3/4 then hears outputs 1/2."},
+         "The DP/4 has four outputs: which the host hears. 1/2 and 3/4 is the sum the unit itself makes when "
+         "nothing is plugged into Output 3 (the DP/4+ manual's jack section; on the DP/4+ board each pair joins "
+         "outputs 1/2 at unity). In configurations of one 4U unit, outputs 1/2 carry the whole unit and 3/4 are "
+         "muted, as on the DP/4+ board, so 1/2 and 3/4 then hears outputs 1/2."},
         {"input",
          "The front panel's INPUT pot, before the converters: its gain in dB, up to +24.6 dB with the pot full up "
          "(the DP/4+ keypad-display board; 0 dB is unity, -0.55 dB the setting the board's levels are marked at). "
@@ -532,7 +594,16 @@ kit::Info make_info() {
             p.help = std::string("Unit ") + p.id[6] +
                      "'s bypass, as its key on the panel sets it (the unit's key, sent as a MIDI SysEx key press: "
                      "once to select the unit, again to bypass it). Only where the unit runs on its own; a load "
-                     "clears it.";
+                     "clears it. What a bypass does is the unit's bypass mode: the readout says bypassed (dry) or "
+                     "killed.";
+        else if (p.id.compare(0, 4, "mode") == 0)
+            p.help = std::string("What bypassing unit ") + p.id[4] +
+                     " does: the configuration's (b)ypass (k)ill setting for it, set through the OS (a MIDI SysEx "
+                     "parameter change on the configuration). Bypass: only the dry signal passes through the unit, "
+                     "like Mix 00. Kill: no signal passes, like Volume 00 with the preset's values kept. Each "
+                     "configuration has its own (43, 4 Mono Reverbs, kills all four); a configuration load brings "
+                     "its own back. On the DP/4+ (OS 2.0) a killed unit's red LED flashes; OS 1.15 lights it solid "
+                     "either way.";
         else if (p.id.compare(0, 4, "slot") == 0)
             p.help = std::string("Parameter ") + std::to_string(std::stoi(p.id.substr(5))) + " of unit " + p.id[4] +
                      "'s edit pages, for the algorithm it runs now: the readout is the unit's own name and value as its "

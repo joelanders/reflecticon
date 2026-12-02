@@ -209,6 +209,18 @@ int main(int argc, char** argv) {
         std::snprintf(b, sizeof b, "config 3 (4U): outputs 1/2 %.3f; outputs 3/4 %.5f; both pairs %.3f", double(u12), double(u34),
                       double(umix));
         check(u12 > 0.01f && u34 < 1e-4f && std::fabs(umix - u12) < 1e-6f, b);
+        // "1/2 and 3/4" is the board's sum, each pair at unity (as with nothing in Output 3): sample by sample
+        {
+            const Run a = render_with(roms, {43, -1, -1, -1, -1, 1, 0}, 2.0, true), c = render_with(roms, {43, -1, -1, -1, -1, 1, 1}, 2.0, true),
+                      sum = render_with(roms, {43, -1, -1, -1, -1, 1, 2}, 2.0, true);
+            float worst = 0, top = 0;
+            for (size_t i = 0; i < sum.l.size() && i < a.l.size() && i < c.l.size(); i++) {
+                worst = std::max({worst, std::fabs(sum.l[i] - (a.l[i] + c.l[i])), std::fabs(sum.r[i] - (a.r[i] + c.r[i]))});
+                top = std::max({top, std::fabs(sum.l[i]), std::fabs(sum.r[i])});
+            }
+            std::snprintf(b, sizeof b, "config 43, both pairs = outputs 1/2 + outputs 3/4: worst difference %.2g (peak %.3f)", double(worst), double(top));
+            check(top > 0.01f && worst < 1e-6f, b);
+        }
     }
 
     std::printf("3. an impulse through the host at 48 kHz\n");
@@ -373,7 +385,7 @@ int main(int argc, char** argv) {
 
     std::printf("8. the preset menu, the units' parameters, bypass and levels\n");
     if (want(8)) {
-        const int a03 = param("slotA03"), b01 = param("slotB01"), byA = param("bypassA"), byB = param("bypassB");
+        const int a03 = param("slotA03"), b01 = param("slotB01"), byA = param("bypassA"), byB = param("bypassB"), moA = param("modeA");
         auto host_at = [&](Params& p, const std::string& state = "") {
             auto h = std::make_unique<kit::Host>(t, p.ptrs());
             std::string err;
@@ -480,6 +492,21 @@ int main(int argc, char** argv) {
                   "A's parameter 3: config 43 [" + r0 + "], with preset 54 on A [" + r54 + "]");
             p.v[PPresetA].store(-1);
             h->sync();
+            // an adopt straight after the change, before the driver has even taken it: none of preset 54's
+            // values may come with it, or they go out as edits with the next change (round 7: the host's
+            // worker could adopt them before the next RAM copy, and Mix and Ref1 changed with the decay)
+            {
+                h->refresh_panel();
+                const kit::PanelState ps = h->panel();
+                int stale = 0;
+                for (int k = 0; k < 16; k++) {
+                    const size_t i = size_t(a03 - 2 + k);   // slotA01-slotA16
+                    stale += i < ps.adopt.size() && !std::isnan(ps.adopt[i]);
+                }
+                check(stale == 0, "right after preset A back to the configuration's: " + std::to_string(stale) +
+                                      " of unit A's slots still offered with preset 54's values");
+                adopt(*h, p);
+            }
             until(*h, PPresetA, [](const std::string& r) { return r == "the configuration's"; });
             audio(*h, 0.3);
             adopt(*h, p);
@@ -503,18 +530,35 @@ int main(int argc, char** argv) {
                                                       std::to_string(tail1) + " after (endless)");
             // bypass A: the key twice (select, bypass), as the panel would
             const Run on = [&] { Run o; audio(*h, 1.0, &noise, &o); return o; }();
+            // config 43 kills all four units on a bypass (its (b)ypass (k)ill fields), adopted as the bypass mode
+            audio(*h, 0.3);
+            adopt(*h, p);
+            check(p.v[size_t(moA)].load() == 1.0f && h->readouts().param[size_t(moA)] == "kill",
+                  "config 43's bypass mode for A adopted: " + std::to_string(p.v[size_t(moA)].load()) + " [" + h->readouts().param[size_t(moA)] + "]");
             p.v[size_t(byA)].store(1);
             h->sync();
-            const double sb = until(*h, byA, [](const std::string& r) { return r == "bypassed"; });
+            const double sb = until(*h, byA, [](const std::string& r) { return r == "killed"; });
             const Run off = [&] { Run o; audio(*h, 1.0, &noise, &o); return o; }();
             const double lv_on = rms(on.l, 24000, 48000), lv_off = rms(off.l, 24000, 48000);
+            // the mode to bypass while A is bypassed: the OS applies it at once, and only the dry signal passes
+            p.v[size_t(moA)].store(0);
+            h->sync();
+            const double sm = until(*h, byA, [](const std::string& r) { return r == "bypassed (dry)"; });
+            // a 1 kHz tone (white noise would lose what lies above the unit's 17.9 kHz Nyquist)
+            std::vector<float> tone(48000);
+            for (size_t i = 0; i < tone.size(); i++) tone[i] = 0.1f * float(std::sin(2.0 * M_PI * 1000.0 * double(i) / 48000.0));
+            const Run dry = [&] { Run o; audio(*h, 1.0, &tone, &o); return o; }();
+            const double lv_dry = rms(dry.l, 24000, 48000), lv_in = rms(tone, 24000, 48000);
+            const std::string mode_r = h->readouts().param[size_t(moA)];
             p.v[size_t(byA)].store(0);
             h->sync();
             const double sb2 = until(*h, byA, [](const std::string& r) { return r == "on"; });
-            char b[200];
-            std::snprintf(b, sizeof b, "bypass A: \"bypassed\" after %.2f s, output 1 %.3g against %.3g with unit A on; \"on\" again after %.2f s",
-                          sb, lv_off, lv_on, sb2);
-            check(sb > 0 && sb2 > 0 && lv_off < 0.5 * lv_on, b);
+            char b[320];
+            std::snprintf(b, sizeof b, "bypass A: \"killed\" after %.2f s, output 1 %.3g against %.3g with unit A on; mode to bypass: "
+                          "\"bypassed (dry)\" after %.2f s [%s], output 1 %.4g for %.4g in at 1 kHz (%+.2f dB); \"on\" again after %.2f s",
+                          sb, lv_off, lv_on, sm, mode_r.c_str(), lv_dry, lv_in, 20 * std::log10(lv_dry / lv_in), sb2);
+            check(sb > 0 && sb2 > 0 && sm > 0 && lv_off < 0.01 * lv_on && mode_r == "bypass (dry)" &&
+                      std::fabs(20 * std::log10(lv_dry / lv_in)) < 0.1, b);
             check(audio_allocs == allocs0 && audio_allocs == 0,
                   "no allocation on the audio thread through loads, the edit and bypass (" + std::to_string(audio_allocs) + ")");
             // the session: saved and restored on the same settings, the edit is still there (not loaded again)
@@ -525,8 +569,10 @@ int main(int argc, char** argv) {
             g->sync();
             audio(*g, 1.5);
             auto r = g->readouts();
-            check(state.size() == kState && r.param[size_t(a03)] == r1 && r.param[PConfig] == "43 4 Mono Reverbs" && r.status.empty(),
-                  "saved and restored: A's parameter 3 [" + r.param[size_t(a03)] + "], [" + r.param[PConfig] + "]");
+            check(state.size() == kState && r.param[size_t(a03)] == r1 && r.param[PConfig] == "43 4 Mono Reverbs" &&
+                      r.param[size_t(moA)] == "bypass (dry)" && r.status.empty(),
+                  "saved and restored: A's parameter 3 [" + r.param[size_t(a03)] + "], A's bypass mode [" + r.param[size_t(moA)] + "], [" +
+                      r.param[PConfig] + "]");
             // an edit on the panel: EDIT (unit A's page last edited: Room Decay), the data knob up twice; adopted
             press(*g, {dp4plug::KeyEdit});
             const std::string page = g->panel().alpha;

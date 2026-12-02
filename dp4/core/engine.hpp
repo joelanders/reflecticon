@@ -24,9 +24,12 @@
 //
 // Inputs and outputs: the DP/4 has four of each, the kit a stereo pair. The host's pair feeds inputs
 // 1/2 and, unless set otherwise, inputs 3/4 too (so a configuration with separate sources hears it on
-// both); the host hears outputs 1/2, outputs 3/4, or the two pairs at half level each. In 4U
-// configurations outputs 1/2 carry both DAC pairs and outputs 3/4 are muted (dp4.h four_u_mixed), so
-// the mix choice hears outputs 1/2 at full level there.
+// both); the host hears outputs 1/2, outputs 3/4, or the two pairs summed. The sum is the board's own
+// (DP/4+ analog board sheets 11-12: POSTOUT3/4 through R374/R386 84.5k into outputs 1/2's summing nodes,
+// whose feedback is R394 84.5k, so each pair at unity), which the DP/4+ manual (Section 1, the jacks) says
+// a stereo setup gets: with nothing in Output 3, outputs 3/4 are summed with 1/2. In 4U configurations
+// outputs 1/2 carry both DAC pairs and outputs 3/4 are muted (dp4.h four_u_mixed), so the sum is outputs
+// 1/2 there.
 //
 // Hardware mode: panel_key() queues a raw key (0-15) or a data-knob detent. A key stops the driver: it
 // forgets its target and waits for the keys to be quiet and a new target to arrive. Once quiet, if the
@@ -97,6 +100,10 @@ struct Edits {
     uint32_t serial[4][kSlots] = {};   // moves when the host changes the slot
     uint8_t bypass[4] = {};            // per unit: 1 bypassed
     uint32_t bypass_serial[4] = {};
+    uint8_t mode[4] = {};              // per unit: what a bypass does, 0 (b)ypass (dry), 1 (k)ill ($497E + u)
+    int8_t mode_field[4] = {-1, -1, -1, -1};   // the configuration's field for it (SysEx unit 4), -1 unknown
+    uint32_t mode_serial[4] = {};
+    uint32_t post = 0;                 // Engine::set_edits numbers each set (Shown::edits_taken)
 };
 
 // What the driver had loaded when a RAM copy was taken (Engine::ram).
@@ -125,6 +132,7 @@ struct Shown {
     uint32_t load_gen = 0;
     bool editing = false;               // edits not yet taken by the OS
     int edit_note = 0;                  // 1: SysEx is off on the unit's SYSTEM pages; 2: an edit was not taken
+    uint32_t target_taken = 0, edits_taken = 0;   // the last target and edits the driver took (their post numbers)
 };
 
 class Engine {
@@ -210,8 +218,19 @@ public:
     long latency() const {
         return bridge_.latency() + (analog_ ? std::lround(analog_->latency() * bridge_rate_ / kFs) : 0);
     }
-    void set_target(const Target& t) { mailbox_.post(t); }
-    void set_edits(const Edits& e) { edits_mb_.post(e); }
+    // A target or edits the driver has not taken yet count as busy or editing in panel() at once (the driver
+    // takes them at its next block), so nothing is worked out against a load or a value that is about to go.
+    void set_target(const Target& t) {
+        const uint32_t n = target_posted_.load(std::memory_order_relaxed) + 1;
+        target_posted_.store(n, std::memory_order_relaxed);
+        mailbox_.post(Posted{t, n});
+    }
+    void set_edits(const Edits& e) {
+        Edits x = e;
+        x.post = edits_posted_.load(std::memory_order_relaxed) + 1;
+        edits_posted_.store(x.post, std::memory_order_relaxed);
+        edits_mb_.post(x);
+    }
     // The input and output pots as plain gains (1 = unity).
     void set_gains(float in, float out) {
         in_gain_.store(in, std::memory_order_relaxed);
@@ -248,8 +267,11 @@ public:
             if (s0 & 1) continue;
             std::memcpy(&p, &pub_, sizeof p);
             std::atomic_thread_fence(std::memory_order_acquire);
-            if (seq_.load(std::memory_order_relaxed) == s0) return p;
+            if (seq_.load(std::memory_order_relaxed) == s0) break;
         }
+        if (p.target_taken != target_posted_.load(std::memory_order_relaxed)) p.busy = true;
+        if (p.edits_taken != edits_posted_.load(std::memory_order_relaxed)) p.editing = true;
+        return p;
     }
 
     // ---- audio thread ----
@@ -280,9 +302,9 @@ public:
                 if (analog_) analog_->dac(o, y);
                 else for (int k = 0; k < 4; k++) y[k] = ensoniq::dac_plain(o[k]);
                 for (int k = 0; k < 4; k++) y[k] *= gout_;
-                if (outs == Outs::Out12 || (outs == Outs::Mix && m_->four_u_mixed())) l[i] = y[0], r[i] = y[1];
+                if (outs == Outs::Out12) l[i] = y[0], r[i] = y[1];
                 else if (outs == Outs::Out34) l[i] = y[2], r[i] = y[3];
-                else l[i] = 0.5f * (y[0] + y[2]), r[i] = 0.5f * (y[1] + y[3]);
+                else l[i] = y[0] + y[2], r[i] = y[1] + y[3];   // the board's sum (4U: outputs 3/4 are 0)
             }
         });
         publish();
@@ -305,7 +327,8 @@ private:
     static constexpr float kGlide = 0.0056f;                // level changes: a 5 ms glide at the machine's rate
 
     void take_target() {
-        if (mailbox_.take(next_)) have_next_ = true, ignored_ = -1;
+        Posted t;
+        if (mailbox_.take(t)) next_ = t.target, target_taken_ = t.post, have_next_ = true, ignored_ = -1;
     }
     void take_edits() {
         if (!edits_mb_.take(wants_)) return;
@@ -315,6 +338,7 @@ private:
     void drop_edits() {
         std::memcpy(done_serial_, wants_.serial, sizeof done_serial_);
         std::memcpy(bypass_done_, wants_.bypass_serial, sizeof bypass_done_);
+        std::memcpy(mode_done_, wants_.mode_serial, sizeof mode_done_);
     }
     void new_load() {
         load_gen_++;
@@ -324,7 +348,7 @@ private:
     bool edits_pending() const {
         if (ed_ != Ed::None) return true;
         for (int u = 0; u < 4; u++) {
-            if (wants_.bypass_serial[u] != bypass_done_[u]) return true;
+            if (wants_.bypass_serial[u] != bypass_done_[u] || wants_.mode_serial[u] != mode_done_[u]) return true;
             for (int k = 0; k < kSlots; k++)
                 if (wants_.serial[u][k] != done_serial_[u][k]) return true;
         }
@@ -405,6 +429,7 @@ private:
         if (!sysex_taken(now)) {
             if (now - ed_at_ >= kEditGiveUp) {   // not taken: let it go
                 if (ed_ == Ed::Param) done_serial_[ed_unit_][ed_slot_] = ed_serial_;
+                else if (ed_ == Ed::Mode) mode_done_[ed_unit_] = ed_serial_;
                 else bypass_done_[ed_unit_] = ed_serial_;
                 ed_ = Ed::None;
                 edit_note_ = 2;
@@ -414,6 +439,12 @@ private:
         switch (ed_) {
         case Ed::Param:
             done_serial_[ed_unit_][ed_slot_] = ed_serial_;
+            ed_ = Ed::None;
+            edit_note_ = 0;
+            snapshot_battery();
+            break;
+        case Ed::Mode:
+            mode_done_[ed_unit_] = ed_serial_;
             ed_ = Ed::None;
             edit_note_ = 0;
             snapshot_battery();
@@ -437,6 +468,21 @@ private:
         }
     }
     void start_edit(uint64_t now) {
+        // what a bypass does (the configuration's (b)ypass (k)ill field for the unit): a SysEx parameter change
+        // on unit 4, the configuration; the OS applies it at once, to a unit bypassed now as well
+        for (int u = 0; u < 4; u++) {
+            if (wants_.mode_serial[u] == mode_done_[u]) continue;
+            if (!(units_ >> u & 1) || wants_.mode_field[u] < 0 || m_->peek(uint16_t(0x497E + u)) == wants_.mode[u]) {
+                mode_done_[u] = wants_.mode_serial[u];
+                continue;
+            }
+            if (!sysex_on()) return drop_edits();
+            const uint8_t b[4] = {4, uint8_t(wants_.mode_field[u]), 0, wants_.mode[u]};
+            sysex(1, b, 4, now);
+            ed_unit_ = u, ed_serial_ = wants_.mode_serial[u];
+            ed_ = Ed::Mode;
+            return;
+        }
         for (int u = 0; u < 4; u++) {
             if (wants_.bypass_serial[u] == bypass_done_[u]) continue;
             if (!(units_ >> u & 1) || bypassed(u) == (wants_.bypass[u] != 0)) {
@@ -601,6 +647,8 @@ private:
         p.load_gen = load_gen_;
         p.editing = edits_pending();
         p.edit_note = edit_note_;
+        p.target_taken = target_taken_;
+        p.edits_taken = wants_.post;
         uint32_t s = seq_.load(std::memory_order_relaxed);
         seq_.store(s + 1, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_release);
@@ -608,12 +656,12 @@ private:
         seq_.store(s + 2, std::memory_order_release);
     }
 
-    enum class Ed { None, Param, KeyDown, KeyUp };
+    enum class Ed { None, Param, Mode, KeyDown, KeyUp };
 
     std::unique_ptr<Machine> m_;
     ensoniq::AnalogStage* analog_ = nullptr;
     Edits wants_;
-    uint32_t done_serial_[4][kSlots] = {}, bypass_done_[4] = {};
+    uint32_t done_serial_[4][kSlots] = {}, bypass_done_[4] = {}, mode_done_[4] = {};
     Ed ed_ = Ed::None;
     int ed_unit_ = 0, ed_slot_ = 0, presses_ = 0, edit_note_ = 0;
     uint32_t ed_serial_ = 0, load_gen_ = 0;
@@ -630,7 +678,13 @@ private:
     uint64_t sent_at_ = 0, released_at_ = 0, bat_at_ = 0;
     char name_[17] = {};
     char unit_name_[4][17] = {};
-    kit::Mailbox<Target> mailbox_;
+    struct Posted {
+        Target target;
+        uint32_t post = 0;
+    };
+    kit::Mailbox<Posted> mailbox_;
+    std::atomic<uint32_t> target_posted_{0}, edits_posted_{0};   // control thread
+    uint32_t target_taken_ = 0;
     kit::Mailbox<Edits> edits_mb_;
     std::atomic<float> in_gain_{1.0f}, out_gain_{1.0f};
     kit::PanelKeyQueue<64> keyq_;

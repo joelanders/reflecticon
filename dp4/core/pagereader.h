@@ -14,7 +14,9 @@
 //     $A84F (JSR $B390) prints, the value what follows $A870.
 // The page then holds exactly what the OS would put on the LCD. A field costs a few thousand instructions.
 //
-// The edit context comes from the unit's struct as the OS keeps it ($510D + u*$3C [V], set up at $96F3):
+// The edit context comes from the unit's struct as the OS keeps it ($510D + u*$3C [V], set up at $96F3;
+// u = 0-3 the units A-D, u = 4 the configuration at $51FD, whose field 0 is the source count and whose
+// fields include the units' "(b)ypass (k)ill" flags at $497E-$4981; SysEx unit 4 addresses the same fields):
 //   +$09 the field list (pointers to 13-byte records), +$0B the last field number, +$11 the field last
 //   edited, +$1E the base of the unit's values. Records [V $A7CF-$A8C0, $B679-$B78F]:
 //   byte 0 bit 6 = on the page of the field before, bit 7 = more fields on this page; byte 1 = type (bit 6 =
@@ -67,15 +69,30 @@ public:
 	// Take a RAM image (32 KB, as Machine::ram_at gives it) for the following calls.
 	void load(const uint8_t *ram) { std::memcpy(ram_, ram, kRam); }
 
+	// u = 0-3: units A-D; 4: the configuration (algorithm = field 0, the number of sources - 1)
 	Unit unit(int u) const {
 		Unit r;
-		if (u < 0 || u > 3) return r;
+		if (u < 0 || u > 4) return r;
 		const uint16_t s = ustruct(u);
 		const uint16_t base = rd16(uint16_t(s + 0x1e));
 		r.last = rd(uint16_t(s + 0x0b));
 		r.algorithm = rd(base);
 		r.ok = rd16(uint16_t(s + 0x09)) >= 0x8000 && r.last < 64;
 		return r;
+	}
+
+	// The number of unit u's field whose value lives at `addr`, or -1: e.g. find_field(4, 0x497E + v) for
+	// the configuration's "(b)ypass (k)ill" field of unit v (0 = b, 1 = k). No drawing.
+	int find_field(int u, uint16_t addr) const {
+		const Unit un = unit(u);
+		if (!un.ok) return -1;
+		const uint16_t s = ustruct(u);
+		const uint16_t list = rd16(uint16_t(s + 0x09)), base = rd16(uint16_t(s + 0x1e));
+		for (int f = 0; f <= un.last; f++) {
+			const uint16_t rec = rd16(uint16_t(list + 2 * f));
+			if (rec >= 0x8000 && uint16_t(base + rd16(uint16_t(rec + 4))) == addr) return f;
+		}
+		return -1;
 	}
 
 	// Field f of unit u: its record, its value now, and the OS's drawing of its page.

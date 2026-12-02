@@ -3,6 +3,7 @@
 #include "../core/engine.hpp"
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -23,10 +24,13 @@ enum P {
     SlotB = SlotA + kSlots,      // unit B's
     Input = SlotB + kSlots,
     Output,
+    ModeA,                       // per unit, what its bypass does: b (dry) or k (silence)
+    ModeB,
     NumParams
 };
 constexpr int slot_param(int u, int s) { return (u ? SlotB : SlotA) + s; }
 constexpr int bypass_param(int u) { return u ? BypassB : BypassA; }
+constexpr int mode_param(int u) { return u ? ModeB : ModeA; }
 
 // The front panel's INPUT and OUTPUT pots, taken as on the DP/4+ keypad-display board 401024101 Rev D,
 // sheet 3 (the DP/2 has no schematic; assumed the same), computed as dp4_machine.cpp does: a 50k pot in an
@@ -114,6 +118,49 @@ std::vector<Field> fields_of(const char* page) {
     }
     return out;
 }
+bool digit_first(const std::string& w) { return !w.empty() && std::isdigit(static_cast<unsigned char>(w[0])); }
+std::string join(const std::vector<std::string>& w, size_t from, size_t to) {
+    std::string o;
+    for (size_t i = from; i < to && i < w.size(); i++) o += (o.empty() ? "" : " ") + w[i];
+    return o;
+}
+// "Fine+00" -> "Fine", "+00": a name and a signed number printed without an '='.
+bool signed_token(const std::string& t, std::string& name, std::string& value) {
+    size_t a = 0;
+    while (a < t.size() && std::isalpha(static_cast<unsigned char>(t[a]))) a++;
+    if (a == 0 || a + 1 >= t.size() || (t[a] != '+' && t[a] != '-')) return false;
+    if (!std::all_of(t.begin() + long(a) + 1, t.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; })) return false;
+    name = t.substr(0, a), value = t.substr(a);
+    return true;
+}
+// Fields the OS prints without an '=' of their own: a value carried onto line 2 ("MultiTap 1 Time=|
+// 750ms  Level=76"); and where a page shows fewer fields than it has entries, a trailing "Fine+00"
+// after a value ("Semi=-04 Fine+00") and a value before the line's first field ("101 ms Level=00").
+std::vector<Field> refine(std::vector<Field> f, int need) {
+    for (size_t k = 0; k + 1 < f.size(); k++) {
+        const auto w = words(f[k + 1].name);
+        if (f[k].line == 0 && f[k].value.empty() && f[k + 1].line == 1 && w.size() >= 2)
+            f[k].value = join(w, 0, w.size() - 1), f[k + 1].name = w.back();
+    }
+    for (size_t k = 0; k < f.size() && int(f.size()) < need; k++) {
+        const auto w = words(f[k].value);
+        std::string name, value;
+        if (w.size() >= 2 && signed_token(w.back(), name, value)) {
+            f[k].value = join(w, 0, w.size() - 1);
+            f.insert(f.begin() + long(k) + 1, Field{f[k].line, name, value});
+        }
+    }
+    for (size_t k = 0; k < f.size() && int(f.size()) < need; k++) {
+        if (k > 0 && f[k - 1].line == f[k].line) continue;   // a line's first field only
+        const auto w = words(f[k].name);
+        if (w.size() >= 2 && digit_first(w[0])) {
+            f[k].name = w.back();
+            f.insert(f.begin() + long(k), Field{f[k].line, "", join(w, 0, w.size() - 1)});
+            k++;
+        }
+    }
+    return f;
+}
 
 // A unit's label: the algorithm's short name its pages begin with ("Hall", "Small Plate", "DDL+LFO"),
 // left out of the readouts. It is what begins line 1 on two or more pages, alone or before a field's
@@ -140,6 +187,15 @@ std::set<std::string> labels(const dp2::UnitShown& U) {
     return out;
 }
 
+// A meter the unit draws live ("GainChange   0dB", a bar on line 2): its name, not the value it showed
+// when its page was read.
+std::string meter_text(const dp2::UnitShown& U, int s) {
+    const dp2::Slot& S = U.slot[s];
+    if (s >= U.used || !S.page[0]) return "";
+    const auto p = parts(std::string(S.page, 16));
+    return p.empty() ? "" : p[0] + " (meter)";
+}
+
 // Slot s's readout: its field on its edit page as "name=value", with the page's heading where the
 // field's own name needs it ("Predelay Time=6", "Detune Rate=27", "Ref1 Send=32", "Bass EQ Gain=+00 dB")
 // and without the unit's label. "" = no entry.
@@ -147,12 +203,12 @@ std::string slot_text(const dp2::UnitShown& U, int s, const std::set<std::string
     const dp2::Slot& S = U.slot[s];
     if (s >= U.used || !S.page[0]) return "";
     const std::string l1(S.page, 16), l2(S.page + 16, 16);
-    const auto f = fields_of(S.page);
     const int need = S.of - S.zero, idx = S.pos - S.zero;
     if (idx < 0) return "";
-    auto strip = [&](const std::string& name) {   // "Hall Diffusn1" -> "Diffusn1"
+    const auto f = refine(fields_of(S.page), need);
+    auto strip = [&](const std::string& name) {   // "Hall Diffusn1" -> "Diffusn1"; "MultiTap 1 Time" stays
         auto w = words(name);
-        if (w.size() >= 2 && label.count(w[0])) return name.substr(w[0].size() + 1);
+        if (w.size() >= 2 && label.count(w[0]) && !digit_first(w[1])) return name.substr(w[0].size() + 1);
         return name;
     };
     auto heading = [&]() -> std::string {   // for a field on line 2
@@ -164,24 +220,58 @@ std::string slot_text(const dp2::UnitShown& U, int s, const std::set<std::string
             for (auto& x : p) h += (h.empty() ? "" : " ") + x;
             return h;
         }
-        const auto w = words(f[0].name);
-        return w.size() >= 2 && !label.count(w[0]) ? w[0] : std::string();
+        auto w = words(f[0].name);   // line 1's first field's name but its own: "Bass Fc" -> "Bass"
+        if (w.size() < 2) return "";
+        w.pop_back();
+        if (label.count(w[0]) && !(w.size() >= 2 && digit_first(w[1]))) w.erase(w.begin());
+        return join(w, 0, w.size());
     };
     if (int(f.size()) == need) {
         const Field& x = f[size_t(idx)];
         std::string value = x.value;
         if (value.empty() && x.line == 0 && l2.find('=') == std::string::npos) value = squeeze(l2);   // "LFO= |Out-of-Phase"
-        const std::string h = x.line == 1 ? heading() : std::string();
+        // a field on line 2 takes line 1's heading ("Bass Fc" over "EQ Gain"), unless the two are a pair
+        // named alike ("HighPass Fc" over "LowPass Fc")
+        const auto w1 = words(f[0].name), wx = words(x.name);
+        const bool pair = x.line == 1 && f[0].line == 0 && w1.size() >= 2 && wx.size() >= 2 && w1.back() == wx.back();
+        const std::string h = x.line == 1 && !pair ? heading() : std::string();
+        if (x.name.empty()) return h.empty() ? value : h + "=" + value;   // a value before the line's first field
         return (h.empty() ? "" : h + " ") + (x.line == 0 ? strip(x.name) : x.name) + "=" + value;
     }
     if (f.empty()) {   // values alone under a heading: "Position Balance|     +32 -46 +28"
         const auto v = words(l2);
+        if (need == 1 && !v.empty()) {   // a page's one entry, its value last: "Noise Gate| Off Below -75dB"
+            auto p = parts(l1);
+            if (p.size() >= 2 && label.count(p[0])) p.erase(p.begin());
+            std::string h;
+            for (auto& x : p) h += (h.empty() ? "" : " ") + x;
+            for (size_t i = 0; i + 1 < v.size(); i++) h += (h.empty() ? "" : " ") + v[i];   // "Noise Gate Off Below"
+            std::string name, value;
+            if (signed_token(v.back(), name, value)) return (h.empty() ? "" : h + " ") + name + "=" + value;   // "Vc1|Fine-06"
+            if (!h.empty()) return h + "=" + v.back();
+        }
         if (int(v.size()) == need) {
             const std::string h = heading();
             return (h.empty() ? "" : h + " ") + std::to_string(idx + 1) + "=" + v[size_t(idx)];
         }
     }
     return squeeze(l1) + " / " + squeeze(l2);
+}
+
+// A unit's 23 readouts. Where taking the label out leaves two slots the same name (a pitch shifter's
+// "Vc1"/"Vc2" pages both begin with its name, so it passes for the label), those keep their heading.
+std::vector<std::string> unit_texts(const dp2::UnitShown& U) {
+    const auto label = labels(U);
+    std::vector<std::string> t(static_cast<size_t>(kSlots));
+    std::map<std::string, int> names;
+    auto name = [](const std::string& x) { return x.substr(0, x.find('=')); };
+    for (int s = 0; s < kSlots; s++) {
+        t[size_t(s)] = U.slot[s].meter ? meter_text(U, s) : slot_text(U, s, label);
+        if (!t[size_t(s)].empty()) names[name(t[size_t(s)])]++;
+    }
+    for (int s = 0; s < kSlots; s++)
+        if (!U.slot[s].meter && !t[size_t(s)].empty() && names[name(t[size_t(s)])] > 1) t[size_t(s)] = slot_text(U, s, {});
+    return t;
 }
 
 class Dp2Machine final : public kit::Machine {
@@ -210,8 +300,8 @@ public:
         return edited || target_.program == 56 || target_.program == 90 ? std::numeric_limits<double>::infinity() : -1.0;
     }
 
-    // The program is always the host's. A unit's parameters and bypass go to the OS once the host has
-    // moved them. What the host has not moved is the OS's: after each program load, and when a session
+    // The program is always the host's. A unit's parameters, bypass and bypass mode go to the OS once
+    // the host has moved them. What the host has not moved is the OS's: after each program load, and when a session
     // opens (the battery RAM holds its edits), the OS's own values are offered back to the host
     // (panel()), as are the panel's after it was used.
     void set_params(const std::vector<float>& v) override {
@@ -231,6 +321,8 @@ public:
             }
             if (!first_ && moved(bypass_param(u))) bypass_set_[u] = true;   // the bypass outlasts a load
             target_.bypass[u] = int8_t(bypass_set_[u] ? (v[size_t(bypass_param(u))] > 0.5f ? 1 : 0) : -1);
+            if (!first_ && moved(mode_param(u))) mode_set_[u] = true;       // so does the mode (the configuration's)
+            target_.kill[u] = int8_t(mode_set_[u] ? (v[size_t(mode_param(u))] > 0.5f ? 1 : 0) : -1);
         }
         if (new_program || first_) target_.adopt++;
         first_ = false;
@@ -264,9 +356,10 @@ public:
         o.param[Program] = p.loaded >= 0 && p.name[0] ? std::string(num) + " " + p.name : std::string(num);
         for (int u = 0; u < 2; u++) {
             const dp2::UnitShown& U = p.unit[u];
-            const auto label = labels(U);
-            for (int s = 0; s < kSlots; s++) o.param[size_t(slot_param(u, s))] = slot_text(U, s, label);
-            o.param[size_t(bypass_param(u))] = U.bypass ? "bypassed" : "on";
+            const auto texts = unit_texts(U);
+            for (int s = 0; s < kSlots; s++) o.param[size_t(slot_param(u, s))] = texts[size_t(s)];
+            o.param[size_t(bypass_param(u))] = !U.bypass ? "on" : U.kill ? "killed" : "bypassed (dry)";
+            o.param[size_t(mode_param(u))] = U.kill ? "kill (silent)" : "bypass (dry)";
         }
         auto db = [](float x, float lo) {
             if (x <= lo + 1e-3f) return std::string("off");
@@ -334,7 +427,7 @@ public:
         s.alpha.assign(p.lcd, size_t(kLcd));
         if (p.adopt_serial) {
             const float nan = std::nanf("");
-            s.adopt.assign(SlotB + kSlots, nan);
+            s.adopt.assign(NumParams, nan);
             if (p.adopt_panel && p.adopt_program >= 0) s.adopt[Program] = float(p.adopt_program);
             // After a load or when a session opens: what the host has set since stays the host's, and what
             // it holds already (its value gives the unit's) is left alone, so nothing moves for nothing.
@@ -343,6 +436,9 @@ public:
                 const int bi = bypass_param(u);
                 if (p.adopt_panel || (!bypass_set_[u] && (host_[size_t(bi)] > 0.5f) != p.unit[u].bypass))
                     s.adopt[size_t(bi)] = p.unit[u].bypass ? 1.0f : 0.0f;
+                const int mi = mode_param(u);
+                if (p.adopt_panel || (!mode_set_[u] && (host_[size_t(mi)] > 0.5f) != p.unit[u].kill))
+                    s.adopt[size_t(mi)] = p.unit[u].kill ? 1.0f : 0.0f;
                 const dp2::UnitShown& U = p.unit[u];
                 for (int sl = 0; sl < U.used; sl++) {
                     const dp2::Slot& S = U.slot[sl];
@@ -361,7 +457,7 @@ public:
                 for (int i = 0; i < NumParams; i++) offered_[size_t(i)] = i < int(s.adopt.size()) ? s.adopt[size_t(i)] : nan;
                 if (p.adopt_panel)
                     for (int u = 0; u < 2; u++) {
-                        bypass_set_[u] = false;
+                        bypass_set_[u] = mode_set_[u] = false;
                         for (int sl = 0; sl < kSlots; sl++)
                             if (!std::isnan(s.adopt[size_t(slot_param(u, sl))])) target_.set[u][sl] = 0;
                     }
@@ -391,6 +487,7 @@ private:
     bool first_ = true;
     mutable dp2::Target target_;               // what the host asks for (panel() clears what the panel took over)
     mutable bool bypass_set_[2] = {false, false};
+    mutable bool mode_set_[2] = {false, false};
     std::vector<float> host_;                  // the values set_params() last had
     mutable std::vector<float> offered_;       // the last offer, NaN where none
     mutable uint32_t seen_serial_ = 0;
@@ -424,21 +521,30 @@ kit::Info make_info() {
         b = {id + "Bypass", U + " Bypass", K::Bool, 0, 1, 0, {}, ""};
         b.group = "Unit " + U, b.short_name = "Bypass", b.group_pos = 0;
         b.help = "Unit " + U + "'s key on the panel, pressed with the unit selected: the unit bypassed, or back. "
+                               "What bypassing does is the Bypass mode: its input passes dry (b), or nothing passes (k). "
                                "A program load leaves it as it is.";
+        K& md = i.params[size_t(mode_param(u))];
+        md = {id + "Mode", U + " Bypass mode", K::Choice, 0, 1, 0, {"bypass", "kill"}, ""};
+        md.group = "Unit " + U, md.short_name = "Bypass mode", md.group_pos = 1;
+        md.help = "What bypassing unit " + U + " does, the configuration's \"(b)ypass (k)ill\" page: bypass passes the "
+                  "unit's input dry (as with its Mix at 00), kill passes nothing (as with its Volume at 00; the unit's "
+                  "red LED blinks). It belongs to the configuration, not the program: a program load leaves it as it is. "
+                  "Set through the OS as a SysEx parameter change.";
         for (int s = 0; s < kSlots; s++) {
             char pid[8];
             std::snprintf(pid, sizeof pid, "%s%02d", id.c_str(), s + 1);
             const std::string what = s == 0 ? "Mix" : s == 1 ? "Volume" : "Param " + std::to_string(s + 1);
             K& p = i.params[size_t(slot_param(u, s))];
             p = {pid, U + " " + what, K::Float, 0, 1, 0, {}, ""};
-            p.group = "Unit " + U, p.short_name = what, p.group_pos = s + 1;
+            p.group = "Unit " + U, p.short_name = what, p.group_pos = s + 2;
             p.help = (s == 0 ? std::string("The unit's own mix of effect and input")
                       : s == 1 ? std::string("The unit's output volume")
                                : "Entry " + std::to_string(s + 1) + " of the algorithm on unit " + U + ", in its edit pages' order") +
                      ", across the range the OS allows. The readout is the unit's own name and value. Set through the OS as a "
                      "SysEx parameter change; a new program brings its own values." +
-                     (s >= 2 ? " Unused when the algorithm has fewer entries. One entry, GainChange in seven algorithms, "
-                               "takes no value that way: its slot reads but does not set (the panel's knob still does)."
+                     (s >= 2 ? " Unused when the algorithm has fewer entries. GainChange (in the compressors, expanders "
+                               "and gates of seven algorithms) is a meter of the gain change, read-only on the unit too: "
+                               "its slot shows it as one and sets nothing."
                              : "");
         }
     }
