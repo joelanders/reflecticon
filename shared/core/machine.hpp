@@ -13,6 +13,7 @@
 #include "panel.hpp"
 #include "roms.hpp"
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -87,6 +88,7 @@ struct Readouts {
     struct Choice {
         int top = -1;                     // the highest plain value that does anything now; -1: the parameter's max
         std::vector<std::string> names;   // a name for each plain value from the parameter's min: shown as a list
+        std::optional<std::string> section;   // the sub-heading over it now, in place of Param::section
     };
     std::shared_ptr<const std::vector<Choice>> choices;
 };

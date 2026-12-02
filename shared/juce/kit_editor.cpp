@@ -36,7 +36,7 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
             auto at = std::find(groups_.begin(), groups_.end(), g);
             r->group = int(at - groups_.begin());
             r->pos = prm.group_pos;
-            r->section = juce::String(prm.section);
+            r->section = r->baseSection = juce::String(prm.section);
             if (at == groups_.end()) groups_.push_back(g);
         }
         r->name.setText(r->group >= 0 && !prm.short_name.empty() ? prm.short_name : prm.name, juce::dontSendNotification);
@@ -530,6 +530,11 @@ void Editor::timerCallback() {
             used = !text.isEmpty();
         } else if (auto* prm = proc_.params.getParameter(id)) {
             text = prm->getCurrentValueAsText();
+        }
+        if (row.group >= 0 && i < info.params.size()) {   // the machine's sub-heading for it now
+            const Readouts::Choice* ch = have && r.choices && i < r.choices->size() ? &(*r.choices)[i] : nullptr;
+            const juce::String sec = ch && ch->section ? juce::String::fromUTF8(ch->section->c_str()) : row.baseSection;
+            if (sec != row.section) row.section = sec, relayout = true;
         }
         if (row.named && i < info.params.size()) {   // the machine's names and live range (Readouts::choices)
             const Readouts::Choice* ch = have && r.choices && i < r.choices->size() ? &(*r.choices)[i] : nullptr;

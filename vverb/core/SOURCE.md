@@ -71,16 +71,21 @@ one engine at a time behind Engine A / Engine B buttons (`Info::pages`, by the "
 group prefixes). All 260 stay host parameters. With no flash image loaded only the memories and
 In / Out show, above the ROM button. The boxes follow the firmware's own runs where it has them
 (the compressor's slots in fours, Xover's three delay lines then its crossover, the envelope's
-four); the chorus and phaser boxes are a reading of the setting names. Bass, modulation, the
-V-Verb bands and the two EQs are sub-headings inside their box. Numbered boxes stay in reading order
+four), and the firmware's own EDIT tabs elsewhere: Gold Plate's four taps are its early
+reflections (tabs ER1 and ER2, with ER diffusion), the delay and chorus have an input EQ (MIX tab)
+and a feedback EQ (FDB tab, with the chorus's feedback, cross-feedback and its LFO modulation)
+[E: every slot set by NRPN and the EDIT pages read back]. Bass, modulation and the V-Verb bands
+are sub-headings inside their box. Low cut, high frequency and high gain filter the early
+reflections' input on V-Verb (its ER tab; the reverb has three of its own) and the effect's input
+in the other reverbs, so their sub-heading follows the algorithm. Numbered boxes stay in reading order
 (Delay 1 before Delay 2, Taps 1-4 in turn). Every algorithm's page fits 982 points tall. The memories and combis are lists of their stored names. The
 settings whose every value the display names (ER type, material, modulation type, the crossover
 slopes, chorus mode, pan, the side-chain filter, X-mode) are lists too, of the running algorithm's
 names, made by the same drawing routine at each value up to the slot's own maximum in the
 firmware's table (past it the routine reads a neighbouring table: Hall's ER type 4 and 5 draw
 LINEAR and RAND) [E]. Each slider ends at its slot's maximum in the running algorithm (pre-delay
-150 of the parameter's 200 on V-Verb). A level at its bottom draws a minus, glyph 10 11 and "dB";
-it reads "-∞ dB", the glyph taken to be infinity from its place [inferred, not checked against the font].
+150 of the parameter's 200 on V-Verb). The display's glyph 15 is a percent sign and 10 11
+an infinity sign (a level at its bottom reads "-∞ dB"), as the LCD draws them [E].
 
 Skipping. Most of the ARM's steps go to loops that wait: the firmware's scheduler finding no task
 ready, and waits on the DSP flag. `vv_system.cpp` (`run_until`) finds such a loop while running,

@@ -63,7 +63,9 @@ Optional parts of `kit::Machine`, each with what goes wrong if it is left out:
   stays a stepped number. Return the same pointer while nothing in it changes (readouts are copied
   for the editor many times a second); the editor refills a list only when its names differ.
 - `Param::section`: a sub-heading inside the parameter's box, drawn above the first of a run of
-  parameters that share it (a reverb's "Bass" pair). Left empty, a box is plain rows.
+  parameters that share it (a reverb's "Bass" pair). Left empty, a box is plain rows. A machine
+  whose controls change meaning with its program can give a different one now through
+  `Readouts::Choice::section` (set, even to "", it replaces `Param::section`).
 - `adopt_through_params()`: return true if panel keys only ask for a setting and the machine takes
   it in `set_params()` (use `kit::PanelSettings` in `core/panel.hpp` for those). A machine whose
   firmware takes the keys itself leaves it false. Wrong either way and a key changes the host's

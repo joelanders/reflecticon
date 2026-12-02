@@ -37,13 +37,14 @@ struct Setting {
 };
 // the editor's boxes, in the order they are stacked; which show depends on the running algorithm
 enum Group {
-    GLevels, GReverb, GEarly, GEq, GVverb, GTap1, GTap2, GTap3, GTap4, GDelay1, GDelay2, GDelay3, GXover, GFilter,
-    GLfo, GVoices, GPan, GPhaser, GPhFilter, GEnv, GDyn, GTiming, GSideChain, GDetector, NumGroups
+    GLevels, GReverb, GEq, GEarly, GVverb, GTap1, GTap2, GTap3, GTap4, GDelay1, GDelay2, GDelay3, GXover, GFilter,
+    GLfo, GVoices, GFeedback, GPan, GPhaser, GPhFilter, GEnv, GDyn, GTiming, GSideChain, GDetector, NumGroups
 };
 const char* const kGroupName[NumGroups] = {
-    "Levels",   "Reverb",  "Early reflections", "Reverb EQ", "V-Verb bands", "Tap 1",    "Tap 2",           "Tap 3",
-    "Tap 4",    "Delay 1", "Delay 2",           "Delay 3",   "Crossover",    "EQ",       "LFO",             "Voices",
-    "Pan",      "Phaser",  "Phaser filters",    "Envelope",  "Dynamics",     "Timing",   "Side-chain filter", "Detector and crossover"};
+    "Levels",   "Reverb",   "EQ",       "Early reflections", "V-Verb bands", "ER tap 1", "ER tap 2", "ER tap 3",
+    "ER tap 4", "Delay 1",  "Delay 2",  "Delay 3",           "Crossover",    "Input EQ", "LFO",      "Voices",
+    "Feedback", "Pan",      "Phaser",   "Phaser filters",    "Envelope",     "Dynamics", "Timing",   "Side-chain filter",
+    "Detector and crossover"};
 constexpr Setting kSettings[] = {
     {0, "dry", "Dry level", "Dry", 71, GLevels},
     {1, "fxLevel", "FX level", "FX level", 71, GLevels},
@@ -75,27 +76,27 @@ constexpr Setting kSettings[] = {
     {10, "loCut", "Low cut", "Low cut", 200, GEq},
     {11, "hiFreq", "High frequency", "High freq", 130, GEq},
     {12, "hiGain", "High gain", "High gain", 40, GEq},
-    {30, "revLoCut", "Reverb low cut", "Rev low cut", 200, GEq},
-    {31, "revHiFreq", "Reverb high frequency", "Rev high freq", 130, GEq},
-    {32, "revHiGain", "Reverb high gain", "Rev high gain", 40, GEq},
+    {30, "revLoCut", "Reverb low cut", "Low cut", 200, GEq, "Reverb"},
+    {31, "revHiFreq", "Reverb high frequency", "High freq", 130, GEq, "Reverb"},
+    {32, "revHiGain", "Reverb high gain", "High gain", 40, GEq, "Reverb"},
     {33, "loDecay", "Low decay", "Low", 100, GVverb, "Decay"},
     {34, "midDecay", "Mid decay", "Mid", 100, GVverb, "Decay"},
     {35, "hiDecay", "High decay", "High", 100, GVverb, "Decay"},
     {36, "loXover", "Low crossover", "Low", 400, GVverb, "Crossover"},
     {37, "midXover", "Mid crossover", "Mid", 400, GVverb, "Crossover"},
     {38, "hiXover", "High crossover", "High", 400, GVverb, "Crossover"},
-    {48, "plDelay1", "Plate tap 1 delay", "Delay", 500, GTap1},
-    {40, "plGain1", "Plate tap 1 gain", "Gain", 100, GTap1},
-    {44, "plBal1", "Plate tap 1 balance", "Balance", 100, GTap1},
-    {49, "plDelay2", "Plate tap 2 delay", "Delay", 500, GTap2},
-    {41, "plGain2", "Plate tap 2 gain", "Gain", 100, GTap2},
-    {45, "plBal2", "Plate tap 2 balance", "Balance", 100, GTap2},
-    {50, "plDelay3", "Plate tap 3 delay", "Delay", 500, GTap3},
-    {42, "plGain3", "Plate tap 3 gain", "Gain", 100, GTap3},
-    {46, "plBal3", "Plate tap 3 balance", "Balance", 100, GTap3},
-    {51, "plDelay4", "Plate tap 4 delay", "Delay", 500, GTap4},
-    {43, "plGain4", "Plate tap 4 gain", "Gain", 100, GTap4},
-    {47, "plBal4", "Plate tap 4 balance", "Balance", 100, GTap4},
+    {48, "plDelay1", "Plate ER tap 1 delay", "Delay", 500, GTap1},
+    {40, "plGain1", "Plate ER tap 1 gain", "Gain", 100, GTap1},
+    {44, "plBal1", "Plate ER tap 1 balance", "Balance", 100, GTap1},
+    {49, "plDelay2", "Plate ER tap 2 delay", "Delay", 500, GTap2},
+    {41, "plGain2", "Plate ER tap 2 gain", "Gain", 100, GTap2},
+    {45, "plBal2", "Plate ER tap 2 balance", "Balance", 100, GTap2},
+    {50, "plDelay3", "Plate ER tap 3 delay", "Delay", 500, GTap3},
+    {42, "plGain3", "Plate ER tap 3 gain", "Gain", 100, GTap3},
+    {46, "plBal3", "Plate ER tap 3 balance", "Balance", 100, GTap3},
+    {51, "plDelay4", "Plate ER tap 4 delay", "Delay", 500, GTap4},
+    {43, "plGain4", "Plate ER tap 4 gain", "Gain", 100, GTap4},
+    {47, "plBal4", "Plate ER tap 4 balance", "Balance", 100, GTap4},
     {60, "dlPre1", "Delay 1 pre-delay", "Pre-delay", 350, GDelay1},
     {61, "dlTime1", "Delay 1 time", "Delay", 600, GDelay1},
     {62, "dlFb1", "Delay 1 feedback", "Feedback", 200, GDelay1},
@@ -124,14 +125,14 @@ constexpr Setting kSettings[] = {
     {57, "xoLoType", "Crossover low type", "Low type", 2, GXover},
     {58, "xoHiFreq", "Crossover high frequency", "High freq", 130, GXover},
     {59, "xoHiType", "Crossover high type", "High type", 2, GXover},
-    {52, "eq1LoFreq", "EQ 1 low frequency", "Low freq", 200, GFilter, "EQ 1"},
-    {53, "eq1LoGain", "EQ 1 low gain", "Low gain", 40, GFilter, "EQ 1"},
-    {54, "eq1HiFreq", "EQ 1 high frequency", "High freq", 130, GFilter, "EQ 1"},
-    {55, "eq1HiGain", "EQ 1 high gain", "High gain", 40, GFilter, "EQ 1"},
-    {109, "eq2LoFreq", "EQ 2 low frequency", "Low freq", 200, GFilter, "EQ 2"},
-    {110, "eq2LoGain", "EQ 2 low gain", "Low gain", 40, GFilter, "EQ 2"},
-    {111, "eq2HiFreq", "EQ 2 high frequency", "High freq", 130, GFilter, "EQ 2"},
-    {112, "eq2HiGain", "EQ 2 high gain", "High gain", 40, GFilter, "EQ 2"},
+    {52, "eq1LoFreq", "Input EQ low frequency", "Low freq", 200, GFilter},
+    {53, "eq1LoGain", "Input EQ low gain", "Low gain", 40, GFilter},
+    {54, "eq1HiFreq", "Input EQ high frequency", "High freq", 130, GFilter},
+    {55, "eq1HiGain", "Input EQ high gain", "High gain", 40, GFilter},
+    {109, "eq2LoFreq", "Feedback EQ low frequency", "Low freq", 200, GFeedback, "EQ"},
+    {110, "eq2LoGain", "Feedback EQ low gain", "Low gain", 40, GFeedback, "EQ"},
+    {111, "eq2HiFreq", "Feedback EQ high frequency", "High freq", 130, GFeedback, "EQ"},
+    {112, "eq2HiGain", "Feedback EQ high gain", "High gain", 40, GFeedback, "EQ"},
     {95, "speed", "Speed", "Speed", 199, GLfo},
     {101, "depth", "Depth", "Depth", 100, GLfo},
     {105, "wave", "Wave", "Wave", 100, GLfo},
@@ -141,9 +142,9 @@ constexpr Setting kSettings[] = {
     {96, "modDelay", "Modulation delay", "Mod delay", 160, GVoices},
     {97, "chPredelay", "Chorus pre-delay", "Pre-delay", 50, GVoices},
     {98, "dlySpread", "Delay spread", "Delay spread", 100, GVoices},
-    {106, "chFeedback", "Chorus feedback", "Feedback", 200, GVoices},
-    {107, "chLfoMod", "Chorus LFO modulation", "LFO mod", 100, GVoices},
-    {108, "crossfade", "Crossfade", "Crossfade", 100, GVoices},
+    {106, "chFeedback", "Chorus feedback", "Feedback", 200, GFeedback},
+    {107, "chLfoMod", "Chorus feedback LFO modulation", "LFO mod", 100, GFeedback},
+    {108, "crossfade", "Cross-feedback", "Cross-feedback", 100, GFeedback},
     {99, "pan", "Pan", "Pan", 2, GPan},
     {100, "panSpeed", "Pan speed", "Speed", 99, GPan},
     {88, "stages", "Phaser stages", "Stages", 8, GPhaser},
@@ -309,14 +310,16 @@ bool display_text_in(vverb::Unit& u, int e, int slot, int v, char* out) {
     sys.w32(kEditEngine, old_e);
     if (!ok || c.n == 0) return false;
     std::sort(c.part, c.part + c.n, [](const Caught::Part& x, const Caught::Part& y) { return x.x < y.x; });
-    // the display's narrow space (`), degree sign (7f) and infinity (10 11, read as such from its
-    // place: a minus before it and "dB" after, at a level's bottom); runs of spaces made one, ends trimmed
+    // the display's narrow space (`), degree sign (7f), percent sign (15) and infinity (10 11), as its
+    // font draws them on the LCD; runs of spaces made one, ends trimmed
     int n = 0;
     for (int k = 0; k < c.n; k++)
         for (const char* q = c.part[k].s; *q && n < kTextLen - 3; q++) {
             const char ch = *q == '`' ? ' ' : *q;
             if (uint8_t(ch) == 0x7f) {
                 out[n++] = char(0xC2), out[n++] = char(0xB0);
+            } else if (uint8_t(ch) == 0x15) {
+                out[n++] = '%';
             } else if (uint8_t(ch) == 0x10) {
                 out[n++] = char(0xE2), out[n++] = char(0x88), out[n++] = char(0x9E);
             } else if (ch == ' ') {
@@ -564,6 +567,10 @@ public:
             (*c)[Combi].names.push_back(std::to_string(n) + " " + (names_[1][size_t(n)].empty() ? std::string("(empty)") : names_[1][size_t(n)]));
         for (int e = 0; e < 2; e++) {
             for (size_t i = 0; i < size_t(NumSettings); i++) (*c)[pidx(e, i)].top = top_pub_[e][i].load(std::memory_order_relaxed);
+            // low cut, high freq and high gain filter the early reflections' input on V-Verb (the
+            // only algorithm with the reverb's own three), and the effect's input elsewhere
+            if (top_pub_[e][size_t(setting_index(30))].load(std::memory_order_relaxed) >= 0)
+                for (int nrpn : {10, 11, 12}) (*c)[pidx(e, size_t(setting_index(nrpn)))].section = "Early reflections";
             for (int k = 0; k < kNamed; k++) {
                 const uint32_t g = name_gen_[e][size_t(k)].load(std::memory_order_acquire);
                 const int count = name_count_[e][size_t(k)].load(std::memory_order_relaxed);
@@ -1115,15 +1122,22 @@ kit::Info make_info() {
     kit::group(i.params, "In / Out", {{"inputs", "Inputs"}, {"output", "Output"}, {"dsp", "DSP"}});
     i.groups = {"Memories", "In / Out"};
     // engine A's keep their plain ids ("decay"), engine B's are prefixed ("bDecay")
-    for (int e = 0; e < 2; e++) {
+    // a box's place for each setting: in table order, those under a sub-heading after the rest
+    std::array<int, NumSettings> place{};
+    {
         std::array<int, NumGroups> pos{};
+        for (int pass = 0; pass < 2; pass++)
+            for (int k = 0; k < NumSettings; k++)
+                if ((kSettings[k].section[0] != 0) == (pass == 1)) place[size_t(k)] = pos[size_t(kSettings[k].group)]++;
+    }
+    for (int e = 0; e < 2; e++) {
         for (const Setting& st : kSettings) {
             std::string id = st.id;
             if (e) id = "b" + std::string(1, char(std::toupper(id[0]))) + id.substr(1);
             K p{id, std::string(e ? "B " : "A ") + st.name, K::Int, 0, float(st.max), 0, {}, ""};
             p.group = std::string(e ? "B: " : "A: ") + kGroupName[st.group];
             p.short_name = st.short_;
-            p.group_pos = pos[size_t(st.group)]++;
+            p.group_pos = place[size_t(&st - kSettings)];
             p.section = st.section;
             std::string algs;
             for (const AlgMask& m : kAlgsOf)

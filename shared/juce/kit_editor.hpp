@@ -61,7 +61,8 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> syncA;
         int group = -1;   // index in groups_, or -1: the shared controls under the boxes
         int pos = 0;      // order in its box (Param::group_pos)
-        juce::String section;   // Param::section
+        juce::String section;       // the sub-heading shown over it: Param::section, or the machine's (Readouts::Choice)
+        juce::String baseSection;   // Param::section
         bool hidden = false;   // Info::hide_unused: the readout says it does nothing now
         // Readouts::choices: the machine's names for the values, a list in place of the slider while
         // it gives them; and the slider's range cut to what does anything now
