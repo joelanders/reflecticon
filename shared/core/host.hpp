@@ -149,7 +149,7 @@ public:
     // Take settings from the panel (PanelState::adopt) into the host parameters: `write` sets them
     // (on this thread, e.g. through the plugin's parameter objects) while the worker is held off.
     // A machine that already holds them is not asked to type them back: what was written becomes
-    // the applied set. A machine that takes panel settings through its parameters
+    // the applied set, and the machine is told (Machine::adopted). A machine that takes panel settings through its parameters
     // (Machine::adopt_through_params) gets them now.
     template <class F>
     void adopt(F&& write) {
@@ -161,6 +161,7 @@ public:
         }
         for (size_t i = 0; i < scratch_.size(); i++) scratch_[i] = values_[i]->load(std::memory_order_relaxed);
         applied_ = scratch_;
+        if (control_machine_) control_machine_->adopted(applied_);
     }
     // Read the panel from the machine now (tests).
     void refresh_panel() {

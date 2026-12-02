@@ -6,6 +6,9 @@
 // a host at that tempo (for the Sync menus, e.g. delayASync=6). `preset=3` applies the machine's third preset
 // (1-based, after the other settings) and lists them all. `page=1` shows the editor's second page.
 // Before the shot it adopts what the unit holds, as the plugin's timer does, so sliders show it.
+// `fit`: no shot; each factory preset in turn (`fit=5`: every 5th), each editor page on it, and fails
+// (exit 1) where the easy-controls window is over 900 x 1512 points (a 14-inch MacBook Pro's
+// screen below the menu bar, with the window's title bar; kit_editor.cpp, kMaxEditorH).
 #include "kit_processor.hpp"
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -29,6 +32,7 @@ int main(int argc, char** argv) {
     FixedTempo tempo;
     double wait = 0;   // `wait=3`: seconds more of audio before the snapshot
     int preset = 0;    // `preset=3`: 1-based
+    int fit = 0;       // `fit` / `fit=5`: the layout-fit check, every n-th preset
     proc->setPlayHead(&tempo);
     for (int i = 2; i < argc; i++) {
         juce::String a(argv[i]);
@@ -42,6 +46,10 @@ int main(int argc, char** argv) {
         }
         if (a.startsWith("wait=")) {
             wait = a.fromFirstOccurrenceOf("=", false, false).getDoubleValue();
+            continue;
+        }
+        if (a == "fit" || a.startsWith("fit=")) {
+            fit = a == "fit" ? 1 : std::max(1, a.fromFirstOccurrenceOf("=", false, false).getIntValue());
             continue;
         }
         if (a.startsWith("preset=")) {
@@ -70,6 +78,45 @@ int main(int argc, char** argv) {
         }
     };
     run(0.43);
+    if (fit) {
+        constexpr int kMaxW = 1512, kMaxH = 900;
+        const int pages = std::max(1, int(proc->info().pages.size()));
+        auto ps = proc->host().presets();
+        int over = 0, tallest = 0, widest = 0, shown = 0;
+        std::string tallest_at;
+        auto measure = [&](const std::string& name) {
+            proc->host().refresh_panel();
+            proc->adoptPanelSettings();
+            proc->host().sync();
+            run(0.1);
+            proc->host().refresh_readouts();
+            for (int pg = 0; pg < pages; pg++) {
+                proc->editorPage = pg;
+                proc->editorScale = 1.0f;
+                std::unique_ptr<juce::AudioProcessorEditor> ed(proc->createEditor());
+                const int w = ed->getWidth(), h = ed->getHeight();
+                shown++;
+                if (h > tallest) tallest = h, tallest_at = name + ", page " + std::to_string(pg + 1);
+                widest = std::max(widest, w);
+                if (w > kMaxW || h > kMaxH) {
+                    over++;
+                    std::printf("  FAIL %s, page %d: %d x %d points\n", name.c_str(), pg + 1, w, h);
+                }
+            }
+        };
+        measure("the defaults");
+        for (size_t i = 0; i < ps.size(); i += size_t(fit)) {
+            proc->applyPreset(ps[i]);
+            proc->updateSynced();
+            proc->host().sync();
+            run(2.0);
+            measure(ps[i].name);
+        }
+        std::printf("  %s easy controls within %d x %d points on %d pages (the defaults and %s of %zu presets): tallest %d (%s), widest %d\n",
+                    over ? "FAIL" : "ok  ", kMaxW, kMaxH, shown, fit == 1 ? "all" : ("every " + std::to_string(fit) + "th").c_str(),
+                    ps.size(), tallest, tallest_at.c_str(), widest);
+        return over ? 1 : 0;
+    }
     if (preset > 0) {
         auto ps = proc->host().presets();
         for (size_t i = 0; i < ps.size(); i++) std::printf("  preset %zu: %s%s\n", i + 1, ps[i].name.c_str(), int(i) + 1 == preset ? "  <-" : "");

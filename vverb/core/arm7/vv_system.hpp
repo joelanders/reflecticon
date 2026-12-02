@@ -77,6 +77,7 @@ public:
 	void run(uint64_t n) { run_until(1, n); }
 	volatile int stop_req = 0;
 	void set_skip_idle(bool on) { cfg.skip_idle = on; }
+	uint32_t steps_per_timer_count() const { return cfg.steps_per_timer_count; }
 
 	// Call the firmware routine at fn (bit 0 set: Thumb code) with r0-r3 = a, in System mode on the System/User
 	// stack below its pointer, interrupts masked, no devices running and no time passing. Calls it

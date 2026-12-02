@@ -9,7 +9,7 @@ built from the firmware's contents stay there.
 |---|---|---|
 | `arm7/arm7_core.c/.h` | `model/arm7/` | the core's state and i-cycle count readable, for skipping (below) |
 | `arm7/vv_system.cpp/.hpp` | `model/arm7/` | fixed-size UART queues (nothing allocates while running); the LCD's two KS0108-style controllers and the LED word on the panel chain, new; skipping pure loops, new |
-| `arm7/vendor/skyemu/` | `model/arm7/vendor/skyemu/` | none: SkyEmu's `arm7.h` and `sb_types.h` (MIT), with its `LICENSE`, `README.md` (source, commit) and `SHA256SUMS` |
+| `arm7/vendor/skyemu/` | `model/arm7/vendor/skyemu/` | none: SkyEmu's `arm7.h` and `sb_types.h` (MIT), with its `LICENSE` (as `LICENSE-skyemu`), `README.md` (source, commit) and `SHA256SUMS` |
 | `sharc/sharc*.cpp/.hpp` | `model/sharc/` | fixed audio and SPI buffers; no snapshot or poke loaders; the translator can be switched off while running and falls back to the interpreter without executable memory; decoding allocates nothing once running; A6 below; `sharc_port.hpp` (new): portable fallbacks for MSVC |
 | `sharc/vendor/` | `model/sharc/third_party/` | none: AsmJit 1.21.0 (zlib licence), core and AArch64 only (its `README.md`) |
 | `../tests/float_check.cpp` | `model/sharc/test/` | none; in `ctest`, and run by the Windows CI job under MSVC |
@@ -26,7 +26,8 @@ the SHARC runs one block, the DSP flag toggles. Memories and combis are Bank Sel
 Change on the firmware's own MIDI channels into the emulated UART (320 us a byte); the front
 panel's keys and encoders are bits in the firmware's panel chain, the LCD is what it writes to
 its controllers, the LEDs the word it shifts out. Nothing writes the firmware's or the DSP's
-memory. Power-on runs before the plugin plays: the firmware's own loads end at about 6.7 s of unit
+memory to drive the unit; the one exception, the readouts' calls (below), sets a value and
+c0200810 for the call and puts back everything it changed. Power-on runs before the plugin plays: the firmware's own loads end at about 6.7 s of unit
 time, then 2 s without a DSP write; about 2.5 s on an M2 Pro.
 
 Settings (`plugin/vverb_machine.cpp`). Each engine's settings are host parameters, one per NRPN
@@ -36,8 +37,23 @@ clamps it to that algorithm's maximum and applies it as an edit on the panel wou
 global (DECAY is 16 wherever there is one), so a parameter keeps its meaning across memories; 130
 in all over the 14 algorithms, and a parameter the running algorithm lacks reads blank. The values
 are read back from the firmware's RAM: after a memory load or a panel edit they are offered to the
-host, and `state()` keeps them with the session, sent again once that memory is loaded. One NRPN
-goes out per 4 ms of unit time (12 bytes on the wire), none during a load. Each setting's help names the algorithms
+host, and `state()` keeps them with the session, sent again once that memory is loaded (under a
+combi too). One NRPN goes out per 4 ms of unit time (12 bytes on the wire at 320 us a byte), none
+during a load. What the host sends is told apart from what it took from the firmware: a setting,
+memory or combi is sent only when the host moves it (each move counted, so moving back to a value
+sent before sends it again); values the plugin adopts from the firmware (`Machine::adopted`) are
+where the host stands, not moves, so a memory chosen afterwards loads as the flash holds it. A load
+drops the edits not yet sent to its engine. A sent setting is in flight, not offered back to the
+host, until the firmware's value for it moves (the firmware takes an NRPN anywhere from a few ms to
+over a second after it arrives, below); no timeout.
+
+Loads. A memory or combi load is done when the firmware's current-memory words hold what was asked
+(a combi: its record's two memories), so the readouts are made from then on. `check_machine` 2b
+times loads on the unit: memories 1-14 and every 7th to 200 are shown within 9 ms, their DSP
+writes end within 945 ms and pause at most 69 ms inside a load. So the machine's two
+bounds have a measured margin: a load that never shows (a combi number with no record) stops
+counting as a load after 4000 ms (`kLoadMs`), and before audio starts (a session opening) a load is
+run until 500 ms pass without a DSP write (`kLoadQuietMs`). Each setting's help names the algorithms
 that take it, from the v1.2 tables (a fixed list in the source; the machine reads the tables at run time).
 
 Readouts. A setting's readout is the display's text for it, made by the firmware's own code
@@ -61,7 +77,12 @@ a load [E]. So any change to an engine's values makes all of its texts again, th
 later, and one text is made again every 4 ms of unit time round both engines; at most 4 per
 `process()` call (1-75 us each). `check_machine` 7b loads memories 1-14 (one per algorithm) and
 changes DECAY at 32- and 64-sample host blocks, and compares every readout with what a unit at
-rest draws. The firmware takes an NRPN anywhere from a few ms to over a second after it arrives. The host's own
+rest draws. After a load (by MIDI or on the panel) an engine's texts wait until the link has
+carried no DSP write for 500 ms (`kLoadQuietMs`; 2b: a load's writes pause 69 ms at most): DECAY's
+text made earlier follows the previous memory's derived decay ("400 ms" for memory 2's "1.91 s")
+[E: `check_machine` 9]. A readout whose text is not made yet shows "…", never the step number;
+`check_machine` 9 checks memories 2-14 and a combi show only the old text, "…" and then the new
+text (final within 1.4 s and 2.5 s). The firmware takes an NRPN anywhere from a few ms to over a second after it arrives. The host's own
 display of a value (an automation lane) is still the step number. Texts are made once at boot
 too, with the core settled first, so the editor shows them before audio runs.
 
@@ -78,12 +99,18 @@ and a feedback EQ (FDB tab, with the chorus's feedback, cross-feedback and its L
 are sub-headings inside their box. Low cut, high frequency and high gain filter the early
 reflections' input on V-Verb (its ER tab; the reverb has three of its own) and the effect's input
 in the other reverbs, so their sub-heading follows the algorithm. Numbered boxes stay in reading order
-(Delay 1 before Delay 2, Taps 1-4 in turn). Every algorithm's page fits 982 points tall. The memories and combis are lists of their stored names. The
+(Delay 1 before Delay 2, Taps 1-4 in turn). Every memory's and combi's pages fit 1512 x 900 points, the 14-inch MacBook Pro's screen less the
+menu bar and a window title bar (`vverb_editor_shot fit`; three columns on a page where two would be taller). The memories and combis are lists of their stored names. The
 settings whose every value the display names (ER type, material, modulation type, the crossover
-slopes, chorus mode, pan, the side-chain filter, X-mode) are lists too, of the running algorithm's
+slopes, chorus mode, pan, the side-chain filter, the compressor's mode, X-mode) are lists too, of the running algorithm's
 names, made by the same drawing routine at each value up to the slot's own maximum in the
 firmware's table (past it the routine reads a neighbouring table: Hall's ER type 4 and 5 draw
-LINEAR and RAND) [E]. Each slider ends at its slot's maximum in the running algorithm (pre-delay
+LINEAR and RAND) [E]. `check_machine` 2c draws every value of every setting in all 14 algorithms:
+each setting whose texts are mostly words is a list (the crossover slopes, "6 dB" to "18 dB", are a
+list of three steps too). ER/Rev reads "53" on V-Verb and "65%" on Hall because that is what each
+algorithm's own routine draws (V-Verb's at c001dd60 passes no glyph 15; Hall's at c001ad10 does).
+Each engine's DRY and FX LEVEL are the unit's wet/dry, so the plugin has no kit Mix on top
+(`Info::own_mix`). Each slider ends at its slot's maximum in the running algorithm (pre-delay
 150 of the parameter's 200 on V-Verb). The display's glyph 15 is a percent sign and 10 11
 an infinity sign (a level at its bottom reads "-∞ dB"), as the LCD draws them [E].
 
@@ -122,9 +149,22 @@ The translator is built for arm64 only. Elsewhere (x86-64, Windows) the interpre
 under MSVC with `sharc_port.hpp`'s fallbacks (forced on macOS with `SH_PORTABLE`: the same output
 bit for bit as the native build on seven settings) it took 64-65 % here.
 
-Trade-offs. The translator compiles code first reached after audio starts on the audio thread,
-which allocates (about 1800 times loading memories 160 and 200). The interpreter never allocates
-there, but its first run of new code can take more CPU than real time for a block (up to about
-14 ms for 10.7 ms of audio).
+Latency. A block's input comes out of the DSP program two blocks later (32 frames at 96 kHz): the
+host is told that plus the rate bridge's delay and the block of silence the machine keeps ahead.
+`check_machine` 4 runs the kit's latency check on a dry path (memory 1, DRY 0 dB, FX LEVEL off,
+input A to output A: 75, 80 and 144 samples at 44.1, 48 and 96 kHz) and the same at 48 kHz on
+memories 1-10, one per algorithm with a dry level [E].
+
+Version. The machine reads v1.2's RAM and calls its routines by address, so it refuses a flash
+image whose program (its first 320 KB: the ARM code, its tables and the DSP's boot stream) is not
+v1.2's, by SHA-256. Above that the image holds the unit's own setup, combis and memories, which
+differ from unit to unit and are accepted (`check_machine` 1).
+
+Trade-offs. Translating SHARC code allocates and takes milliseconds, so it is done only while the
+control thread owns the unit (power-on, and a session's loads before audio starts); code first
+reached while audio runs is interpreted (`Core::jit_compile` off), about 60 % of a core against 36 %
+translated. `check_machine` 2 and the kit's allocation check change to memory 160 (an algorithm
+the power-on memories do not run) and count no allocation. The interpreter's first run of new code
+can take more CPU than real time for a block (up to about 14 ms for 10.7 ms of audio).
 
 `../tests/check_machine.cpp` checks all of the above that can be checked against the flash image.

@@ -1,6 +1,7 @@
 #include "vverb_machine.hpp"
 #include "vverb_panel.hpp"
 #include "../core/vverb_unit.hpp"
+#include "../core/sharc/sharc_jit.hpp"
 #include "../../shared/core/mailbox.hpp"
 #include "../../shared/core/rate_bridge.hpp"
 #include <algorithm>
@@ -179,6 +180,10 @@ constexpr Setting kSettings[] = {
 };
 constexpr int NumSettings = int(sizeof kSettings / sizeof kSettings[0]);
 constexpr int kMaxNrpn = 133;
+// The longest a reverb rings, measured: each reverb algorithm on its longest settings (SIZE, DECAY,
+// DAMPING, BASS multiplier at their tops; V-Verb's band decays too), until 60 dB down
+// [E: check_machine --tails, "longest"], rounded up. The tail check runs these settings.
+constexpr double kReverbTail = 75;
 constexpr int NumAll = NumParams + 2 * NumSettings;
 constexpr size_t pidx(int e, size_t i) { return size_t(NumParams) + size_t(e) * size_t(NumSettings) + i; }
 
@@ -237,13 +242,20 @@ constexpr int kTextLen = 23;
 // slopes, chorus mode, pan, side-chain filter, X-mode): the editor lists the running algorithm's
 // names, made by the same drawing code, up to the slot's own maximum in the firmware's table
 // (past it the routine reads a neighbouring table).
-constexpr int kNamedNrpn[] = {7, 14, 27, 57, 59, 87, 99, 125, 131};
-constexpr int kNamed = int(sizeof kNamedNrpn / sizeof kNamedNrpn[0]), kMaxNames = 16;
+constexpr int kNamedNrpn[] = {7, 14, 27, 57, 59, 87, 99, 125, 130, 131};
+constexpr int kNamed = int(sizeof kNamedNrpn / sizeof kNamedNrpn[0]);
 constexpr int setting_index(int nrpn) {
     for (int i = 0; i < NumSettings; i++)
         if (kSettings[i].nrpn == nrpn) return i;
     return -1;
 }
+// the longest list: the largest maximum the firmware's tables give these settings (MATERIAL's 11), plus one
+constexpr int max_names() {
+    int n = 0;
+    for (int nrpn : kNamedNrpn) n = std::max(n, kSettings[setting_index(nrpn)].max + 1);
+    return n;
+}
+constexpr int kMaxNames = max_names();
 
 // The DSP's audio words: 32-bit two's complement, full scale 2^31 (an input of 0x20000000 is a
 // quarter of full scale). The converters are 24-bit [assumed from the unit's 24-bit/96 kHz
@@ -261,6 +273,8 @@ struct Want {
     int combi = 0;
     bool interpret = false;
     std::array<std::array<int16_t, NumSettings>, 2> set;   // per engine: settings the host has changed (-1: none asked)
+    std::array<std::array<uint32_t, NumSettings>, 2> gen{};   // and which move of the host's each is (a new one is sent even at the same value)
+    uint32_t prog_gen[2] = {0, 0}, combi_gen = 0;   // which move of the host's the memories and combi are (a new one loads)
     uint32_t serial = 0;   // which set_params() asked for it (not compared)
     Want() { set[0].fill(-1), set[1].fill(-1); }
     bool operator==(const Want& o) const {
@@ -305,7 +319,9 @@ bool display_text_in(vverb::Unit& u, int e, int slot, int v, char* out) {
     sys.w32(kEditEngine, uint32_t(e));
     Caught c{&sys, sys.r32(kValueRowY + 4) + 1, 0, {}};
     const uint32_t a[4] = {0, 1, uint32_t(slot), 0};
-    const bool ok = sys.call(kDrawValue[alg] | 1, a, kDrawText | 1, &catch_text, &c, 400000);   // Thumb code
+    // Thumb code. A guard only: a call still running after 400 000 ARM steps (25 ms of unit time; the
+    // drawing routines return within 1-75 us of host time) is abandoned and the readout made again later
+    const bool ok = sys.call(kDrawValue[alg] | 1, a, kDrawText | 1, &catch_text, &c, 400000);
     sys.w32(va, old_v);
     sys.w32(kEditEngine, old_e);
     if (!ok || c.n == 0) return false;
@@ -372,9 +388,9 @@ public:
         read_seen();
         read_settings();
         format_settings(1 << 30, true);   // readouts as the display shows them from the start
-        sent_.prog[0] = int(seen_.single[0]);
-        sent_.prog[1] = int(seen_.single[1]);
-        sent_.combi = 0;
+        sent_.prog[0] = host_prog_[0] = int(seen_.single[0]);   // the host's first values load what differs from these
+        sent_.prog[1] = host_prog_[1] = int(seen_.single[1]);
+        sent_.combi = host_combi_ = 0;
         published_.store(seen_pack(seen_));
         return true;
     }
@@ -444,10 +460,43 @@ public:
         for (auto& f : out_fifo_) f.assign(cap, 0.0f);
         in_n_ = 0;
         out_n_ = size_t(fpb);   // a block's worth of silence first: a block needs its whole input
-        latency_ = bridge_.latency_exact() + double(fpb) * host_rate / unit_->rate_hz();
+        // the block of silence ahead, and the DSP program's own path: a block's input comes out two
+        // blocks later (32 frames at 96 kHz) [E: the kit's latency check, a dry path through memory 1]
+        latency_ = bridge_.latency_exact() + double(fpb + kDspBlocks * fpb) * host_rate / unit_->rate_hz();
     }
     long latency() const override { return std::lround(latency_); }
     bool live_readouts() const override { return true; }   // a combi changes the memories and routing
+    // The reverbs ring at most kReverbTail (Info::tail_seconds; shared/README.md, Tails). A delay
+    // line fed back (Delay, Xover: each line's time and FEEDB as the display reads them) rings
+    // longer at high feedback: a repeat at gain g is 60 dB down after 3 / -log10 g repeats, taken
+    // with no loss inside the loop, so the feedback EQ only shortens it. At full feedback (FEEDB
+    // -100 % or +100 %, step 0 or 200; also the chorus's) it repeats for good. A line whose text is
+    // not made yet counts as endless until it is.
+    double tail_seconds() const override {
+        double tail = -1;
+        for (int e = 0; e < 2; e++) {
+            const int f = fw_val_[e][size_t(setting_index(106))].load(std::memory_order_relaxed);
+            if (f == 0 || f == 200) return std::numeric_limits<double>::infinity();
+            for (auto [time, fb] : {std::pair{61, 62}, {69, 70}, {77, 78}}) {
+                const int g = fw_val_[e][size_t(setting_index(fb))].load(std::memory_order_relaxed);
+                const int d = fw_val_[e][size_t(setting_index(time))].load(std::memory_order_relaxed);
+                if (g < 0 || d < 0 || g == 100) continue;   // not in the running algorithm, or no feedback
+                if (g == 0 || g == 200) return std::numeric_limits<double>::infinity();
+                std::string txt;
+                if (!get_text(text_[e][size_t(setting_index(time))], d, txt)) return std::numeric_limits<double>::infinity();
+                char* end = nullptr;
+                const double x = std::strtod(txt.c_str(), &end);
+                while (end && *end == ' ') end++;
+                double sec;
+                if (end && end[0] == 'm' && end[1] == 's') sec = x / 1000;
+                else if (end && end[0] == 's') sec = x;
+                else return std::numeric_limits<double>::infinity();
+                const double gain = std::abs(g - 100) / 100.0;
+                tail = std::max(tail, sec * 3 / -std::log10(gain));
+            }
+        }
+        return tail > kReverbTail ? tail : -1;
+    }
 
     // The flash image's own memories and combis, by the names it stores (empty records left out).
     // A memory plays alone on engine A (input A, output A); a combi sets both engines and its routing,
@@ -483,12 +532,19 @@ public:
             for (int e = 0; e < 2; e++)
                 for (size_t i = 0; i < size_t(NumSettings); i++) {
                     const int x = std::clamp(int(std::lround(v[pidx(e, i)])), 0, kSettings[i].max);
-                    if (baseline_ && x != host_last_[e][i]) want_set_[e][i] = int16_t(x);
+                    if (baseline_ && x != host_last_[e][i]) want_set_[e][i] = int16_t(x), want_gen_[e][i]++;
                     host_last_[e][i] = x;
                 }
             baseline_ = true;
         }
         w.set = want_set_;
+        w.gen = want_gen_;
+        // a memory or combi the host moves is loaded; one the host only took from the firmware
+        // (adopted()) or holds still is not, whatever the firmware has loaded since
+        for (int e = 0; e < 2; e++)
+            if (w.prog[e] != host_prog_[e]) host_prog_[e] = w.prog[e], prog_gen_[e]++;
+        if (w.combi != host_combi_) host_combi_ = w.combi, combi_gen_++;
+        w.prog_gen[0] = prog_gen_[0], w.prog_gen[1] = prog_gen_[1], w.combi_gen = combi_gen_;
         inputs_.store(int(std::lround(v[Inputs])), std::memory_order_relaxed);
         output_.store(int(std::lround(v[Output])), std::memory_order_relaxed);
         want_ = w;
@@ -506,6 +562,20 @@ public:
         }
     }
 
+    // the host took the firmware's values into its parameters (Host::adopt): they are where the
+    // host now stands, not moves of its own to send
+    void adopted(const std::vector<float>& v) override {
+        if (v.size() < size_t(NumAll)) return;
+        v_ = v;
+        offer_.host_set(v);
+        for (int e = 0; e < 2; e++)
+            for (size_t i = 0; i < size_t(NumSettings); i++)
+                host_last_[e][i] = std::clamp(int(std::lround(v[pidx(e, i)])), 0, kSettings[i].max);
+        host_prog_[0] = std::clamp(int(std::lround(v[ProgA])), 1, 200);
+        host_prog_[1] = std::clamp(int(std::lround(v[ProgB])), 1, 200);
+        host_combi_ = std::clamp(int(std::lround(v[Combi])), 0, 200);
+    }
+
     kit::Readouts readouts() const override {
         kit::Readouts o;
         o.param.assign(size_t(NumAll), "");
@@ -513,7 +583,8 @@ public:
         for (int e = 0; e < 2; e++)
             for (size_t i = 0; i < size_t(NumSettings); i++)
                 if (const int f = fw_val_[e][i].load(std::memory_order_relaxed); f >= 0)
-                    if (!get_text(text_[e][i], f, o.param[pidx(e, i)])) o.param[pidx(e, i)] = std::to_string(f);
+                    if (!get_text(text_[e][i], f, o.param[pidx(e, i)]))
+                        o.param[pidx(e, i)] = "\u2026";   // its display text not made yet: busy, not a step number in no unit
         const Seen s = seen_unpack(published_.load());
         auto mem = [&](uint32_t n) {
             char b[64];
@@ -528,13 +599,13 @@ public:
         else {
             char cb[96];
             const CombiRec& r = combi_[size_t(c)];
-            std::snprintf(cb, sizeof cb, "%d %s (A %u, B %u, routing %u)", c, names_[1][size_t(c)].c_str(), r.a, r.b, r.routing);
+            std::snprintf(cb, sizeof cb, "A %u, B %u", r.a, r.b);   // its name is the list's; the memories it set
             o.param[Combi] = cb;
         }
         o.param[Inputs] = want_inputs() == InA ? "A" : "A and B";
         static const char* outs[] = {"A", "B", "A + B"};
         o.param[Output] = outs[std::clamp(want_output(), 0, 2)];
-        o.param[Dsp] = !jit_built_ ? "interpreter (no native code here)" : want_.interpret ? "interpreter" : "native code";
+        o.param[Dsp] = !jit_built_ ? "interpreter (no native code here)" : want_.interpret ? "interpreter" : "native code, as compiled";
         char b[160];
         std::snprintf(b, sizeof b, "A %s   B %s   routing %u   %d Hz", mem(s.single[0]).c_str(), mem(s.single[1]).c_str(),
                       s.routing, unit_->rate_hz());
@@ -611,6 +682,7 @@ public:
             std::fill(out_r, out_r + n, 0.0f);
             return;
         }
+        if (!audio_) unit_->board.core.jit_compile = false;   // compiling allocates and takes milliseconds: never here (core/SOURCE.md)
         audio_ = true;
         Want w;
         const bool took = mail_.take(w);
@@ -635,14 +707,14 @@ private:
         for (size_t i = 0; i < detents_.size(); i++)
             if (const int n = detents_[i].exchange(0, std::memory_order_relaxed)) u.turn(int(i), n);
     }
+    static constexpr int kDspBlocks = 2;   // the SHARC program's input-to-output delay in DSP blocks [E]
     static constexpr double kPowerOnQuietMs = 2000;   // the firmware's power-on loads come in two bursts 1.3 s apart (core/SOURCE.md)
-    static constexpr double kLoadQuietMs = 500;
+    static constexpr double kLoadQuietMs = 500;   // a load's DSP writes pause 69 ms at most [E: check_machine 2b]
     static constexpr double kKeyHoldMs = 80;   // the firmware scans the keys every 8 ticks and wants 3 scans
     static constexpr double kLoadMs = 4000;    // a load by MIDI is done when the firmware holds it, or after this
     static constexpr int kTextsPerBlock = 4;   // display texts made per process() call (a memory load changes ~30)
     static constexpr double kTextAgainMs = 30;  // an engine's texts made once more this long after its values change
     static constexpr double kRefreshMs = 4;     // one text made again this often, round both engines
-    static constexpr double kSettingMs = 300;  // a sent setting is waited for this long before the panel may override it
     enum { Free, Control, Audio };
 
     int want_inputs() const { return inputs_.load(std::memory_order_relaxed); }
@@ -653,10 +725,16 @@ private:
     // until each load is done (the control thread, before audio starts).
     void send(const Want& w, bool settle) {
         if (w.interpret != sent_.interpret || settle) unit_->board.core.jit_run = !w.interpret;
+        // a load is done when the firmware holds the memory (a combi: the record's two), or after
+        // kLoadMs if it never does (a combi number with no record)
         auto load = [&](int engine, int number) {
             unit_->program(engine, number);
             for (int e = 0; e < 2; e++)
-                if (engine == 2 || engine == e) loading_[e] = true, load_until_[e] = unit_->ms() + kLoadMs;
+                if (engine == 2 || engine == e) {
+                    loading_[e] = true, load_until_[e] = unit_->ms() + kLoadMs;
+                    const CombiRec& r = combi_[size_t(std::clamp(number, 0, 200))];
+                    load_target_[e] = engine < 2 ? uint32_t(number) : e ? r.b : r.a;
+                }
             if (settle) {
                 try {
                     unit_->settle(kLoadQuietMs, 10000);
@@ -665,17 +743,29 @@ private:
                 }
             }
         };
-        if (w.combi != sent_.combi) {
+        // a load drops the edits not yet sent to its engine: they were for the memory it replaces
+        auto drop_pending = [&](int engine) {
+            for (int e = 0; e < 2; e++)
+                if (engine == 2 || engine == e) sent_set_[size_t(e)] = cur_set_[size_t(e)];
+        };
+        if (w.combi_gen != taken_combi_gen_) {
+            taken_combi_gen_ = w.combi_gen;
+            taken_prog_gen_[0] = w.prog_gen[0], taken_prog_gen_[1] = w.prog_gen[1];
+            drop_pending(2);
             if (w.combi > 0) load(2, w.combi);
             else load(0, w.prog[0]), load(1, w.prog[1]);
         } else {
             for (int e = 0; e < 2; e++)
-                if (w.prog[e] != sent_.prog[e]) load(e, w.prog[e]);
+                if (w.prog_gen[e] != taken_prog_gen_[e]) taken_prog_gen_[e] = w.prog_gen[e], drop_pending(e), load(e, w.prog[e]);
         }
         sent_ = w;
         for (int e = 0; e < 2; e++)
             for (size_t i = 0; i < size_t(NumSettings); i++)
-                if (w.set[e][i] >= 0) cur_set_[e][i] = w.set[e][i];
+                if (w.set[e][i] >= 0 && w.gen[e][i] != taken_gen_[e][i]) {   // a move not taken yet: sent, whatever was sent before
+                    cur_set_[e][i] = w.set[e][i];
+                    sent_set_[e][i] = -1;
+                    taken_gen_[e][i] = w.gen[e][i];
+                }
         read_seen();
         read_settings();
         if (settle) {
@@ -770,8 +860,7 @@ private:
                     continue;
                 }
                 sent_set_[e][i] = int16_t(w);
-                busy_until_[e][i] = now + kSettingMs;
-                busy_val_[e][i] = int16_t(target);
+                busy_from_[e][i] = fw_[e][i];   // in flight until the firmware's value moves (core/SOURCE.md: a few ms to over a second)
                 next_nrpn_ms_ = now + 4.0;
                 more = true;   // until the firmware shows it
             }
@@ -826,7 +915,7 @@ private:
             while (!vverb_settled()) unit_->sys.run(1);
         const double now = unit_->ms();
         for (int e = 0; e < 2; e++) {
-            if (loading_[e]) continue;
+            if (loading_[e] || texts_wait_[e]) continue;
             if (fw_[e] != text_of_[e]) {
                 text_of_[e] = fw_[e], fmt_val_[e].fill(-1);
                 again_at_[e] = now + kTextAgainMs;
@@ -871,7 +960,7 @@ private:
             const int e = refresh_ / NumSettings;
             const size_t i = size_t(refresh_ % NumSettings);
             const int f = fw_[e][i];
-            if (loading_[e] || f < 0 || fmt_val_[e][i] != f) continue;   // those still to make are made above
+            if (loading_[e] || texts_wait_[e] || f < 0 || fmt_val_[e][i] != f) continue;   // those still to make are made above
             char b[kTextLen + 1];
             if (format(e, i, f, b)) put_text(text_[e][i], f, b);
             break;
@@ -881,11 +970,11 @@ private:
 
     // what readouts(), panel() and state() see; busy: asked for and not yet in the firmware
     void publish_settings() {
-        const double now = unit_->ms();
         for (int e = 0; e < 2; e++)
             for (size_t i = 0; i < size_t(NumSettings); i++) {
                 const bool pending = cur_set_[e][i] >= 0 && cur_set_[e][i] != sent_set_[e][i];
-                const bool flying = now < busy_until_[e][i] && fw_[e][i] != busy_val_[e][i];
+                if (busy_from_[e][i] != kNotBusy && fw_[e][i] != busy_from_[e][i]) busy_from_[e][i] = kNotBusy;   // taken (or a panel edit, or a load)
+                const bool flying = busy_from_[e][i] != kNotBusy;
                 busy_pub_[e][i].store(pending || flying || loading_[e], std::memory_order_relaxed);
                 fw_val_[e][i].store(fw_[e][i], std::memory_order_relaxed);
             }
@@ -915,27 +1004,28 @@ private:
     void apply_restore() {
         for (int e = 0; e < 2; e++) {
             if (restore_prog_[e] == 0 || loading_[e]) continue;
-            if (sent_.combi == 0 && seen_.single[e] == uint32_t(restore_prog_[e])) {
+            if (seen_.single[e] == uint32_t(restore_prog_[e])) {
                 for (auto& [n, v] : restore_[e]) {
                     const size_t i = size_t(setting_of_[size_t(n)]);
                     cur_set_[e][i] = int16_t(std::clamp(v, 0, kSettings[i].max));
+                    sent_set_[e][i] = -1;
                 }
             }
             restore_prog_[e] = 0;   // once: a different memory means the session's settings no longer apply
         }
     }
 
-    // after each run of the unit: a load is done when the firmware holds what was sent; outside a
-    // load, a memory the firmware holds that differs from what was sent was chosen on the panel,
-    // and becomes what was sent (a host change is then compared with it)
+    // after each run of the unit: a load is done when the firmware holds what was sent
     void track_loads() {
+        const double now = unit_->ms();
+        if (!texts_primed_)   // where the unit stood when audio started (its loads already run, before_audio)
+            texts_primed_ = true, writes_seen_ = unit_->link.write_cmds, texts_single_[0] = seen_.single[0], texts_single_[1] = seen_.single[1];
+        if (unit_->link.write_cmds != writes_seen_) writes_seen_ = unit_->link.write_cmds, last_write_ms_ = now;
         for (int e = 0; e < 2; e++) {
-            const uint32_t now = seen_.single[e];
-            if (loading_[e]) {
-                if ((sent_.combi == 0 && now == uint32_t(sent_.prog[e])) || unit_->ms() > load_until_[e]) loading_[e] = false;
-            } else if (sent_.combi == 0 && now >= 1 && now <= 200 && now != uint32_t(sent_.prog[e])) {
-                sent_.prog[e] = int(now);
-            }
+            if (loading_[e] && ((load_target_[e] != 0 && seen_.single[e] == load_target_[e]) || now > load_until_[e]))
+                loading_[e] = false;
+            if (seen_.single[e] != texts_single_[e]) texts_single_[e] = seen_.single[e], texts_wait_[e] = true;
+            if (texts_wait_[e] && now - last_write_ms_ >= kLoadQuietMs) texts_wait_[e] = false, fmt_val_[e].fill(-1);
         }
     }
 
@@ -1047,21 +1137,34 @@ private:
     kit::PanelKeyQueue<64> keys_;
     std::array<std::atomic<int>, 5> detents_{};
     bool loading_[2] = {false, false};
+    // an engine that has just loaded a memory (by MIDI or on the panel): its texts wait until the
+    // link has carried no DSP write for kLoadQuietMs, since DECAY's text follows state the firmware
+    // works out from the load's last writes [E: check_machine 9, memories 2-14 in turn]
+    bool texts_wait_[2] = {false, false};
+    uint32_t texts_single_[2] = {0, 0};
+    uint64_t writes_seen_ = 0;
+    bool texts_primed_ = false;
+    double last_write_ms_ = 0;
     double load_until_[2] = {0, 0};
     mutable kit::FirmwareOffer offer_;
     mutable std::vector<float> offered_vec_;
     // each engine's settings, [engine][setting]: control thread
     using PerSetting = std::array<int16_t, NumSettings>;
     std::array<PerSetting, 2> want_set_ = {filled(-1), filled(-1)};
+    std::array<std::array<uint32_t, NumSettings>, 2> want_gen_{}, taken_gen_{};   // control side; unit owner side
+    int host_prog_[2] = {1, 2}, host_combi_ = 0;              // control side: where the host stands
+    uint32_t prog_gen_[2] = {0, 0}, combi_gen_ = 0;
+    uint32_t taken_prog_gen_[2] = {0, 0}, taken_combi_gen_ = 0;   // unit owner side
+    uint32_t load_target_[2] = {0, 0};
     std::array<std::array<int, NumSettings>, 2> host_last_{};
     bool baseline_ = false;
     // unit owner
     std::array<int16_t, kMaxNrpn> setting_of_ = filled<kMaxNrpn>(-1);
     std::array<std::array<int8_t, NumSettings>, 2> slot_{};
-    std::array<PerSetting, 2> slot_max_{}, busy_val_{};
+    static constexpr int16_t kNotBusy = -2;
+    std::array<PerSetting, 2> slot_max_{}, busy_from_ = {filled(kNotBusy), filled(kNotBusy)};
     std::array<PerSetting, 2> fw_ = {filled(-1), filled(-1)}, cur_set_ = {filled(-1), filled(-1)},
                               sent_set_ = {filled(-1), filled(-1)};
-    std::array<std::array<double, NumSettings>, 2> busy_until_{};
     int alg_[2] = {-2, -2};
     double next_nrpn_ms_ = 0;
     int restore_prog_[2] = {0, 0};
@@ -1095,7 +1198,18 @@ private:
     std::array<char, 200> fail_msg_{};
 };
 
+// v1.2's program: the flash image's first 320 KB (the ARM code, its tables and the DSP's boot
+// stream; above it the unit's own setup, combis and memories, which differ from unit to unit). The
+// machine reads v1.2's RAM and calls its routines by address, so another version is refused.
+constexpr size_t kProgramBytes = 0x50000;
+constexpr const char* kProgramSha256 = "c828015f2e8eae3db9cd5cc35051e943abd3fe57339cecb69faa2e8ff2790902";
+
 std::unique_ptr<kit::Machine> boot(const kit::RomSet& roms, const std::string& state, std::string* err) {
+    const std::vector<uint8_t>& flash = roms.bytes(0);
+    if (flash.size() < kProgramBytes || kit::Sha256::of(flash.data(), kProgramBytes) != kProgramSha256) {
+        if (err) *err = "this flash image is not the REV2496's v1.2 firmware (its program differs); the V-Verb plugin runs v1.2 only";
+        return nullptr;
+    }
     auto m = std::make_unique<VVerbMachine>();
     if (!m->boot(roms.bytes(0), state, err)) return nullptr;
     return m;
@@ -1108,7 +1222,7 @@ kit::Info make_info() {
     i.settings_name = "ReflecticonVVerb";
     i.rom_env = "VVERB_ROMPATH";
     i.inputs = 2;
-    i.tail_seconds = 30;
+    i.tail_seconds = kReverbTail;
     using K = kit::Param;
     i.params = {
         {"progA", "Engine A memory", K::Int, 1, 200, 1, {}, ""},
@@ -1139,6 +1253,7 @@ kit::Info make_info() {
             p.short_name = st.short_;
             p.group_pos = place[size_t(&st - kSettings)];
             p.section = st.section;
+            p.no_default = true;   // each memory sets its own; the host's default (step 0) is only a placeholder
             std::string algs;
             for (const AlgMask& m : kAlgsOf)
                 if (m.nrpn == st.nrpn)
@@ -1152,7 +1267,11 @@ kit::Info make_info() {
         }
         for (const char* g : kGroupName) i.groups.push_back(std::string(e ? "B: " : "A: ") + g);
     }
-    i.mix_group = "In / Out";
+#ifndef SH_JIT
+    for (auto& p : i.params)
+        if (p.id == "dsp") p.hidden = true;   // no translator on this computer: the interpreter is the only choice
+#endif
+    i.own_mix = true;   // each engine's DRY and FX LEVEL are the unit's wet/dry: no kit Mix on top
     i.hide_unused = true;   // only the settings the running algorithms have
     i.pages = {{"Engine A", "A: "}, {"Engine B", "B: "}};
     kit::describe(i.params, {
@@ -1190,6 +1309,18 @@ int display_slot_nrpn(vverb::Unit& u, int engine, int slot) {
     const uint32_t alg = u.sys.r32(kAlgorithm + 4 * uint32_t(engine & 1));
     if (alg >= 14 || slot < 0 || slot >= kAlgTables[alg].count) return -1;
     return int(u.sys.r32(kAlgTables[alg].desc + uint32_t(4 * kAlgTables[alg].stride * slot) + 4));
+}
+
+int display_slot_max(vverb::Unit& u, int engine, int slot) {
+    const uint32_t alg = u.sys.r32(kAlgorithm + 4 * uint32_t(engine & 1));
+    if (alg >= 14 || slot < 0 || slot >= kAlgTables[alg].count) return -1;
+    return int(u.sys.r32(kAlgTables[alg].desc + uint32_t(4 * kAlgTables[alg].stride * slot)));
+}
+
+bool setting_named(int nrpn) {
+    for (int n : kNamedNrpn)
+        if (n == nrpn) return true;
+    return false;
 }
 
 const kit::MachineType& machine_type() {

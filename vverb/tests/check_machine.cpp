@@ -15,12 +15,15 @@
 //   7. engine A's settings by NRPN: read back from the firmware, set from the host, clamped by the
 //      algorithm, adopted after a memory load and a panel edit, kept through a session, heard;
 //   8. CPU use at 48 and 96 kHz, translated and interpreted.
-// --quick leaves out 4.
+// --quick leaves out 4; --host-flow runs 9 alone; --loads 2b alone; --latency the kit's latency check alone.
+//   9. through kit::Host as the plugin drives it: a memory chosen after an adoption, a combi's loads,
+//      an edit under a combi, a session saved under a combi.
 #define KIT_COUNT_ALLOCATIONS
 #include "../plugin/vverb_machine.hpp"
 #include "../plugin/vverb_panel.hpp"
 #include "../../shared/tests/host_checks.hpp"
 #include "../core/vverb_unit.hpp"
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -96,7 +99,7 @@ int param_index(const kit::MachineType& t, const char* id) {
 
 // the firmware's own numbers for each setting parameter, from the machine's state ("vv2 A B 16=84 ...
 // b16=73 ..."), by parameter index; the parameter's NRPN number is in its help text
-std::map<size_t, int> fw_values(const kit::MachineType& t, kit::Machine& m) {
+std::map<size_t, int> fw_of(const kit::MachineType& t, const std::string& state) {
     std::map<std::pair<int, int>, size_t> idx;   // (engine, nrpn) -> parameter
     for (size_t i = 0; i < t.info.params.size(); i++) {
         const std::string& h = t.info.params[i].help;
@@ -105,7 +108,7 @@ std::map<size_t, int> fw_values(const kit::MachineType& t, kit::Machine& m) {
         idx[{h.rfind("Engine B", 0) == 0 ? 1 : 0, std::atoi(h.c_str() + at + 8)}] = i;
     }
     std::map<size_t, int> out;
-    std::istringstream in(m.state());
+    std::istringstream in(state);
     std::string tok;
     in >> tok >> tok >> tok;
     while (in >> tok) {
@@ -116,6 +119,7 @@ std::map<size_t, int> fw_values(const kit::MachineType& t, kit::Machine& m) {
     }
     return out;
 }
+std::map<size_t, int> fw_values(const kit::MachineType& t, kit::Machine& m) { return fw_of(t, m.state()); }
 std::string fw_str(const kit::MachineType& t, kit::Machine& m, int i) {
     const auto v = fw_values(t, m);
     const auto it = v.find(size_t(i));
@@ -134,7 +138,7 @@ bool take_offer(const kit::PanelState& p, std::vector<float>& v) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "usage: %s FIRMWARE_DIR [--quick]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s FIRMWARE_DIR [--quick | --host-flow]\n", argv[0]);
         return 2;
     }
     const bool quick = argc > 2 && !std::strcmp(argv[2], "--quick");
@@ -147,6 +151,349 @@ int main(int argc, char** argv) {
         std::printf("  %s %s\n", ok ? "ok  " : "FAIL", what.c_str());
         if (!ok) fails++;
     };
+
+    // 2b, also alone with --loads
+    auto loads = [&] {
+        std::printf("2b. memory loads by MIDI, timed on the unit (the machine's load timing rests on these)\n");
+        {
+            // per load: when the firmware shows the memory (its current-memory word), the longest pause
+            // between two DSP writes on the link, and when the writes end; run until 3 s without a write
+            vverb::Unit u;
+            std::string err;
+            check(u.power_on(roms.bytes(0), false, &err, 2000), "power-on" + err);
+            std::printf("       the firmware's timer tick: %.3f ms of unit time (an encoder's quadrature state lasts one)\n",
+                        double(u.sys.timer0.load + 1) * u.sys.steps_per_timer_count() / 16000.0);
+            double worst_shown = 0, worst_gap = 0, worst_end = 0;
+            bool shown_after = true;
+            std::string slow;
+            for (int prog = 1; prog <= 200; prog += (prog < 14 ? 1 : 7)) {
+                const double t0 = u.ms();
+                u.program(0, prog);
+                double shown = -1, last = t0, gap = 0;
+                uint64_t n = u.link.write_cmds;
+                u.board.in_n = 0;
+                while (u.ms() - last < 3000 && u.ms() - t0 < 20000) {
+                    u.board.in_pos = u.board.out_n = 0;
+                    u.run_block();
+                    if (shown < 0 && u.sys.r32(0xC0200680) == uint32_t(prog)) shown = u.ms() - t0;   // kSingleA
+                    if (u.link.write_cmds != n) {
+                        n = u.link.write_cmds;
+                        if (u.ms() - t0 > 1) gap = std::max(gap, u.ms() - last);
+                        last = u.ms();
+                    }
+                }
+                const double end = last - t0;
+                if (shown > worst_shown) slow = std::to_string(prog);
+                worst_shown = std::max(worst_shown, shown), worst_gap = std::max(worst_gap, gap), worst_end = std::max(worst_end, end);
+                shown_after = shown_after && shown >= 0;
+            }
+            char b[300];
+            std::snprintf(b, sizeof b, "memories 1-14 and every 7th to 200 on engine A: shown after %.0f ms at most (memory %s), "
+                                       "DSP writes end %.0f ms after the change at most, longest pause inside a load %.0f ms",
+                          worst_shown, slow.c_str(), worst_end, worst_gap);
+            check(shown_after && worst_shown < 4000 && worst_end < 4000 && worst_gap < 500,
+                  std::string(b) + " (the machine waits up to 4000 ms for a load and takes 500 ms without a write as its end)");
+        }
+    };
+    // 2c, also alone with --names: every setting of every algorithm, every value's display text
+    // (the firmware's own drawing code); a setting whose texts are mostly words must be a list in
+    // the editor, not a slider
+    auto word_lists = [&] {
+        std::printf("2c. settings whose values are words are lists: every value of every setting, memories 1-14\n");
+        vverb::Unit u;
+        std::string err;
+        check(u.power_on(roms.bytes(0), false, &err, 2000), "power-on" + err);
+        auto word = [](const char* x) { return kit_test::readout_is_word(x); };   // the kit's rule
+        std::map<int, std::string> wrong;   // NRPN -> why
+        int settings = 0, lists = 0;
+        std::set<int> seen;
+        for (int prog = 1; prog <= 14; prog++) {
+            u.program(0, prog);
+            for (double t0 = u.ms(); u.ms() - t0 < 1500;) {
+                u.board.in_n = 0, u.board.in_pos = u.board.out_n = 0;
+                u.run_block();
+            }
+            while (!vv_arm7_settled(u.sys.cpu())) u.sys.run(1);
+            for (int slot = 0, n = vverbplug::display_slots(u, 0); slot < n; slot++) {
+                const int nrpn = vverbplug::display_slot_nrpn(u, 0, slot), top = vverbplug::display_slot_max(u, 0, slot);
+                if (nrpn < 0 || top < 0) continue;
+                int words = 0, drawn = 0;
+                std::string first, last;
+                for (int v = 0; v <= top; v++) {
+                    char b[24];
+                    if (!vverbplug::display_text(u, 0, slot, v, b)) continue;
+                    drawn++;
+                    words += word(b);
+                    (first.empty() ? first : last) = b;
+                }
+                if (!drawn) continue;
+                settings++;
+                seen.insert(nrpn);
+                const bool named = words * 2 > drawn, list = vverbplug::setting_named(nrpn);
+                lists += named;
+                if (named && !list)
+                    wrong[nrpn] = "memory " + std::to_string(prog) + " NRPN " + std::to_string(nrpn) + " (" + std::to_string(words) + " of " +
+                                  std::to_string(drawn) + " words, \"" + first + "\" .. \"" + last + "\") is a " + (list ? "list" : "slider");
+            }
+        }
+        std::string why;
+        for (auto& [k, w] : wrong) why += "; " + w;
+        check(wrong.empty(), std::to_string(settings) + " settings over 14 algorithms (" + std::to_string(seen.size()) + " NRPN numbers), " +
+                                 std::to_string(lists) + " of them mostly words: every one of those is a list (a few stepped numbers, Xover's slopes, are lists too)" + why);
+    };
+    // 9, also alone with --host-flow
+    auto host_flow = [&] {
+        std::printf("9. through kit::Host as the plugin drives it: its timer adopts what the firmware offers\n");
+        std::printf("   (Host::adopt, no set_params), and a parameter change goes out through the worker's set_params\n");
+        {
+            using kit_test::Params;
+            auto open = [&](Params& p, const std::string& state) {
+                auto h = std::make_unique<kit::Host>(t, p.ptrs());
+                h->prepare(48000, 512);
+                std::string err;
+                auto mm = t.boot(roms, state, &err);
+                if (!mm) {
+                    std::printf("  FAIL boot: %s\n", err.c_str());
+                    std::exit(1);
+                }
+                h->install(std::move(mm));
+                return h;
+            };
+            std::mt19937 rng(3);
+            std::normal_distribution<float> nd(0, 0.05f);
+            // noise in 10 ms blocks; each block's output RMS into `rms` if given
+            auto play = [&](kit::Host& h, double sec, std::vector<double>* rms = nullptr) {
+                const int n = 480;
+                std::vector<float> in(n), l(n), r(n);
+                for (int k = 0; k < int(sec * 100 + 0.5); k++) {
+                    for (auto& x : in) x = nd(rng);
+                    const float* ins[2] = {in.data(), in.data()};
+                    h.process(ins, l.data(), r.data(), n);
+                    if (rms) {
+                        double e = 0;
+                        for (int i = 0; i < n; i++) e += double(l[size_t(i)]) * l[size_t(i)] + double(r[size_t(i)]) * r[size_t(i)];
+                        rms->push_back(std::sqrt(e / (2 * n)));
+                    }
+                }
+                h.refresh_readouts();
+                h.refresh_panel();
+            };
+            auto engine_a = [&](const std::map<size_t, int>& f) {
+                std::map<size_t, int> a;
+                for (auto& [i, x] : f)
+                    if (t.info.params[i].help.rfind("Engine A", 0) == 0) a[i] = x;
+                return a;
+            };
+            {
+                // a memory chosen from the host after the plugin has adopted the firmware's values: the
+                // memory as the flash holds it, not with the previous memory's settings sent over it
+                auto choose = [&](bool adopt_first, int prog) {
+                    Params p(t.info);
+                    auto h = open(p, "");
+                    play(*h, 0.5);
+                    if (adopt_first) check(kit_test::adopt(*h, p), "  the plugin adopts the power-on memories' settings");
+                    p.v[ProgA].store(float(prog));
+                    h->sync();
+                    play(*h, 5.0);
+                    return std::make_pair(engine_a(fw_of(t, h->machine_state())), h->readouts());
+                };
+                const auto clean = choose(false, 50), after = choose(true, 50);
+                int differ = 0;
+                std::string d;
+                for (auto& [i, x] : clean.first) {
+                    const auto it = after.first.find(i);
+                    if (it == after.first.end() || it->second != x)
+                        differ++, d += " " + t.info.params[i].id + " " + std::to_string(x) + "->" + (it == after.first.end() ? "?" : std::to_string(it->second));
+                }
+                check(!clean.first.empty() && differ == 0, "memory 50 chosen after an adoption: engine A holds memory 50's " +
+                                                            std::to_string(clean.first.size()) + " settings as a clean load does (" +
+                                                            std::to_string(differ) + " differ" + d + ")");
+                const auto two = choose(true, 2);
+                const size_t decay = size_t(param_index(t, "decay")), bdecay = size_t(param_index(t, "bDecay"));
+                check(!two.second.param[decay].empty() && two.second.param[decay] == two.second.param[bdecay],
+                      "memory 2 chosen on A after an adoption: DECAY reads '" + two.second.param[decay] + "', as engine B's memory 2 ('" +
+                          two.second.param[bdecay] + "')");
+            }
+            {
+                // a memory change on engine A, memories 2-14 (each a different algorithm) in turn: while
+                // the new texts are made a readout shows the old text or busy ("\u2026"), then the
+                // new text; never anything else (a step number in no unit, "53" before "3.71 s")
+                Params p(t.info);
+                auto h = open(p, "");
+                play(*h, 0.5);
+                kit_test::adopt(*h, p);
+                double worst = 0;
+                int other = 0;
+                std::string other_at;
+                auto before = h->readouts().param;
+                for (int prog = 2; prog <= 14; prog++) {
+                    p.v[ProgA].store(float(prog));
+                    h->sync();
+                    std::vector<std::vector<std::string>> seen;
+                    double final_at = 0;
+                    for (int k = 0; k < 4.0 / 0.0213; k++) {   // 1024-frame steps over 4 s
+                        play(*h, 1024 / 48000.0);
+                        seen.push_back(h->readouts().param);
+                        if (seen.size() < 2 || seen.back() != seen[seen.size() - 2]) final_at = (k + 1) * 1024 / 48000.0;
+                    }
+                    const auto& fin = seen.back();
+                    for (auto& r : seen)
+                        for (size_t i = NumParams; i < r.size(); i++)
+                            if (r[i] != fin[i] && r[i] != before[i] && r[i] != "\u2026" && !r[i].empty())
+                                other++, other_at = " (memory " + std::to_string(prog) + ": " + t.info.params[i].id + " \"" + r[i] + "\" before \"" + fin[i] + "\")";
+                    worst = std::max(worst, final_at);
+                    before = fin;
+                }
+                char b[240];
+                std::snprintf(b, sizeof b, "memories 2-14 chosen in turn on A: each readout shows its old text or busy, then the new text, nothing between (%d other%s); final after %.2f s at most",
+                              other, other_at.c_str(), worst);
+                check(other == 0, b);
+            }
+            {
+                // a combi: its loads done when the firmware holds the combi's memories; a change after it
+                // is an edit, not a reload; a session under it keeps its edits
+                Params p(t.info);
+                auto h = open(p, "");
+                play(*h, 0.5);
+                kit_test::adopt(*h, p);
+                const auto before_combi = h->readouts().param;
+                p.v[Combi].store(2);
+                h->sync();
+                std::vector<std::vector<std::string>> seen;
+                double final_at = 0;
+                for (int k = 0; k < 6.0 / 0.0213; k++) {   // 1024-frame steps over 6 s
+                    play(*h, 1024 / 48000.0);
+                    seen.push_back(h->readouts().param);
+                    if (seen.size() < 2 || seen.back() != seen[seen.size() - 2]) final_at = (k + 1) * 1024 / 48000.0;
+                }
+                const auto& at6 = seen.back();
+                int texts = 0, other = 0;
+                std::string other_at;
+                for (size_t i = NumParams; i < at6.size(); i++) texts += !at6[i].empty();
+                for (auto& r : seen)
+                    for (size_t i = NumParams; i < r.size(); i++)
+                        if (r[i] != at6[i] && r[i] != before_combi[i] && r[i] != "\u2026" && !r[i].empty())
+                            other++, other_at = " (" + t.info.params[i].id + " \"" + r[i] + "\" before \"" + at6[i] + "\")";
+                char cb[200];
+                std::snprintf(cb, sizeof cb, "combi 2 chosen: its %d readouts show the old text or busy, then the display's text, nothing between (%d other%s); final after %.2f s",
+                              texts, other, other_at.c_str(), final_at);
+                check(texts > 20 && other == 0 && final_at < 4.0, cb);
+                check(kit_test::adopt(*h, p) && std::lround(p.v[ProgA].load()) == 98 && std::lround(p.v[ProgB].load()) == 16,
+                      "  and its memories are offered (A 98, B 16)");
+                play(*h, 0.3);
+                // the first of engine A's settings the combi's memory has, with room to move
+                int dry = -1, was = 0;
+                for (auto& [i, x] : engine_a(fw_of(t, h->machine_state())))
+                    if (dry < 0 && t.info.params[i].max >= 10) dry = int(i), was = x;
+                check(dry >= 0, "  engine A's memory 98 has settings (" + (dry >= 0 ? t.info.params[size_t(dry)].id : std::string("none")) + ")");
+                if (dry < 0) return;
+                const int want = was > int(t.info.params[size_t(dry)].max) / 2 ? was - 5 : was + 5;
+                std::vector<double> before, after;
+                play(*h, 0.5, &before);
+                p.v[size_t(dry)].store(float(want));
+                h->sync();
+                double landed = -1;
+                for (int k = 0; k < 300; k++) {
+                    play(*h, 0.01, &after);
+                    if (landed < 0 && fw_of(t, h->machine_state())[size_t(dry)] == want) landed = (k + 1) * 0.01;
+                }
+                double mean = 0, low = 1e9;
+                for (double x : before) mean += x / double(before.size());
+                for (double x : after) low = std::min(low, x);
+                const double drop = 20 * std::log10(std::max(low, 1e-12) / std::max(mean, 1e-12));
+                char b[200];
+                std::snprintf(b, sizeof b, "under combi 2, %s %d -> %d from the host: the firmware holds it after %.0f ms, the quietest 10 ms is %.1f dB",
+                              t.info.params[size_t(dry)].id.c_str(), was, want, landed * 1e3, drop);
+                check(landed > 0 && landed < 0.5 && drop > -20, std::string(b) + " (an edit, not a reload of both engines)");
+                const std::string st = h->machine_state();
+                Params p2(t.info);
+                for (size_t i = 0; i < p.v.size(); i++) p2.v[i].store(p.v[i].load());
+                auto h2 = open(p2, st);
+                play(*h2, 3.0);
+                const int got = fw_of(t, h2->machine_state())[size_t(dry)];
+                check(got == want, "a session saved under combi 2 reopens with " + t.info.params[size_t(dry)].id + " " + std::to_string(got) + " (saved " + std::to_string(want) + ")");
+            }
+        }
+    };
+    // the DSP program's two blocks hold for every algorithm with a dry path (memories 1-10 are
+    // algorithms 0-9), 48 kHz
+    auto latency_all = [&] {
+        std::string got;
+        bool all = true;
+        for (int prog = 1; prog <= 10; prog++) {
+            kit_test::Params p(t.info);
+            auto dry = defaults(t);
+            dry[ProgA] = float(prog), dry[Inputs] = 0, dry[Output] = 0;
+            for (size_t i = 0; i < dry.size(); i++) p.v[i].store(dry[i]);
+            kit::Host host(t, p.ptrs());
+            std::string err;
+            host.prepare(48000, 512);
+            host.install(t.boot(roms, "vv2 " + std::to_string(prog) + " 2 0=71 1=0", &err));
+            const int total = 24000, at = 4800;
+            std::vector<float> in(size_t(total), 0.0f), l(size_t(total), 0.0f), r(size_t(total), 0.0f);
+            in[size_t(at)] = 0.5f;
+            for (int a = 0; a < total; a += 512) {
+                const float* ins[2] = {in.data() + a, in.data() + a};
+                host.process(ins, l.data() + a, r.data() + a, std::min(512, total - a));
+            }
+            int pk = 0;
+            for (int i = 0; i < total; i++)
+                if (std::fabs(l[size_t(i)]) > std::fabs(l[size_t(pk)])) pk = i;
+            all = all && pk - at == int(host.latency());
+            got += " " + std::to_string(prog) + ":" + std::to_string(pk - at);
+        }
+        check(all, "48 kHz, memories 1-10 (algorithms 0-9) with DRY 0 dB and FX LEVEL off: the impulse peaks at the latency told (80) on each:" + got);
+    };
+    // each algorithm on its longest settings (memories 1-14 are algorithms 0-13), engine A alone,
+    // booted with them as a session (the host's first values only note where it stands)
+    auto longest = [&] {
+        auto on = [&](int prog) {
+            auto v = defaults(t);
+            v[ProgA] = float(prog), v[Inputs] = 0, v[Output] = 0;
+            return v;
+        };
+        const char* rev = " 15=99 16=100 17=130 25=100";   // SIZE, DECAY, DAMPING (its highest frequency), BASS multiplier at their tops
+        std::vector<kit_test::Setting> c;
+        const char* names[8] = {"V-VERB", "HALL", "CATHEDRAL", "THEATER", "GOLD PLATE", "AMBIENCE", "GATED", "REVERSE"};
+        for (int prog = 1; prog <= (std::getenv("VVERB_TAILS_FIRST") ? std::atoi(std::getenv("VVERB_TAILS_FIRST")) : 8); prog++)
+            c.push_back({std::to_string(prog) + " " + names[prog - 1] + " longest", on(prog),
+                         "vv2 " + std::to_string(prog) + " 2" + rev + (prog == 1 ? " 33=100 34=100 35=100" : "")});
+        c.push_back({"9 DELAY, feedback 99 %", on(9), "vv2 9 2 61=600 62=199 69=600 70=199"});
+        c.push_back({"10 XOVER, feedback 99 %", on(10), "vv2 10 2 61=600 62=199 69=600 70=199 77=600 78=199"});
+        c.push_back({"11 CHORUS, feedback 99 %", on(11), "vv2 11 2 106=199"});
+        c.push_back({"12 PHASER, resonance top", on(12), "vv2 12 2 89=100"});
+        c.push_back({"13 TREMOLO", on(13), "vv2 13 2"});
+        c.push_back({"14 COMPRESSOR", on(14), "vv2 14 2"});
+        return c;
+    };
+    if (argc > 2 && !std::strcmp(argv[2], "--tails")) {   // the tail check on the longest settings alone (KIT_TAIL_MEASURE, KIT_TAIL_VERBOSE)
+        fails += kit_test::run_tail_check(t, roms, longest(), 3.0, 100000);
+        std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
+        return fails ? 1 : 0;
+    }
+    if (argc > 2 && !std::strcmp(argv[2], "--latency")) {   // the kit's latency check alone, as section 4 runs it
+        auto dry = defaults(t);
+        dry[ProgA] = 1, dry[Inputs] = 0, dry[Output] = 0;
+        fails += kit_test::run_latency_check(t, roms, dry, "vv2 1 2 0=71 1=0");
+        latency_all();
+        std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
+        return fails ? 1 : 0;
+    }
+    if (argc > 2 && !std::strcmp(argv[2], "--loads")) {
+        loads();
+        std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
+        return fails ? 1 : 0;
+    }
+    if (argc > 2 && !std::strcmp(argv[2], "--names")) {
+        word_lists();
+        std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
+        return fails ? 1 : 0;
+    }
+    if (argc > 2 && !std::strcmp(argv[2], "--host-flow")) {
+        host_flow();
+        std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
+        return fails ? 1 : 0;
+    }
 
     std::printf("1. power-on\n");
     std::unique_ptr<kit::Machine> m;
@@ -166,6 +513,21 @@ int main(int argc, char** argv) {
               "the firmware restored memory 1 on A and 2 on B (read from its RAM; names from the flash)");
         check(r.panel.find("routing 0") != std::string::npos && r.panel.find("96000 Hz") != std::string::npos,
               "routing 0 and the 96 kHz clock, the settings v1.2's flash image holds");
+    }
+
+    {
+        // another program than v1.2's is refused, a unit's own memories are not (they differ from unit to unit)
+        auto boot_with = [&](size_t at) {
+            kit::RomSet r = roms;
+            r.slots[0].file.bytes[at] ^= 0x01;
+            std::string err;
+            auto mm = t.boot(r, "", &err);
+            return std::make_pair(mm != nullptr, err);
+        };
+        const auto code = boot_with(0x1000), memory = boot_with(0x60000 + 0x10);
+        check(!code.first && code.second.find("not the REV2496's v1.2 firmware") != std::string::npos,
+              "a flash image whose program differs from v1.2's is refused: \"" + code.second + "\"");
+        check(memory.first, "one that differs only in its stored memories boots");
     }
 
     std::printf("2. memories and combis by MIDI\n");
@@ -230,10 +592,8 @@ int main(int argc, char** argv) {
             }
             check(all, std::string(interp ? "interpreted" : "translated") + ": A 50, 120, 160, 200, 30 by MIDI while audio runs, "
                                                                         "3 s each; the firmware holds each" + got);
-            if (interp) check(total == 0, "  and the audio thread allocated nothing");
-            else
-                std::printf("  info the audio thread allocated %ld times (the translator compiling SHARC code first run after "
-                            "audio started; core/SOURCE.md)\n", total);
+            check(total == 0, std::string("  and the audio thread allocated nothing") +
+                                  (interp ? "" : " (code first reached while audio runs is interpreted, not compiled there)"));
         }
     }
 
@@ -261,6 +621,9 @@ int main(int argc, char** argv) {
         check(all, "delay memories 9, 10 and 160 on each engine, 10 s of noise: the DSP keeps running" + got);
     }
 
+    loads();
+    word_lists();
+
     std::printf("3. interpreter = translator\n");
     {
         auto v = defaults(t);
@@ -283,15 +646,22 @@ int main(int argc, char** argv) {
     if (!quick) {
         kit_test::Spec s;
         s.change_param = ProgA;
-        s.change_to = 50;
+        s.change_to = 160;   // an algorithm the power-on memories do not run: SHARC code first reached while audio runs
         s.settle_seconds = 3.0;   // the firmware loads the memory in about a second of unit time
-        s.tail_settings = {{"A 50 VINTAGE 250, B 120", {50, 120}}};
+        s.tail_settings = longest();   // with Delay and Xover at 99 % feedback: the tail told follows them
         s.tail_preset_every = std::getenv("VVERB_ALL_TAILS") ? 1 : 25;   // 300-odd memories and combis
         // PRESET one detent clockwise, then OK: engine A loads memory 2, offered to the host
         s.panel_key = {{vverbplug::kEncoderIds + 1, vverbplug::KeyOk}, ProgA, 1.5};
         s.panel_override = {{vverbplug::kEncoderIds + 1, vverbplug::KeyOk}, ProgA, 50.0f, 1.5};
-        s.skip["latency"] = "no memory is known to pass the input through unchanged (the kit's Mix gives the dry path)";
+        // a dry path through the unit: engine A memory 1 with DRY at 0 dB and FX LEVEL off, input A to
+        // output A (the settings come with the session: the host's first values only note where it stands)
+        s.dry = defaults(t);
+        (*s.dry)[ProgA] = 1;
+        (*s.dry)[Inputs] = 0;   // A
+        (*s.dry)[Output] = 0;   // A
+        s.dry_state = "vv2 1 2 0=71 1=0";
         fails += kit_test::run_standard_checks(t, roms, s);
+        latency_all();
     }
 
     std::printf("5. front panel\n");
@@ -925,6 +1295,8 @@ int main(int argc, char** argv) {
             }
         }
     }
+
+    host_flow();
 
     std::printf("8. CPU use (one thread, process() only, 10 s of noise, 512-sample blocks)\n");
     for (int rate : {48000, 96000})

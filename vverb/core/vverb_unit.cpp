@@ -145,7 +145,6 @@ bool Unit::power_on(const std::vector<uint8_t>& flash, bool jit, std::string* er
         return false;
     }
     steps_per_block_ = uint32_t(std::lround(frames_per_block_ * 16e6 / rate_hz_));
-    quad_blocks_ = std::max(1, int(std::lround(0.002 * rate_hz_ / frames_per_block_)));   // 2 ms per quadrature state
     // 3. the power-on loads: co-run until the link has carried no DSP write for quiet_ms
     try {
         settle(quiet_ms, max_ms);
@@ -153,6 +152,10 @@ bool Unit::power_on(const std::vector<uint8_t>& flash, bool jit, std::string* er
         *err = std::string("the DSP stopped during power-on: ") + e.what();
         return false;
     }
+    // each quadrature state of a turned encoder lasts one timer tick (as the firmware set its timer),
+    // in whole DSP blocks: the tick's handler reads the panel chain and decodes the quadrature [S]
+    const uint64_t tick = uint64_t(sys.timer0.load + 1) * sys.steps_per_timer_count();
+    quad_blocks_ = std::max(1, int((tick + steps_per_block_ - 1) / steps_per_block_));
     return true;
 }
 
@@ -179,7 +182,7 @@ void Unit::run_block() {
         encoders();
     }
     if (--pub_left_ <= 0) {
-        pub_left_ = 64;   // about every 10 ms of unit time
+        pub_left_ = 64;   // about every 10 ms of unit time: the editor reads the panel about every 33 ms (kit::Host)
         publish();
     }
 }

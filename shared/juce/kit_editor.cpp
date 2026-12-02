@@ -10,6 +10,10 @@ constexpr int kW = 560, kRowH = 30, kPad = 16, kNameW = 150, kReadW = 130;
 constexpr int kBoxW = 520, kGap = 16, kBoxHead = 28, kBoxFoot = 8, kBoxNameW = 104, kBoxInset = 10, kSubH = 18;
 constexpr float kPanelPxPerMm = 2.4f;   // the hardware panel's scale (a 19" face is ~1160 px)
 constexpr int kPagesH = 30, kPageW = 120;   // the page buttons (Info::pages)
+// The tallest an easy-controls window may be, in points: a 14-inch MacBook Pro's screen (1512 x
+// 982) shows 947 below the menu bar, and a plugin window's title bar takes about 28 of that; 900
+// leaves the rest for the Dock's edge. Three columns of kBoxW3 fit its 1512 width.
+constexpr int kMaxEditorH = 900, kBoxW3 = 482;
 }  // namespace
 
 Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
@@ -78,6 +82,7 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
         } else {
             r->slider = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::NoTextBox);
             r->sa = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(proc_.params, prm.id, *r->slider);
+            if (prm.no_default) r->slider->setDoubleClickReturnValue(false, 0.0);   // after the attachment, which sets it
             r->fullRange = r->slider->getNormalisableRange();
             r->named = std::make_unique<juce::ComboBox>();
             r->named->setTooltip(prm.help);
@@ -238,8 +243,8 @@ void Editor::layoutSize() {
         nativeH_ = kPad + 30 + 8 + h + 12 + 28 + 8 + 20 + kPad;
     } else {
         const int g = int(groups_.size());
-        nativeW_ = g ? 2 * kPad + columns() * kBoxW + (columns() - 1) * kGap : kW;
-        nativeH_ = kPad + 30 + 12 + (pagesShown() ? kPagesH + 12 : 0) + easyHeight() + 12 + 28 + 8 + 20 + kPad;
+        nativeW_ = g ? 2 * kPad + columns() * boxW() + (columns() - 1) * kGap : kW;
+        nativeH_ = chromeH() + easyHeight();
     }
     const float scale = std::clamp(proc_.editorScale, 0.5f, 3.0f);
     setResizeLimits(nativeW_ / 2, nativeH_ / 2, nativeW_ * 3, nativeH_ * 3);
@@ -247,6 +252,24 @@ void Editor::layoutSize() {
     setSize(int(std::lround(nativeW_ * scale)), int(std::lround(nativeH_ * scale)));
     resized();
 }
+
+int Editor::chromeH() const { return kPad + 30 + 12 + (pagesShown() ? kPagesH + 12 : 0) + 12 + 28 + 8 + 20 + kPad; }
+
+int Editor::columns() const {
+    const int n = int(shownGroups().size()), two = std::min(2, n);
+    if (!proc_.info().hide_unused || n < 3) return two;
+    int shared = 0;
+    groupCounts(shared);
+    auto tall = [&](int cols) {
+        int h = 0;
+        stacked(h, cols);
+        if (shared) h += 12 + (shared + cols - 1) / cols * kRowH;
+        return chromeH() + h;
+    };
+    return tall(2) > kMaxEditorH ? 3 : 2;
+}
+
+int Editor::boxW() const { return columns() == 3 ? kBoxW3 : kBoxW; }
 
 std::vector<int> Editor::groupCounts(int& shared) const {
     std::vector<int> n(groups_.size(), 0);
@@ -270,10 +293,10 @@ std::vector<int> Editor::shownGroups() const {
 // shorter, the first two boxes heading the two columns. Boxes whose titles differ only in a
 // trailing number ("Delay 1", "Delay 2") keep reading order: a later one never in a column left
 // of an earlier one.
-std::vector<Editor::Placed> Editor::stacked(int& height) const {
+std::vector<Editor::Placed> Editor::stacked(int& height, int cols) const {
     const auto gs = shownGroups();
     const size_t n = gs.size();
-    const int cols = std::max(1, columns());
+    if (cols <= 0) cols = std::max(1, columns());
     std::vector<int> h(n), run(n, -1);
     auto stem = [this](int g) {
         const juce::String t = groupTitle_[size_t(g)];
@@ -316,6 +339,18 @@ std::vector<Editor::Placed> Editor::stacked(int& height) const {
         for (uint32_t m = 0; m < (1u << n); m++) {
             if ((m & 3u) != 2u) continue;   // the first box on the left, the second on the right
             for (size_t i = 0; i < n; i++) col[i] = int(m >> i & 1u);
+            if (!inOrder(col)) continue;
+            const int ht = pack(col, nullptr);
+            if (ht < bestH) bestH = ht, best = col;
+        }
+    }
+    if (cols == 3 && n >= 3 && n <= 11) {   // the first three boxes heading the three columns
+        std::vector<int> col(n);
+        uint32_t all = 1;
+        for (size_t i = 3; i < n; i++) all *= 3;
+        for (uint32_t m = 0; m < all; m++) {
+            col[0] = 0, col[1] = 1, col[2] = 2;
+            for (size_t i = 3, r = m; i < n; i++, r /= 3) col[i] = int(r % 3);
             if (!inOrder(col)) continue;
             const int ht = pack(col, nullptr);
             if (ht < bestH) bestH = ht, best = col;
@@ -478,7 +513,7 @@ void Editor::layoutNative() {
         };
         if (proc_.info().hide_unused) {
             int h = 0;
-            for (auto& p : stacked(h)) fill({rows.getX() + p.col * (kBoxW + kGap), rows.getY() + p.y, kBoxW, p.h}, p.group);
+            for (auto& p : stacked(h)) fill({rows.getX() + p.col * (boxW() + kGap), rows.getY() + p.y, boxW(), p.h}, p.group);
             rows.removeFromTop(h);
         }
         for (size_t k = 0; !proc_.info().hide_unused && k < gs.size(); k += size_t(cols)) {
@@ -496,7 +531,7 @@ void Editor::layoutNative() {
             rows.removeFromTop(12);
             const int per = (int(shared.size()) + cols - 1) / cols;
             for (int k = 0; k < cols; k++) {
-                auto col = rows.removeFromLeft(kBoxW).reduced(kBoxInset, 0);
+                auto col = rows.removeFromLeft(boxW()).reduced(kBoxInset, 0);
                 rows.removeFromLeft(kGap);
                 for (int j = k * per; j < std::min(int(shared.size()), (k + 1) * per); j++)
                     place(*shared[size_t(j)], col.removeFromTop(kRowH), kNameW);
@@ -572,7 +607,7 @@ void Editor::timerCallback() {
         // with no machine nothing says what is used: the paged boxes (one engine's, one
         // algorithm's...) go, the rest stays, so the window is the ROM button and a few controls
         const bool paged = row.group >= 0 && row.group < int(groupPage_.size()) && groupPage_[size_t(row.group)] >= 0;
-        const bool hide = info.hide_unused && (have ? !used : paged);
+        const bool hide = (i < info.params.size() && info.params[i].hidden) || (info.hide_unused && (have ? !used : paged));
         if (hide != row.hidden) row.hidden = hide, relayout = true;
     }
     if (have != haveShown_) haveShown_ = have, relayout = true;   // the page buttons come and go with it

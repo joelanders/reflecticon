@@ -33,6 +33,8 @@ struct Param {
     bool momentary = false;             // Bool: a push button, on while held (momentary())
     std::string button;                 // its label
     bool tempo_sync = false;            // a time (ms) or rate (Hz) the host tempo may set (tempo_sync())
+    bool hidden = false;                // a host parameter the editor never shows (one that does nothing on this computer)
+    bool no_default = false;            // no value is a fitting default (a setting whose meaning is the loaded program's): double-click does not reset it
 };
 
 // A box in the editor for related controls (a channel's), two boxes to a row in Info::groups order,
@@ -136,6 +138,12 @@ public:
     //   true   the panel only asks for them: the machine takes a setting when it comes back
     //          through set_params(), so the host calls set_params() once it has adopted them.
     virtual bool adopt_through_params() const { return false; }
+    // With adopt_through_params() false: the host has written PanelState::adopt into its parameters
+    // (`values`, all of them, in table order) and will not send them through set_params(). A machine
+    // that compares set_params() with what the host last sent, to tell the host's own moves, takes
+    // these as what the host last sent, or it would hear the adopted values as edits the next time
+    // set_params() comes (a memory chosen after it would load with the old one's settings).
+    virtual void adopted(const std::vector<float>& /*values*/) {}
 
     // ---- audio thread ----
     // in: Info::inputs channel pointers (the host's channels mixed down when inputs = 1).

@@ -33,5 +33,9 @@ bool display_text(vverb::Unit& u, int engine, int slot, int v, char* out);
 int display_slots(vverb::Unit& u, int engine);
 // the NRPN number of that slot (-1: none)
 int display_slot_nrpn(vverb::Unit& u, int engine, int slot);
+// that slot's highest value in the running algorithm (-1: none)
+int display_slot_max(vverb::Unit& u, int engine, int slot);
+// whether the editor offers the setting with this NRPN number as a list of the display's names
+bool setting_named(int nrpn);
 
 }  // namespace vverbplug

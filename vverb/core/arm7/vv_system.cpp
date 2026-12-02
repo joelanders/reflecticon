@@ -290,7 +290,7 @@ bool System::call(uint32_t fn, const uint32_t a[4], uint32_t hook, CallHook on_h
 	if (!win) return false;
 	uint8_t was[kCallWindow];
 	memcpy(was, win, kCallWindow);
-	const uint32_t sp0 = (call_sp - 256) & ~7u;
+	const uint32_t sp0 = call_sp & ~7u;   // the window below it is put back whatever the call writes
 	vv_arm7_set_cpsr(core, 0xDF);
 	vv_arm7_set_reg(core, 13, sp0);
 	vv_arm7_set_reg(core, 14, hook);   // its return lands on the hook with the stack where it began
