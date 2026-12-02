@@ -7,7 +7,7 @@ const juce::Colour kBg{0xff1d1f22}, kText{0xffe6e6e6}, kDim{0xff7a7d82},
     kAccent{0xffd9a441};
 constexpr int kW = 560, kRowH = 30, kPad = 16, kNameW = 150, kReadW = 130;
 // grouped controls: boxes kBoxW wide, kGap apart; the shared controls in columns as wide below
-constexpr int kBoxW = 520, kGap = 16, kBoxHead = 28, kBoxFoot = 8, kBoxNameW = 104, kBoxInset = 10;
+constexpr int kBoxW = 520, kGap = 16, kBoxHead = 28, kBoxFoot = 8, kBoxNameW = 104, kBoxInset = 10, kSubH = 18;
 constexpr float kPanelPxPerMm = 2.4f;   // the hardware panel's scale (a 19" face is ~1160 px)
 constexpr int kPagesH = 30, kPageW = 120;   // the page buttons (Info::pages)
 }  // namespace
@@ -36,6 +36,7 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
             auto at = std::find(groups_.begin(), groups_.end(), g);
             r->group = int(at - groups_.begin());
             r->pos = prm.group_pos;
+            r->section = juce::String(prm.section);
             if (at == groups_.end()) groups_.push_back(g);
         }
         r->name.setText(r->group >= 0 && !prm.short_name.empty() ? prm.short_name : prm.name, juce::dontSendNotification);
@@ -272,13 +273,32 @@ std::vector<Editor::Placed> Editor::stacked(int& height) const {
     std::vector<Placed> out;
     for (int g : shownGroups()) {
         const int c = int(std::min_element(colH.begin(), colH.end()) - colH.begin());
-        const int h = kBoxHead + n[size_t(g)] * kRowH + kBoxFoot;
+        const int h = kBoxHead + boxBodyH(g) + kBoxFoot;
         const int y = colH[size_t(c)] ? colH[size_t(c)] + kGap : 0;
         out.push_back({g, c, y, h});
         colH[size_t(c)] = y + h;
     }
     height = *std::max_element(colH.begin(), colH.end());
     return out;
+}
+
+std::vector<Editor::Row*> Editor::boxRows(int g) const {
+    std::vector<Row*> members;
+    for (auto& r : rows_)
+        if (r->group == g && rowShown(*r)) members.push_back(r.get());
+    std::stable_sort(members.begin(), members.end(), [](Row* a, Row* b) { return a->pos < b->pos; });
+    return members;
+}
+
+int Editor::boxBodyH(int g) const {
+    int h = 0;
+    juce::String sec;
+    for (auto* r : boxRows(g)) {
+        if (r->section.isNotEmpty() && r->section != sec) h += kSubH;
+        sec = r->section;
+        h += kRowH;
+    }
+    return h;
 }
 
 // Boxes two to a row (each row as tall as its tallest box; with Info::hide_unused stacked per
@@ -299,8 +319,8 @@ int Editor::easyHeight() const {
     int h = 0;
     for (size_t k = 0; k < gs.size(); k += size_t(cols)) {
         int most = 0;
-        for (size_t j = k; j < std::min(gs.size(), k + size_t(cols)); j++) most = std::max(most, n[size_t(gs[j])]);
-        h += (k ? kGap : 0) + kBoxHead + most * kRowH + kBoxFoot;
+        for (size_t j = k; j < std::min(gs.size(), k + size_t(cols)); j++) most = std::max(most, boxBodyH(gs[j]));
+        h += (k ? kGap : 0) + kBoxHead + most + kBoxFoot;
     }
     if (shared) h += 12 + (shared + cols - 1) / cols * kRowH;
     return h;
@@ -321,6 +341,14 @@ void Editor::paint(juce::Graphics& g) {
         g.setColour(kText);
         g.setFont(juce::FontOptions(15.0f, juce::Font::bold));
         g.drawText(groupTitle_[size_t(grp)], rect.withHeight(kBoxHead).reduced(kBoxInset, 0), juce::Justification::centredLeft);
+    }
+    g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
+    for (auto& [rect, text] : subheads_) {   // a sub-heading: small, dimmed, with a rule to the box's edge
+        g.setColour(kText.withAlpha(0.6f));
+        g.drawText(text, rect.withTrimmedTop(3), juce::Justification::centredLeft);
+        const float x = float(rect.getX()) + juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), text) + 8.0f;
+        g.setColour(juce::Colour(0xff3a3e43));
+        g.drawHorizontalLine(rect.getY() + 1 + (rect.getHeight() + 3) / 2, x, float(rect.getRight()));
     }
 }
 
@@ -380,6 +408,7 @@ void Editor::layoutNative() {
         r.control()->setBounds(c);
     };
     boxes_.clear();
+    subheads_.clear();
     if (groups_.empty()) {
         for (auto& r : rows_)
             if (rowShown(*r)) place(*r, b.removeFromTop(kRowH), kNameW);
@@ -396,11 +425,12 @@ void Editor::layoutNative() {
             boxes_.push_back({box, g});
             auto in = box.reduced(kBoxInset, 0);
             in.removeFromTop(kBoxHead);
-            std::vector<Row*> members;
-            for (auto& r : rows_)
-                if (r->group == g && rowShown(*r)) members.push_back(r.get());
-            std::stable_sort(members.begin(), members.end(), [](Row* a, Row* b) { return a->pos < b->pos; });
-            for (auto* r : members) place(*r, in.removeFromTop(kRowH), kBoxNameW);
+            juce::String sec;
+            for (auto* r : boxRows(g)) {
+                if (r->section.isNotEmpty() && r->section != sec) subheads_.push_back({in.removeFromTop(kSubH), r->section});
+                sec = r->section;
+                place(*r, in.removeFromTop(kRowH), kBoxNameW);
+            }
         };
         if (proc_.info().hide_unused) {
             int h = 0;
@@ -409,20 +439,13 @@ void Editor::layoutNative() {
         }
         for (size_t k = 0; !proc_.info().hide_unused && k < gs.size(); k += size_t(cols)) {
             int most = 0;
-            for (size_t j = k; j < std::min(gs.size(), k + size_t(cols)); j++) most = std::max(most, n[size_t(gs[j])]);
+            for (size_t j = k; j < std::min(gs.size(), k + size_t(cols)); j++) most = std::max(most, boxBodyH(gs[j]));
             if (k) rows.removeFromTop(kGap);
-            auto area = rows.removeFromTop(kBoxHead + most * kRowH + kBoxFoot);
+            auto area = rows.removeFromTop(kBoxHead + most + kBoxFoot);
             for (size_t j = k; j < std::min(gs.size(), k + size_t(cols)); j++) {
                 auto box = area.removeFromLeft(kBoxW);
                 area.removeFromLeft(kGap);
-                boxes_.push_back({box, gs[j]});
-                auto in = box.reduced(kBoxInset, 0);
-                in.removeFromTop(kBoxHead);
-                std::vector<Row*> members;
-                for (auto& r : rows_)
-                    if (r->group == gs[j] && rowShown(*r)) members.push_back(r.get());
-                std::stable_sort(members.begin(), members.end(), [](Row* a, Row* b) { return a->pos < b->pos; });
-                for (auto* r : members) place(*r, in.removeFromTop(kRowH), kBoxNameW);
+                fill(box, gs[j]);
             }
         }
         if (!shared.empty()) {

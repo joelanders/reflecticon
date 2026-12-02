@@ -28,6 +28,7 @@ struct Param {
     std::string help;                   // the editor's tooltip: what the control does (describe())
     std::string group, short_name;      // the editor's box for it, and its name there (group())
     int group_pos = 0;                  // its place in the box: the order group() lists them in
+    std::string section;                // a sub-heading inside the box, drawn above the first of a run that shares it
     bool momentary = false;             // Bool: a push button, on while held (momentary())
     std::string button;                 // its label
     bool tempo_sync = false;            // a time (ms) or rate (Hz) the host tempo may set (tempo_sync())

@@ -34,6 +34,8 @@ private:
     int columns() const { return std::min(2, int(shownGroups().size())); }
     std::vector<int> groupCounts(int& shared) const;   // rows shown, per group
     std::vector<int> shownGroups() const;              // the groups with rows shown, in order
+    std::vector<Row*> boxRows(int g) const;            // a box's rows shown, in order
+    int boxBodyH(int g) const;                         // their height, sub-headings (Param::section) included
     // Info::hide_unused: boxes stacked in each column on their own (each to the shorter column), so
     // a short box leaves no gap beside a tall one; {group, column, y, height}, and the total height
     struct Placed {
@@ -59,6 +61,7 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> syncA;
         int group = -1;   // index in groups_, or -1: the shared controls under the boxes
         int pos = 0;      // order in its box (Param::group_pos)
+        juce::String section;   // Param::section
         bool hidden = false;   // Info::hide_unused: the readout says it does nothing now
         // Readouts::choices: the machine's names for the values, a list in place of the slider while
         // it gives them; and the slider's range cut to what does anything now
@@ -92,6 +95,7 @@ private:
     static constexpr int kChooseRomsItem = 100000;   // the presets menu's last item
     std::vector<juce::String> groups_;          // Param::group names, in order
     std::vector<std::pair<juce::Rectangle<int>, int>> boxes_;   // boxes shown and their group, in the native layout
+    std::vector<std::pair<juce::Rectangle<int>, juce::String>> subheads_;   // sub-headings shown, in the native layout
     std::vector<int> groupPage_;                // per group: its page (Info::pages), or -1: every page
     std::vector<juce::String> groupTitle_;      // per group: the name shown (a page's prefix taken off)
     std::vector<std::unique_ptr<juce::TextButton>> pageButtons_;
