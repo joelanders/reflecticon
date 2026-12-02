@@ -21,6 +21,7 @@
 #pragma once
 #include "../core/host.hpp"
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -33,6 +34,7 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 
 namespace kit_test {
@@ -232,7 +234,7 @@ struct Setting {
 // host that stops processing after the tail then cuts nothing audible. `settle`: silence run
 // first, for a machine that takes its settings in audio time. An endless tail (a freeze) is not run.
 inline int run_tail_check(const kit::MachineType& t, const kit::RomSet& roms, std::vector<Setting> extra = {},
-                          double settle = 3.0) {
+                          double settle = 3.0, int preset_every = 1) {
     int fails = 0;
     std::vector<Setting> cases;
     cases.push_back({"the defaults", {}});
@@ -242,7 +244,11 @@ inline int run_tail_check(const kit::MachineType& t, const kit::RomSet& roms, st
         std::string err;
         h.prepare(48000, 512);
         h.install(t.boot(roms, "", &err));
-        for (auto& pr : h.presets()) cases.push_back({pr.name, pr.values});
+        const auto presets = h.presets();
+        for (size_t i = 0; i < presets.size(); i += size_t(std::max(1, preset_every)))
+            cases.push_back({presets[i].name, presets[i].values});
+        if (preset_every > 1)
+            std::printf("       every %d of the %zu factory presets\n", preset_every, presets.size());
     }
     for (auto& e : extra) cases.push_back(e);
     double worst = -1e9;
@@ -514,10 +520,14 @@ inline int run_panel_layout_checks(const kit::MachineType& t, const kit::RomSet&
     check(int(s.digits.size()) == L.digits && int(s.leds.size()) == L.leds && int(s.alpha.size()) == L.alpha,
           "digits/LEDs/alpha sizes match the layout (" + std::to_string(s.digits.size()) + "/" + std::to_string(s.leds.size()) + "/" +
               std::to_string(s.alpha.size()) + ")");
+    check(s.pixels.size() == size_t(L.pixel_w) * size_t(L.pixel_h),
+          "the dot-matrix display's size matches the layout (" + std::to_string(s.pixels.size()) + " dots)");
     std::vector<int> keys;
     bool in_range = true, params_ok = true;
     for (auto& e : L.elements) {
         if (e.kind == kit::PanelElement::Key) keys.push_back(e.id);
+        if (e.kind == kit::PanelElement::Encoder)
+            for (int k = 0; k < (e.style == 1 ? 3 : 2); k++) keys.push_back(e.id + k);
         if (e.kind == kit::PanelElement::Led && e.id >= L.leds) in_range = false;
         if (e.kind == kit::PanelElement::Digit && (e.id < 0 || e.id >= L.digits)) in_range = false;
         if ((e.kind == kit::PanelElement::Pot || e.kind == kit::PanelElement::Switch || e.kind == kit::PanelElement::Fader) &&
@@ -528,7 +538,7 @@ inline int run_panel_layout_checks(const kit::MachineType& t, const kit::RomSet&
         }
     }
     std::sort(keys.begin(), keys.end());
-    check(std::adjacent_find(keys.begin(), keys.end()) == keys.end(), std::to_string(keys.size()) + " keys, ids unique");
+    check(std::adjacent_find(keys.begin(), keys.end()) == keys.end(), std::to_string(keys.size()) + " keys (encoders' detents and pushes too), ids unique");
     check(in_range, "LED and digit ids in range");
     check(params_ok, "every bound knob, fader and switch names a parameter");
     h->panel_key(keys.empty() ? 0 : keys[0], false);   // an up with no down is harmless
@@ -588,6 +598,7 @@ inline int run_soft_check(const kit::MachineType& t, const kit::RomSet& roms, do
     render(t, roms, p, 48000, 0.3, [](int) { return 256; }, &hp);
     std::unique_ptr<kit::Host> h(hp);
     run_audio(*h, settle);
+    if (adopt(*h, p)) run_audio(*h, settle);   // the values the machine holds, as the plugin takes them
     const auto r = h->readouts();
     int fails = 0;
     auto fail = [&](const std::string& what) {
@@ -617,8 +628,184 @@ inline int run_soft_check(const kit::MachineType& t, const kit::RomSet& roms, do
         if (used <= 4) some += (some.empty() ? "\"" : ", \"") + label + " " + text + "\"";
     }
     if (!used) fail("none of the " + std::to_string(soft.size()) + " is in use in the default settings");
+    // a soft slot shown as a list (Readouts::choices): a value per name, in its range, rising; the list
+    // selects the name nearest the slot's value, and that name is what the readout says
+    int lists = 0;
+    for (size_t i : soft) {
+        if (!r.choices || i >= r.choices->size()) break;
+        const auto& ch = (*r.choices)[i];
+        if (ch.names.empty()) continue;
+        lists++;
+        const auto& prm = t.info.params[i];
+        if (ch.values.empty() && prm.kind == kit::Param::Float) {
+            fail(prm.id + " lists names but no values, and a Float slot's names need them");
+            continue;
+        }
+        if (ch.values.empty()) continue;
+        if (ch.values.size() != ch.names.size()) {
+            fail(prm.id + ": " + std::to_string(ch.names.size()) + " names, " + std::to_string(ch.values.size()) + " values");
+            continue;
+        }
+        bool rising = true;
+        for (size_t k = 0; k < ch.values.size(); k++)
+            rising = rising && ch.values[k] >= prm.min && ch.values[k] <= prm.max && (k == 0 || ch.values[k] > ch.values[k - 1]);
+        if (!rising) fail(prm.id + ": its values are not rising inside its range");
+        const float v = p.v[i].load();
+        size_t sel = 0;
+        for (size_t k = 1; k < ch.values.size(); k++)
+            if (std::abs(ch.values[k] - v) < std::abs(ch.values[sel] - v)) sel = k;
+        const std::string text = i < r.param.size() ? r.param[i] : "";
+        if (!text.empty() && text != ch.names[sel])
+            fail(prm.id + " reads \"" + text + "\" but its list would select \"" + ch.names[sel] + "\" for " + std::to_string(v));
+    }
+    if (!fails && lists) std::printf("  ok   %d soft slots are lists, each selecting what it reads\n", lists);
+    // any other parameter the machine lists names for (Readouts::choices: a program's name for each
+    // number): no more names than values, and the readout ends with the name its value selects
+    int named = 0;
+    for (size_t i = 0; r.choices && i < r.choices->size() && i < t.info.params.size(); i++) {
+        const auto& ch = (*r.choices)[i];
+        const auto& prm = t.info.params[i];
+        if (prm.soft || ch.names.empty()) continue;
+        named++;
+        if (!ch.values.empty()) {
+            fail(prm.id + " is not soft but lists values");
+            continue;
+        }
+        if (prm.kind == kit::Param::Choice || prm.kind == kit::Param::Bool ||
+            int(ch.names.size()) > int(std::lround(prm.max - prm.min)) + 1) {
+            fail(prm.id + ": " + std::to_string(ch.names.size()) + " names for its range");
+            continue;
+        }
+        const long k = std::lround(p.v[i].load() - prm.min);
+        const std::string text = i < r.param.size() ? r.param[i] : "";
+        const std::string name = k >= 0 && k < long(ch.names.size()) ? ch.names[size_t(k)] : "";
+        const bool ends = !name.empty() && text.size() >= name.size() && text.compare(text.size() - name.size(), name.size(), name) == 0;
+        if (!text.empty() && text.find_first_not_of(' ') != std::string::npos && !ends)
+            fail(prm.id + " reads \"" + text + "\" but its list would select \"" + name + "\"");
+    }
+    if (!fails && named) std::printf("  ok   %d other parameters are lists, each selecting what it reads\n", named);
     if (!fails)
         std::printf("  ok   soft parameters: %d of %zu in use, each named (%s%s)\n", used, soft.size(), some.c_str(), used > 4 ? ", ..." : "");
+    return fails;
+}
+
+// ---- names are lists ----
+// A setting whose values are names is a list, never a slider, on every machine: program,
+// configuration and preset selectors included. Readouts that are names: words ("Off", "On": two or
+// more different readouts without a digit, and at least half of them), or numbers carrying names
+// ("02 Versatile Hall": five or more different words beside the digits, where a number's units,
+// "ms" and "sec", are few).
+inline bool readouts_are_names(const std::vector<std::string>& texts) {
+    std::set<std::string> distinct, words, letters;
+    for (auto& t : texts) {
+        const auto a = t.find_first_not_of(' '), b = t.find_last_not_of(' ');
+        if (a == std::string::npos) continue;
+        const std::string s = t.substr(a, b - a + 1);
+        distinct.insert(s);
+        bool digit = false;
+        std::string l;
+        for (unsigned char c : s) {
+            if (std::isdigit(c)) digit = true;
+            else if (std::isalpha(c)) l += char(std::tolower(c));
+            else if (!l.empty() && l.back() != ' ') l += ' ';
+        }
+        while (!l.empty() && l.back() == ' ') l.pop_back();
+        if (!digit) words.insert(s);
+        if (!l.empty()) letters.insert(l);
+    }
+    return (words.size() >= 2 && words.size() * 2 >= distinct.size()) || letters.size() >= 5;
+}
+
+// Each parameter the editor draws as a slider (Int or Float, with no Readouts::choices names for it)
+// is set to values across its range and its readouts read; names FAIL. Parameters one at a time from
+// the values the machine holds (the selectors among them), then the soft slots in use, together.
+// `settle`: audio run after each change.
+inline int run_names_check(const kit::MachineType& t, const kit::RomSet& roms, double settle) {
+    Params p(t.info);
+    kit::Host* hp = nullptr;
+    render(t, roms, p, 48000, 0.3, [](int) { return 256; }, &hp);
+    std::unique_ptr<kit::Host> h(hp);
+    run_audio(*h, settle);
+    if (adopt(*h, p)) run_audio(*h, settle);
+    const size_t n = t.info.params.size();
+    auto listed = [](const kit::Readouts& r, size_t i) { return r.choices && i < r.choices->size() && !(*r.choices)[i].names.empty(); };
+    auto slider = [&](size_t i) {
+        const auto& prm = t.info.params[i];
+        return prm.kind == kit::Param::Int || prm.kind == kit::Param::Float;
+    };
+    auto samples = [](const kit::Param& prm) {   // 12 across the range, or every value of a short one
+        std::vector<float> v;
+        constexpr int kN = 12;
+        if (prm.kind == kit::Param::Int && prm.max - prm.min + 1 <= kN)
+            for (int k = int(prm.min); k <= int(prm.max); k++) v.push_back(float(k));
+        else
+            for (int k = 0; k < kN; k++) {
+                const float x = prm.min + (prm.max - prm.min) * float(k) / float(kN - 1);
+                v.push_back(prm.kind == kit::Param::Int ? std::round(x) : x);
+            }
+        return v;
+    };
+    std::vector<std::vector<std::string>> seen(n);
+    std::vector<char> list(n, 0);
+    int sliders = 0, fails = 0;
+    const auto r0 = h->readouts();
+    for (size_t i = 0; i < n; i++)   // Param::listed: names whenever it is in use
+        if (t.info.params[i].listed && i < r0.param.size() && !r0.param[i].empty() && !listed(r0, i)) {
+            std::printf("  FAIL %s is listed but the machine gives no names for it (it reads \"%s\")\n", t.info.params[i].id.c_str(),
+                        r0.param[i].c_str());
+            fails++;
+        }
+    for (size_t i = 0; i < n; i++) {
+        if (!slider(i) || t.info.params[i].soft) continue;
+        if (listed(r0, i)) {
+            list[i] = 1;
+            continue;
+        }
+        sliders++;
+        const float was = p.v[i].load();
+        for (float x : samples(t.info.params[i])) {
+            p.v[i].store(x);
+            h->sync();
+            run_audio(*h, settle);
+            const auto r = h->readouts();
+            if (listed(r, i)) list[i] = 1;
+            else if (i < r.param.size() && !r.param[i].empty()) seen[i].push_back(r.param[i]);
+        }
+        p.v[i].store(was);
+        h->sync();
+        run_audio(*h, settle);
+        if (adopt(*h, p)) run_audio(*h, settle);
+    }
+    std::vector<size_t> soft;   // the soft slots in use and drawn as sliders now
+    {
+        const auto r = h->readouts();
+        for (size_t i = 0; i < n; i++)
+            if (slider(i) && t.info.params[i].soft && i < r.param.size() && !r.param[i].empty() && !listed(r, i)) soft.push_back(i);
+    }
+    for (int k = 0; k < 12 && !soft.empty(); k++) {
+        for (size_t i : soft) {
+            const auto& prm = t.info.params[i];
+            const float x = prm.min + (prm.max - prm.min) * float(k) / 11.0f;
+            p.v[i].store(prm.kind == kit::Param::Int ? std::round(x) : x);
+        }
+        h->sync();
+        run_audio(*h, settle);
+        const auto r = h->readouts();
+        for (size_t i : soft) {
+            if (listed(r, i)) list[i] = 1;
+            else if (i < r.param.size() && !r.param[i].empty()) seen[i].push_back(r.param[i]);
+        }
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (list[i] || seen[i].empty() || !readouts_are_names(seen[i])) continue;
+        std::string some;
+        for (size_t k = 0; k < seen[i].size() && k < 4; k++) some += (k ? "\", \"" : "\"") + seen[i][k];
+        std::printf("  FAIL %s is a slider but its values are names (%s\", ...): a list\n", t.info.params[i].id.c_str(), some.c_str());
+        fails++;
+    }
+    if (!fails)
+        std::printf("  ok   %d sliders and %zu soft slots in use read as numbers across their range; every list is a list\n", sliders,
+                    soft.size());
     return fails;
 }
 
@@ -639,6 +826,8 @@ struct Spec {
     // the silence run first (a machine that takes its settings in audio time).
     std::vector<Setting> tail_settings;
     double tail_settle = 3.0;
+    // Every how many factory presets "tail" runs (1 = all; more for a machine with hundreds).
+    int tail_preset_every = 1;
     // "panel key": keys (one, or a sequence such as PROGRAM 5 #) that set `param`, and the audio
     // the machine needs after them before it offers the setting (run_panel_adopt_check). Needed
     // when the panel has keys.
@@ -659,8 +848,8 @@ struct Spec {
     std::optional<Override> panel_override;
     // "latency": settings in which the output is the input, delayed only by the latency.
     std::optional<std::vector<float>> dry;
-    // Checks not run, by name ("host", "tail", "session start", "latency", "soft", "panel layout",
-    // "panel key", "panel override"), each with the reason, which is printed.
+    // Checks not run, by name ("host", "tail", "session start", "latency", "soft", "names", "panel
+    // layout", "panel key", "panel override"), each with the reason, which is printed.
     std::map<std::string, std::string> skip;
 };
 
@@ -685,11 +874,27 @@ inline int run_standard_checks(const kit::MachineType& t, const kit::RomSet& rom
     const bool has_panel = !t.info.panel.elements.empty();
 
     std::printf("== the kit's checks every machine runs (shared/tests/host_checks.hpp)\n");
+    {
+        // the plugin's parameter ids: the machine's, its tempo-sync choices (<id>Sync) and the
+        // kit's own wet/dry (mix) must all differ, or a host mixes two of them up
+        std::map<std::string, int> seen;
+        seen["mix"]++;
+        for (auto& p : t.info.params) {
+            seen[p.id]++;
+            if (p.tempo_sync) seen[p.id + "Sync"]++;
+        }
+        std::string dup;
+        for (auto& [id, n] : seen)
+            if (n > 1) dup += " " + id;
+        std::printf("  %s parameter ids distinct, none the kit's own (mix)%s\n", dup.empty() ? "ok  " : "FAIL",
+                    dup.empty() ? "" : (": " + dup).c_str());
+        if (!dup.empty()) fails++;
+    }
     if (section("host", "host: block sizes, allocation, a parameter change, bad input, two instances")) {
         if (s.change_param < 0) missing("host", "parameter to change");
         else fails += run_host_checks(t, roms, s.change_param, s.change_to, s.settle_seconds);
     }
-    if (section("tail", "the reported tail covers the ring")) fails += run_tail_check(t, roms, s.tail_settings, s.tail_settle);
+    if (section("tail", "the reported tail covers the ring")) fails += run_tail_check(t, roms, s.tail_settings, s.tail_settle, s.tail_preset_every);
     if (section("session start", "a session's first second")) {
         const int prm = s.session_param >= 0 ? s.session_param : s.change_param;
         const float val = s.session_param >= 0 ? s.session_value : s.change_to;
@@ -701,6 +906,7 @@ inline int run_standard_checks(const kit::MachineType& t, const kit::RomSet& rom
         else fails += run_latency_check(t, roms, *s.dry);
     }
     if (section("soft", "soft parameters are named")) fails += run_soft_check(t, roms, std::max(1.0, s.settle_seconds));
+    if (section("names", "settings whose values are names are lists")) fails += run_names_check(t, roms, std::max(0.05, s.settle_seconds));
     if (section("panel layout", "the hardware panel's layout")) {
         if (!has_panel) std::printf("  --   no hardware panel\n");
         else fails += run_panel_layout_checks(t, roms);

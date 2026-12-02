@@ -25,7 +25,8 @@ saturation), table addressing, MEMSIZ decoding, SPR read/write semantics, the ho
 
 `Options::mame()` turns every one off (MAME behaviour, 1M words). `Options::dp2()` is `mame()` plus
 `skip_after_alu_write`: MAME arithmetic as the DP/2 port computed it (`dp4/emu/check.sh dp2` reproduces its
-reverb renders bit for bit) with the skip timing the DP/2 session found its programs need.
+reverb renders bit for bit) with the skip timing the DP/2 session found its programs need. Since 2026-12-02
+both machines take `dp4()`, the DP/2 with its board's 64K words (`dp2/core/SOURCE.md`); `dp2()` stays for that check.
 
 | switch | DP/4 default | MAME | why |
 |---|---|---|---|

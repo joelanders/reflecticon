@@ -5,6 +5,7 @@
 #include "../core/catalog.h"
 #include "../core/pagereader.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -17,13 +18,16 @@ namespace {
 
 using dp4::kSlots;
 
-// The parameters, in table order. A kit::Preset sets the first five (configuration and unit presets).
+// The parameters, in table order: settled in round 10, so ids and order stay; anything new goes at the end.
+// A kit::Preset sets the first five (configuration and unit presets).
 enum P {
-    Config, PresetA, PresetB, PresetC, PresetD, Inputs34, Outputs, Input, Output,
+    Config, PresetA, PresetB, PresetC, PresetD, Inputs34, Outputs,
+    Input1, Input2, Input3, Input4,     // the front panel's input pots, one per channel (before converters 1-4)
+    Output1, Output2, Output3, Output4, // and its output pots (after DACs 1-4)
     BypassA, BypassB, BypassC, BypassD,
+    ModeA, ModeB, ModeC, ModeD,         // what a bypass does: the configuration's (b)ypass (k)ill field per unit
     Slot0,                              // unit u's slot k (field k + 1) is Slot0 + u * kSlots + k
-    ModeA = Slot0 + 4 * kSlots,         // what a bypass does: the configuration's (b)ypass (k)ill field per unit
-    NumParams = ModeA + 4
+    NumParams = Slot0 + 4 * kSlots
 };
 constexpr int slot_param(int u, int k) { return Slot0 + u * kSlots + k; }
 
@@ -37,9 +41,9 @@ constexpr bool kAnalog = false;
 //   input   (50k || R30 1M) / R29 2.80k                                        = 17.0  (+24.6 dB)
 //   output  R50 1.27k / R51 2.80k divider (0.688 from 0.874k), then R31 11.8k:
 //           0.688 * (50k || R73 1M) / (0.874k + 11.8k)                         = 2.58  (+8.2 dB)
-// Full down (Rb 0) silences the stage. The parameters are that gain in dB, applied before the converters
-// and after them (the analog model, when on, is normalised to unity midband without the pots); their
-// floor stands for the pot at its stop.
+// Full down (Rb 0) silences the stage. The parameters are that gain in dB, one per pot: input k before
+// converter k, output k after DAC k (the analog model, when on, is normalised to unity midband without the
+// pots); their floor stands for the pot at its stop.
 double par(double a, double b) { return a * b / (a + b); }
 const float kInMax = float(20.0 * std::log10(par(50e3, 1e6) / 2.80e3));
 const float kOutMax = float(20.0 * std::log10(2.80 / (1.27 + 2.80) * par(50e3, 1e6) / (par(1.27e3, 2.80e3) + 11.8e3)));
@@ -148,9 +152,15 @@ public:
         target_ = t;
         if (reload) target_gen_++;
         engine_.set_target(t);
-        engine_.set_io(std::lround(v[Inputs34]) == 1, dp4::Outs(std::clamp(int(std::lround(v[Outputs])), 0, 2)));
-        engine_.set_gains(level_gain(v[Input]), level_gain(v[Output]));
-        in_db_ = v[Input], out_db_ = v[Output];
+        in34_ = std::lround(v[Inputs34]) == 1;
+        outs_ = std::clamp(int(std::lround(v[Outputs])), 0, 2);
+        engine_.set_io(in34_, dp4::Outs(outs_));
+        float gi[4], go[4];
+        for (int k = 0; k < 4; k++) {
+            in_db_[k] = v[size_t(Input1 + k)], out_db_[k] = v[size_t(Output1 + k)];
+            gi[k] = level_gain(in_db_[k]), go[k] = level_gain(out_db_[k]);
+        }
+        engine_.set_gains(gi, go);
         take_edits(v, reload);
         // before audio starts, load it here so the first block hears it (a session load, an offline
         // render); once audio runs, the audio thread's driver loads it
@@ -174,32 +184,24 @@ public:
             o.status = "the OS stopped";
             return o;
         }
-        // what the OS has loaded (a panel setting the host adopts is not typed back through set_params);
-        // before the first load, what the host asked for. Names from the OS's own tables (core/pagereader.h),
-        // or as the display showed them after the load.
-        const bool have = p.config >= 0;
+        // what the OS has loaded (a panel setting the host adopts is not typed back through set_params); while a
+        // load is on its way, and before the first, what the host asked for, as the slots go. The readout is the
+        // dropdown's name for it (lists(): the names the unit holds, core/pagereader.h), or as the display showed
+        // it after the load.
+        const bool have = p.config >= 0 && !slot_predicted_;
         const int cfg = have ? p.config : target_.config;
-        char nm[17];
-        std::string cname = dp4::config_name(ram_.data(), data_.data(), cfg, nm) ? tidy(nm, 16) : have ? tidy(p.name, 16) : "";
-        o.param[Config] = num2(cfg) + (cname.empty() ? "" : " " + cname);
+        const Lists& ls = lists();
+        o.param[Config] = cfg < int(ls.config.size()) && !ls.config[size_t(cfg)].empty() ? ls.config[size_t(cfg)]
+                          : num2(cfg) + (p.config == cfg && p.name[0] ? " " + tidy(p.name, 16) : "");
         for (int u = 0; u < 4; u++) {
             std::string& r = o.param[size_t(PresetA + u)];
             const int v = have ? p.preset[u] : target_.preset[u];
-            if (have && !(p.units >> u & 1)) {   // joined to the nearest separate unit before it (its 2U/4U preset)
-                int k = u - 1;
-                while (k > 0 && !(p.units >> k & 1)) k--;
-                r = std::string("part of ") + char('A' + std::max(k, 0));
-            }
+            const auto& names = ls.preset[size_t(u)];
+            if (!(slot_units_ >> u & 1)) r = "";   // joined to a unit before it (its 2U/4U preset): the box goes
             else if (v == -2) r = "set on the panel";
+            else if (v + 1 >= 0 && v + 1 < int(names.size())) r = names[size_t(v + 1)];
             else if (v < 0) r = "the configuration's";
-            else {
-                std::string name = have && p.unit_name[u][0] ? tidy(p.unit_name[u], 16) : "";
-                dp4::PresetKind k;
-                if (snap_.config == p.config && preset_kind(snap_.arrangement, u, &k) &&
-                    dp4::preset_name(ram_.data(), data_.data(), k, v, nm))
-                    name = tidy(nm, 16);
-                r = num2(v) + (name.empty() ? "" : " " + name);
-            }
+            else r = num2(v) + (have && p.unit_name[u][0] ? " " + tidy(p.unit_name[u], 16) : "");
         }
         auto db = [](float x) {
             if (x <= kLevelOff + 1e-3f) return std::string("off");
@@ -207,15 +209,30 @@ public:
             std::snprintf(b, sizeof b, "%+.1f dB", double(x));
             return std::string(b);
         };
-        o.param[Input] = db(in_db_);
-        o.param[Output] = db(out_db_);
+        // the I/O rows (Info::hide_unused: a row reading "" leaves the editor), as the slots go (the copy, or the
+        // load on its way). The outputs choice always matters; inputs 3/4 only where units C/D hear them, the
+        // gate array's separate-sources routing ($4978 = 2: the configurations of 2, 3 and 4 sources). A level's
+        // row only where its channel is heard: inputs 1/2 always, 3/4 where units hear them and the host's pair
+        // feeds them; outputs 1/2 and 3/4 where the host hears that pair, 3/4 never in a 4U configuration
+        // (arrangements 0 and 5), where the board mutes them
+        o.param[Outputs] = " ";
+        if (select_ == 2) o.param[Inputs34] = " ";
+        const bool in34_heard = select_ == 2 && in34_;
+        const bool out12_heard = outs_ != int(dp4::Outs::Out34);
+        const bool out34_heard = outs_ != int(dp4::Outs::Out12) && slot_arr_ != 0 && slot_arr_ != 5;
+        for (int k = 0; k < 4; k++) {
+            if (k < 2 || in34_heard) o.param[size_t(Input1 + k)] = db(in_db_[k]);
+            if (k < 2 ? out12_heard : out34_heard) o.param[size_t(Output1 + k)] = db(out_db_[k]);
+        }
         // the units' bypass, as the latest RAM copy holds it: nothing beside the box while the unit is on (only
-        // spaces: in use), and what a bypass does while it is bypassed; the mode's box says it all
+        // spaces: in use), and what a bypass does while it is bypassed; the mode's box says it all. Joined units
+        // have neither. While a load is on its way, a unit it reloads reads as on (a load clears the bypass).
         o.label.assign(NumParams, "");
         for (int u = 0; u < 4; u++) {
-            if (!(snap_.units >> u & 1)) continue;
-            o.param[size_t(BypassA + u)] = !bypassed_[u] ? " " : mode_[u] ? "silent" : "dry";
-            if (mode_field_[u] >= 0) o.param[size_t(ModeA + u)] = " ";
+            if (!(slot_units_ >> u & 1)) continue;
+            const bool byp = slot_keeps_[u] && bypassed_[u];
+            o.param[size_t(BypassA + u)] = !byp ? " " : mode_[u] ? "silent" : "dry";
+            if (slot_mode_[u]) o.param[size_t(ModeA + u)] = " ";
         }
         // the parameters: named from the catalog for the unit's algorithm, the value as the unit's page prints
         // it; from the latest RAM copy, or, while a load is on its way, from what it will load (predict())
@@ -223,9 +240,10 @@ public:
             for (int k = 0; k < kSlots; k++) {
                 const Slot& s = slot_[u][k];
                 if (!s.ok) continue;
-                o.param[size_t(slot_param(u, k))] = s.reading;
+                o.param[size_t(slot_param(u, k))] = s.reading;   // "" for GainChange (fill_slots)
                 o.label[size_t(slot_param(u, k))] = s.label;
             }
+        o.choices = choices();
         if (p.busy) o.status = "loading...";
         else if (p.ignored >= 0)
             o.status = "the unit did not take program change " + std::to_string(p.ignored % 128) + " on channel " +
@@ -272,7 +290,14 @@ public:
                 500 < 250;
         const uint32_t lit = (p.led_on & ~p.led_blink) | (blink_on ? p.led_blink : 0u);
         s.leds.assign(kLeds, 0);
-        for (int i = 0; i < kLeds; i++) s.leds[size_t(i)] = (lit >> i & 1) ? 255 : 0;
+        for (int i = 0; i < kOsLeds; i++) s.leds[size_t(i)] = (lit >> i & 1) ? 255 : 0;
+        // the Signal/Peak LEDs: the inputs' peaks before the converters since the last poll (about 30 a second),
+        // against the manual's thresholds; analog on the unit, so lit whatever the OS does
+        for (int k = 0; k < 4; k++) {
+            const float pk = engine_.take_input_peak(k);
+            const float db = pk > 0.0f ? 20.0f * std::log10(pk) : -200.0f;
+            for (int j = 0; j < 3; j++) s.leds[size_t(LedLevel + 3 * k + j)] = db >= kLevelLedDb[j] ? 255 : 0;
+        }
         // the digits: LED 23 - k (left) and 31 - k (right) are segments a..g, 16 and 24 the points
         s.digits.assign(kDigits, 0);
         for (int d = 0; d < kDigits; d++) {
@@ -327,31 +352,94 @@ private:
         } else if (slots_serial_ != snap_.serial) {
             fill_slots(*reader_, snap_.units);
             slots_serial_ = snap_.serial;
+            select_ = ram_[size_t(0x4978 - 0x4000)];
+            slot_predicted_ = false;
+            slot_units_ = snap_.units, slot_arr_ = snap_.arrangement;
+            for (int u = 0; u < 4; u++) slot_keeps_[u] = true, slot_mode_[u] = mode_field_[u] >= 0;
             if (!p.editing)   // the OS holds what was sent: start again from what it holds
                 for (int u = 0; u < 4; u++)
                     for (int k = 0; k < kSlots; k++) posted_raw_[u][k] = slot_[u][k].value;
         }
         offer(p);
     }
+    // The slots' lists (Readouts::choices): a slot on a field the catalog finds a list (the display prints a
+    // word for each value) gets the names, and the slot value each stands for (Slot::norm of its raw). The
+    // same pointer until a unit's slots change algorithm: the editor rebuilds its menus only then.
+    // Configuration and Preset A-D get the names the unit holds (lists()). The same pointer until those
+    // names or a unit's slots' algorithm change: the editor rebuilds its menus only then.
+    std::shared_ptr<const std::vector<kit::Readouts::Choice>> choices() const {
+        const Lists& ls = lists();
+        if (choices_ && choices_alg_ == slot_alg_ && choices_lists_ == lists_gen_) return choices_;
+        auto v = std::make_shared<std::vector<kit::Readouts::Choice>>(size_t(NumParams));
+        (*v)[Config].names = ls.config;
+        for (int u = 0; u < 4; u++) (*v)[size_t(PresetA + u)].names = ls.preset[size_t(u)];
+        for (int u = 0; u < 4; u++) {
+            const dp4::Catalog::Algorithm* al = catalog_->algorithm(slot_alg_[u]);
+            if (!al) continue;
+            for (int k = 0; k < kSlots; k++) {
+                const Slot& s = slot_[u][k];
+                const dp4::Catalog::Field& f = al->field[k + 1];
+                if (!s.ok || k + 1 > al->last || f.kind != dp4::Catalog::Kind::Choice || s.min != f.min || s.max != f.max) continue;
+                kit::Readouts::Choice& c = (*v)[size_t(slot_param(u, k))];
+                for (int n = 0; n < f.names; n++) {
+                    c.names.push_back(al->choice(k + 1, n));
+                    c.values.push_back(s.norm(f.min + n));
+                }
+            }
+        }
+        choices_ = std::move(v);
+        choices_alg_ = slot_alg_;
+        choices_lists_ = lists_gen_;
+        return choices_;
+    }
+    // The program names, as the unit holds them now (the user's in its RAM, the rest in the data EPROM): the
+    // configurations 0-51 ("14 Bloom Room"), and per unit "the configuration's" (-1) then presets 00-99 from
+    // the table the slots' configuration takes for it (1U, 2U or 4U; none for a joined unit). Read again with
+    // each RAM copy or arrangement; lists_gen_ moves only when a name changes.
+    struct Lists {
+        std::vector<std::string> config;
+        std::array<std::vector<std::string>, 4> preset;
+        bool operator==(const Lists& o) const { return config == o.config && preset == o.preset; }
+    };
+    const Lists& lists() const {
+        if (lists_ok_ && lists_serial_ == snap_.serial && lists_arr_ == slot_arr_ && lists_units_ == slot_units_) return lists_;
+        lists_ok_ = true, lists_serial_ = snap_.serial, lists_arr_ = slot_arr_, lists_units_ = slot_units_;
+        Lists n;
+        char nm[17];
+        for (int c = 0; c <= 51; c++)
+            n.config.push_back(num2(c) + (dp4::config_name(ram_.data(), data_.data(), c, nm) && tidy(nm, 16).size() ? " " + tidy(nm, 16) : ""));
+        for (int u = 0; u < 4; u++) {
+            dp4::PresetKind k;
+            if (!(slot_units_ >> u & 1) || !preset_kind(slot_arr_, u, &k)) continue;
+            auto& p = n.preset[size_t(u)];
+            p.push_back("the configuration's");
+            for (int v = 0; v < 100; v++)
+                p.push_back(num2(v) + (dp4::preset_name(ram_.data(), data_.data(), k, v, nm) && tidy(nm, 16).size() ? " " + tidy(nm, 16) : ""));
+        }
+        if (!(n == lists_)) lists_ = std::move(n), lists_gen_++;
+        return lists_;
+    }
     // the slots from a RAM image pr has loaded, for the units in `units`
     void fill_slots(dp4::PageReader& pr, int units) const {
         for (int u = 0; u < 4; u++) {
             const auto un = pr.unit(u);
             const dp4::Catalog::Algorithm* al = (units >> u & 1) && un.ok ? catalog_->algorithm(un.algorithm) : nullptr;
+            slot_alg_[u] = al ? un.algorithm : -1;
             for (int k = 0; k < kSlots; k++) {
                 Slot& s = slot_[u][k];
                 s = Slot();
                 dp4::PageReader::Field f;
-                if (!al || k + 1 > un.last || k + 1 > al->last || !pr.field(u, k + 1, &f)) continue;
+                // the fields before the modulation pages: their sources (MIDI controllers, the CV input, footswitch
+                // 1) never move in the plugin (core/SOURCE.md)
+                if (!al || k + 1 > un.last || k + 1 > al->before_modulation() || !pr.field(u, k + 1, &f)) continue;
                 s.ok = true;
                 s.settable = !f.read_only && f.max > f.min;
                 s.wide = f.wide;
                 s.min = f.min, s.max = f.max, s.value = f.value;
                 s.label = al->field[k + 1].label;
-                // the only read-only fields (all 300 presets) are the expanders' and gates' GainChange: a meter of
-                // the gain reduction now (DP/4+ manual, Section 2), which the RAM copy does not follow
-                s.reading = f.read_only ? std::string("(meter)") : std::string(f.reading);
-                if (s.reading.empty()) s.reading = " ";
+                // the only read-only fields are the expanders' and gates' GainChange: a meter of the gain reduction
+                // now (DP/4+ manual, Section 2), which the RAM copy does not follow, so it is hidden ("")
+                s.reading = f.read_only ? std::string() : f.reading[0] ? std::string(f.reading) : std::string(" ");
             }
         }
     }
@@ -370,11 +458,18 @@ private:
                                     ? snap_.arrangement
                                     : dp4::Catalog::config_arrangement(ram_.data(), data_.data(), t.config);
         const int units = dp4::Catalog::units_of(arrangement);
+        select_ = t.config == snap_.config ? int(ram_[size_t(0x4978 - 0x4000)]) : dp4::Catalog::config_select(ram_.data(), data_.data(), t.config);
         bool reload = t.config != snap_.config;
         for (int u = 0; u < 4; u++)
             reload = reload || ((units >> u & 1) && t.preset[u] < 0 && snap_.preset[u] != -1);
         if (reload && !dp4::Catalog::predict_config(pred_.data(), data_.data(), t.config)) return;
+        slot_predicted_ = true;
+        slot_units_ = units, slot_arr_ = arrangement;
         for (int u = 0; u < 4; u++) {
+            // what the copy holds stays on a unit the load leaves alone; a separate unit has its (b)ypass (k)ill
+            // field in every configuration (check_machine, section 9)
+            slot_keeps_[u] = !reload && t.preset[u] == snap_.preset[u];
+            slot_mode_[u] = (units >> u & 1) && (t.config == snap_.config ? mode_field_[u] >= 0 : true);
             dp4::PresetKind k;
             if (!(units >> u & 1) || !preset_kind(arrangement, u, &k) || t.preset[u] < 0) continue;
             if (reload || t.preset[u] != snap_.preset[u])
@@ -541,7 +636,9 @@ private:
     std::atomic<bool> audio_started_{false};
     // control thread
     dp4::Target target_;   // what the host asked for
-    float in_db_ = 0, out_db_ = 0;
+    float in_db_[4] = {}, out_db_[4] = {};   // the level pots, dB
+    bool in34_ = true;                        // the host's pair feeds inputs 3/4 too
+    int outs_ = int(dp4::Outs::Mix);          // which outputs the host hears
     dp4::Edits edits_;
     std::vector<float> host_seen_;   // the host's values at its last set_params
     mutable std::unique_ptr<dp4::PageReader> reader_;
@@ -550,6 +647,19 @@ private:
     mutable std::vector<uint8_t> ram_, pred_;
     uint32_t target_gen_ = 0;                          // moves when the host's target changes
     mutable uint32_t predicted_gen_ = ~0u, slots_serial_ = 0;
+    mutable int select_ = -1;                          // the gate array's input select ($4978) the slots go with
+    mutable std::array<int, 4> slot_alg_{{-1, -1, -1, -1}};   // the algorithm on each unit's slots (-1 none)
+    mutable std::array<int, 4> choices_alg_{{-2, -2, -2, -2}};
+    mutable std::shared_ptr<const std::vector<kit::Readouts::Choice>> choices_;
+    // what the slots stand for: a prediction or the copy, its separate units, arrangement, units whose bypass
+    // the copy still tells, units with a (b)ypass (k)ill field
+    mutable bool slot_predicted_ = false;
+    mutable int slot_units_ = 0, slot_arr_ = -1;
+    mutable bool slot_keeps_[4] = {true, true, true, true}, slot_mode_[4] = {};
+    mutable Lists lists_;
+    mutable bool lists_ok_ = false;
+    mutable uint32_t lists_serial_ = 0, lists_gen_ = 0, choices_lists_ = ~0u;
+    mutable int lists_arr_ = -2, lists_units_ = -1;
     mutable dp4::Loaded snap_;
     mutable Slot slot_[4][kSlots];
     mutable bool bypassed_[4] = {};
@@ -594,18 +704,27 @@ kit::Info make_info() {
         {"presetD", "Preset D", K::Int, -1, 99, -1, {}, ""},
         {"inputs34", "Inputs 3/4", K::Choice, 0, 1, 1, {"silent", "inputs 1/2"}, ""},
         {"outputs", "Outputs", K::Choice, 0, 2, 2, {"1/2", "3/4", "1/2 and 3/4"}, ""},
-        {"input", "Input level", K::Float, kLevelOff, kInMax, 0, {}, "dB"},
-        {"output", "Output level", K::Float, kLevelOff, kOutMax, 0, {}, "dB"},
+        {"input1", "Input 1 level", K::Float, kLevelOff, kInMax, 0, {}, "dB"},
+        {"input2", "Input 2 level", K::Float, kLevelOff, kInMax, 0, {}, "dB"},
+        {"input3", "Input 3 level", K::Float, kLevelOff, kInMax, 0, {}, "dB"},
+        {"input4", "Input 4 level", K::Float, kLevelOff, kInMax, 0, {}, "dB"},
+        {"output1", "Output 1 level", K::Float, kLevelOff, kOutMax, 0, {}, "dB"},
+        {"output2", "Output 2 level", K::Float, kLevelOff, kOutMax, 0, {}, "dB"},
+        {"output3", "Output 3 level", K::Float, kLevelOff, kOutMax, 0, {}, "dB"},
+        {"output4", "Output 4 level", K::Float, kLevelOff, kOutMax, 0, {}, "dB"},
         {"bypassA", "Bypass A", K::Bool, 0, 1, 0, {}, ""},
         {"bypassB", "Bypass B", K::Bool, 0, 1, 0, {}, ""},
         {"bypassC", "Bypass C", K::Bool, 0, 1, 0, {}, ""},
         {"bypassD", "Bypass D", K::Bool, 0, 1, 0, {}, ""},
     };
-    // Per unit, the first 16 fields of its algorithm's edit pages, in the OS's order (Mix and Volume, then
-    // the algorithm's own). The largest algorithms have 31 (the last 8 of them the two modulation routings);
-    // 16 slots hold every field of 21 of the 62 algorithms and every field before the modulation pages of
-    // 43, and keep four units' boxes to an editor about as tall as the SP2016's.
     static const char* const kUnit = "ABCD";
+    for (int u = 0; u < 4; u++)
+        i.params.push_back({std::string("mode") + kUnit[u], std::string("Bypass mode ") + kUnit[u], K::Choice, 0, 1, 0,
+                            {"bypass (dry)", "kill (silent)"}, ""});
+    // Per unit, fields 1-23 of its algorithm's edit pages, in the OS's order (Mix and Volume, then the
+    // algorithm's own): every field of all 62 algorithms but the modulation pages, the last 8 fields of 55 of
+    // them (two routings, "Mod1 Src" on), whose sources are MIDI controllers, the CV input and footswitch 1,
+    // none of which the plugin has (core/SOURCE.md). The most fields before those pages is 23 (catalog.h).
     for (int u = 0; u < 4; u++)
         for (int k = 0; k < kSlots; k++) {
             char id[16], name[40];
@@ -613,13 +732,22 @@ kit::Info make_info() {
             std::snprintf(name, sizeof name, "Unit %c parameter %d", kUnit[u], k + 1);
             i.params.push_back({id, name, K::Float, 0, 1, 0, {}, ""});
         }
-    for (int u = 0; u < 4; u++)
-        i.params.push_back({std::string("mode") + kUnit[u], std::string("Bypass mode ") + kUnit[u], K::Choice, 0, 1, 0,
-                            {"bypass (dry)", "kill (silent)"}, ""});
-    kit::group(i.params, "Configuration", {{"config", "Configuration"}, {"inputs34", "Inputs 3/4"}, {"outputs", "Outputs"}});
-    kit::group(i.params, "Levels", {{"input", "Input"}, {"output", "Output"}});
+    // one box as wide as two over every page: the configuration, then "Inputs" (what feeds inputs 3/4, the four
+    // input pots) and "Outputs" (which outputs the host hears, the four output pots), so the box's halves split
+    // between the two (rows of channels nobody hears are hidden, readouts())
+    kit::group(i.params, "Configuration",
+               {{"config", "Configuration"}, {"inputs34", "Inputs 3/4"}, {"input1", "Input 1"}, {"input2", "Input 2"},
+                {"input3", "Input 3"}, {"input4", "Input 4"}, {"outputs", "Host hears"}, {"output1", "Output 1"},
+                {"output2", "Output 2"}, {"output3", "Output 3"}, {"output4", "Output 4"}});
+    for (auto& p : i.params)
+        if (p.id == "inputs34" || (p.id.size() == 6 && p.id.compare(0, 5, "input") == 0)) p.section = "Inputs";
+        else if (p.id == "outputs" || (p.id.size() == 7 && p.id.compare(0, 6, "output") == 0 && p.id[6] != 's'))
+            p.section = "Outputs";
+    i.wide_groups.push_back("Configuration");
+    // a page per unit: its box as wide as two, the preset, bypass and mode, then its parameters down the left
+    // half and on down the right; the Configuration box above it on every page
     for (int u = 0; u < 4; u++) {
-        const std::string g = std::string("Unit ") + kUnit[u];
+        const std::string g = std::string(1, kUnit[u]) + ": Unit " + kUnit[u];
         for (auto& p : i.params) {
             const bool mine = p.id == std::string("preset") + kUnit[u] || p.id == std::string("bypass") + kUnit[u] ||
                               p.id == std::string("mode") + kUnit[u] ||
@@ -630,22 +758,30 @@ kit::Info make_info() {
                                                                                   : "Param " + std::to_string(std::stoi(p.id.substr(5)));
             p.group_pos = p.id[0] == 'p' ? 0 : p.id[0] == 'b' ? 1 : p.id[0] == 'm' ? 2 : 2 + std::stoi(p.id.substr(5));
         }
+        i.groups.push_back(g);
+        i.pages.push_back({std::string("Unit ") + kUnit[u], std::string(1, kUnit[u]) + ": "});
+        i.wide_groups.push_back(g);
     }
+    i.groups.insert(i.groups.begin(), "Configuration");
     // the slots are soft: each row takes the name the unit's algorithm gives the field (Readouts::label) and
     // is hidden where the algorithm has no such field; the host keeps the table's names
     for (auto& p : i.params)
         if (p.id.size() == 7 && p.id.compare(0, 4, "slot") == 0) p.soft = true;
-    i.groups = {"Configuration", "Levels", "Unit A", "Unit B", "Unit C", "Unit D"};
-    i.mix_group = "Configuration";
+    // programs by name (the ROMs' and the unit's), never a bare number: left out while the machine gives none
+    for (auto& p : i.params)
+        if (p.id == "config" || (p.id.size() == 7 && p.id.compare(0, 6, "preset") == 0)) p.listed = true;
+    i.own_mix = true;   // each unit mixes its direct and effect sound itself (its Mix field): no kit Mix
+    i.hide_unused = true;   // rows reading "" leave the editor: the slots past the algorithm's last field, a joined
+                            // unit's rows (so its box and page), inputs 3/4 and levels where nothing hears them
     kit::describe(i.params, {
         {"config",
          "The configuration, 0-51, loaded by the unit's own OS as a MIDI program change on channel 5 loads it: how "
          "the four units are joined and what each runs (0-49 in ROM until rewritten on the panel; 50 and 51 select "
-         "4U and 2U presets). The readout is the name the unit holds for it."},
+         "4U and 2U presets). The list shows the names the unit holds."},
         {"presetA",
          "A preset of unit A's own, as a program change on channel 1 loads it, or -1 for the configuration's. In a "
          "configuration of one 4U unit it is a 4U preset, of two pairs a 2U preset, of single units a 1U preset "
-         "(0-49 the user presets, 50-99 the ROM's)."},
+         "(0-49 the user presets, 50-99 the ROM's); the list shows that table's names as the unit holds them."},
         {"presetB", "Unit B's preset (channel 2), or -1 for the configuration's: only in configurations where B runs "
                     "on its own (1U)."},
         {"presetC", "Unit C's preset (channel 3), or -1 for the configuration's: in configurations of two pairs (a 2U "
@@ -654,20 +790,28 @@ kit::Info make_info() {
                     "single units."},
         {"inputs34",
          "The DP/4 has four inputs: the host's pair always feeds inputs 1/2; this sets whether it feeds 3/4 too "
-         "(configurations with more than one source then hear it on each)."},
+         "(configurations with more than one source then hear it on each). Shown only in those configurations, "
+         "where units C and D take inputs 3/4."},
         {"outputs",
          "The DP/4 has four outputs: which the host hears. 1/2 and 3/4 is the sum the unit itself makes when "
          "nothing is plugged into Output 3 (the DP/4+ manual's jack section; on the DP/4+ board each pair joins "
          "outputs 1/2 at unity). In configurations of one 4U unit, outputs 1/2 carry the whole unit and 3/4 are "
          "muted, as on the DP/4+ board, so 1/2 and 3/4 then hears outputs 1/2."},
-        {"input",
-         "The front panel's INPUT pot, before the converters: its gain in dB, up to +24.6 dB with the pot full up "
-         "(the DP/4+ keypad-display board; 0 dB is unity, -0.55 dB the setting the board's levels are marked at). "
-         "All the way down is the pot at its stop: silence."},
-        {"output",
-         "The front panel's OUTPUT pot, after the converters: its gain in dB, up to +8.2 dB with the pot full up (the "
-         "DP/4+ keypad-display board; 0 dB is unity). All the way down is the pot at its stop: silence."},
     });
+    for (auto& p : i.params) {
+        // input1-4 / output1-4 only: "inputs34" and "outputs" end in letters
+        if (p.id.size() == 6 && p.id.compare(0, 5, "input") == 0 && p.id[5] >= '1' && p.id[5] <= '4')
+            p.help = std::string("The front panel's INPUT ") + p.id[5] + " pot, before converter " + p.id[5] +
+                     ": its gain in dB, up to +24.6 dB with the pot full up (the DP/4+ keypad-display board; 0 dB is "
+                     "unity, -0.55 dB the setting the board's levels are marked at). All the way down is the pot at its "
+                     "stop: silence. The host's left channel feeds inputs 1 and 3, its right 2 and 4 (3/4 only when "
+                     "Inputs 3/4 says so). Shown where the channel is heard.";
+        else if (p.id.size() == 7 && p.id.compare(0, 6, "output") == 0 && p.id[6] >= '1' && p.id[6] <= '4')
+            p.help = std::string("The front panel's OUTPUT ") + p.id[6] + " pot, after DAC " + p.id[6] +
+                     ": its gain in dB, up to +8.2 dB with the pot full up (the DP/4+ keypad-display board; 0 dB is "
+                     "unity). All the way down is the pot at its stop: silence. Shown where the host hears the "
+                     "output (Host hears; outputs 3/4 are muted in configurations of one 4U unit).";
+    }
     for (auto& p : i.params) {
         if (p.id.compare(0, 6, "bypass") == 0)
             p.help = std::string("Unit ") + p.id[6] +
@@ -689,7 +833,9 @@ kit::Info make_info() {
                      " runs now, in the order of its edit pages (Mix and Volume first), named as the unit's pages "
                      "name it and shown as its display prints the value. Sent as a MIDI SysEx parameter change, as "
                      "an editor sends it, so the unit shows the page; after a load it takes the loaded value. Hidden "
-                     "where the algorithm has fewer parameters or the unit does not run on its own.";
+                     "where the algorithm has fewer parameters, on its modulation pages (their sources, MIDI "
+                     "controllers, the CV input and footswitch 1, do not move in the plugin), for GainChange (a "
+                     "meter not read yet), and where the unit does not run on its own.";
     }
     i.roms = {
         {"OS EPROM", {32768}, {{"664c7c0f89ca9a4055bc5d19b84e5f561065dd44ee8dd3282f87ac2e1d7c2465", "1.15"}}, {"os"}},

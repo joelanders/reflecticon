@@ -49,7 +49,7 @@
 // moves it to an edit buffer). Entry 0 is the algorithm, 1 and 2 Mix and Volume, then the algorithm's
 // own. Every list with more than a few entries ends in the same eight: two modulators' source,
 // destination and range, from MIDI controllers, the pedal or CV, none of which the plugin has. The
-// slots stop before those: 23 at most (algorithms 4, 46 and 59).
+// slots stop before those: 24 at most (FuzzBox, algorithm 82; 23 for algorithms 4, 46 and 59).
 //
 // Before audio starts, run_until_idle() runs the driver on the calling thread instead, so a session's
 // settings, and the readouts, are in place before its first block.
@@ -90,8 +90,8 @@ constexpr long kRateNum = 1536000, kRateDen = 43;
 // milliseconds of machine time in frames
 constexpr uint64_t frames_ms(double t) { return uint64_t(t * kFs / 1000.0); }
 
-// Parameter slots per unit: list entries 1-23 (see above).
-constexpr int kSlots = 23;
+// Parameter slots per unit: list entries 1-24 (see above).
+constexpr int kSlots = 24;
 
 struct Target {
     int program = 2;                 // 2U preset 0-99
@@ -228,15 +228,23 @@ public:
         bridge_rate_ = host_rate;
         if (analog_) analog_->reset(kFs, 2, 2);
     }
+    // The host's latency: the rate bridge, the dry path through the ESPs, and the analog model when on. The dry
+    // path (both units bypassed by the host, an impulse on input 1, all 100 programs, r10 probe): 1, 2 or 3
+    // machine samples by configuration (13, 19 and 68 programs), the same on both outputs. The host is told the
+    // mean, as the DP/4's engine does, so every configuration is within 1.5 machine samples (42 us), most within 0.5.
+    static constexpr double kDryPath = 2.5;
     long latency() const {
-        return bridge_.latency() + (analog_ ? std::lround(analog_->latency() * bridge_rate_ / kFs) : 0);
+        return std::lround(bridge_.latency_exact() + kDryPath * bridge_rate_ / kFs) +
+               (analog_ ? std::lround(analog_->latency() * bridge_rate_ / kFs) : 0);
     }
     void set_target(const Target& t) { mailbox_.post(t); }
     // The analog stages (ensoniq/analog.hpp); null = the converters alone. Control thread, before prepare().
     void set_analog(ensoniq::AnalogStage* a) { analog_ = a; }
-    // The INPUT and OUTPUT pots: linear gains before the input converter and after the output one.
-    void set_levels(float in, float out) {
-        gain_in_.store(in, std::memory_order_relaxed);
+    // The input 1, input 2 and outputs pots: linear gains before each input converter and after the
+    // output ones.
+    void set_levels(float in1, float in2, float out) {
+        gain_in_[0].store(in1, std::memory_order_relaxed);
+        gain_in_[1].store(in2, std::memory_order_relaxed);
         gain_out_.store(out, std::memory_order_relaxed);
     }
 
@@ -273,11 +281,12 @@ public:
             return;
         }
         take_target();
-        const float gi = gain_in_.load(std::memory_order_relaxed), go = gain_out_.load(std::memory_order_relaxed);
+        const float g1 = gain_in_[0].load(std::memory_order_relaxed), g2 = gain_in_[1].load(std::memory_order_relaxed);
+        const float go = gain_out_.load(std::memory_order_relaxed);
         const float* ins[2] = {in[0], in[1] ? in[1] : in[0]};
-        bridge_.process(ins, out_l, out_r, n, [this, gi, go](const float* const* x, float* l, float* r, int count) {
+        bridge_.process(ins, out_l, out_r, n, [this, g1, g2, go](const float* const* x, float* l, float* r, int count) {
             for (int i = 0; i < count; i++) {
-                const float s[2] = {x[0][i] * gi, x[1][i] * gi};
+                const float s[2] = {x[0][i] * g1, x[1][i] * g2};
                 int16_t c[2], o[2] = {0, 0};
                 if (analog_) analog_->adc(s, c);
                 else c[0] = ensoniq::adc_plain(s[0]), c[1] = ensoniq::adc_plain(s[1]);
@@ -427,10 +436,13 @@ private:
     }
     bool need_load() const { return have_next_ && next_.program != loaded_ && next_.program != failed_; }
     bool need_offer() const { return have_next_ && next_.adopt != offered_for_ && next_.program == loaded_; }
+    // One 2U algorithm on both units: unit B has no entries of its own, and either unit's key bypasses
+    // the pair (both bypass LEDs light), so B's bypass is A's.
+    bool joined() const { return units_[0].used > 0 && units_[1].used == 0; }
     int need_bypass() const {   // the unit whose bypass is to change, or -1
         if (!have_next_ || next_.program != loaded_) return -1;
         for (int u = 0; u < 2; u++)
-            if (next_.bypass[u] >= 0 && bypassed(u) != (next_.bypass[u] > 0) && bypass_refused_[u] != next_.bypass[u]) return u;
+            if (!(u == 1 && joined()) && next_.bypass[u] >= 0 && bypassed(u) != (next_.bypass[u] > 0) && bypass_refused_[u] != next_.bypass[u]) return u;
         return -1;
     }
     int need_mode() const {   // the unit whose bypass mode is to change, or -1
@@ -667,8 +679,13 @@ private:
         const char* l = m_->panel.lcd;
         return l[16] == 'A' && l[17] == ':' && l[24] == 'B' && l[25] == ':';
     }
-    void take_name() {
-        if (!preset_screen() || selected() == 2) return;
+    // The name on line 1 of a preset's screen. With `config`, a configuration's (chosen on the panel): its
+    // own view, the configuration selected, line 2 the units ("A:dry ~ B:dry") or one 2U algorithm on
+    // both ("AB:3.6 Sec Delay").
+    void take_name(bool config = false) {
+        const char* l = m_->panel.lcd;
+        const bool joined_line = l[16] == 'A' && l[17] == 'B' && l[18] == ':';
+        if (config ? !(preset_screen() || joined_line) : !preset_screen() || selected() == 2) return;
         int n = 16;
         while (n > 0 && m_->panel.lcd[n - 1] == ' ') n--;
         std::memcpy(name_, m_->panel.lcd, size_t(n));
@@ -678,7 +695,7 @@ private:
         keys_used_ = false;
         const int number = m_->peek(0x5B20), list = m_->peek(0x5B25);
         panel_list_ = list != 1;
-        take_name();   // a configuration's too: the Program parameter is then not what the unit holds
+        take_name(list != 1);   // a configuration's too: the Program parameter is then not what the unit holds
         if (list == 1 && number <= 99) loaded_ = number;
         read_units();
         snapshot_battery();
@@ -728,7 +745,7 @@ private:
     std::unique_ptr<Machine> m_;
     ensoniq::AnalogStage* analog_ = nullptr;
     int bridge_rate_ = 48000;
-    std::atomic<float> gain_in_{1.0f}, gain_out_{1.0f};
+    std::atomic<float> gain_in_[2] = {1.0f, 1.0f}, gain_out_{1.0f};
     // the machine's thread
     Job job_ = Job::None;
     Target next_;

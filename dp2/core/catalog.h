@@ -12,6 +12,15 @@
 // heading and its place ("Early Ref Levels 2"), or, printed as the fine part of the value before it ("Time=
 // 0.00 ms"), by that one's label and "Fine". For 1.02 the longest label is 25 letters.
 //
+// An entry whose values are words, not numbers with or without a unit, is a list: "Out-of-Phase" /
+// "In-Phase", "1/32 note" .. "1/2 note", "A438" .. "A445". A word at one end of a run of numbers ("Off" before
+// 001-100, "Inf:1" after the ratios) leaves it a number. Its names (the OS's text for each value from its
+// least) are drawn at boot: each algorithm is drawn at a quarter, a half and three quarters of every
+// entry's range too, and an entry with a word there, none but words, or 16 values or fewer is drawn whole.
+// For 1.02: 27 lists of the 1034 settable entries before the modulators, 82 names, the longest 12.
+// A list's names can depend on more than its algorithm (3.6 sec DDL 2U's DelaySet names the controllers
+// as the system pages assign them), so a user of them draws them again as the unit stands.
+//
 // Control thread (allocates).
 #pragma once
 #include "pagereader.h"
@@ -28,10 +37,12 @@ namespace dp2 {
 struct CatalogEntry {
     enum Kind { Number, Choice, Meter };
     std::string label;           // the editor's name for it ("LFO Rate")
-    Kind kind = Number;
+    Kind kind = Number;          // Choice: a list (names)
     bool settable = false;       // the OS takes a value for it (min..max)
     int min = 0, max = 0;
     int type = 0;                // its record's type byte
+    std::vector<std::string> names;   // a list's: the OS's text for each value from min ("Out-of-Phase", "In-Phase")
+    bool numbered = false;       // its label ends in its entry number: the OS's words alone left it like another
 };
 struct CatalogAlgorithm {
     bool ok = false;
@@ -63,7 +74,7 @@ public:
             A.name = f[0].value;
             A.last = un.last;
             A.entry.assign(size_t(un.last + 1), CatalogEntry());
-            // the values at the most the OS takes, to tell words from numbers
+            // the values at the most the OS takes
             std::vector<std::string> most(size_t(un.last + 1));
             r.load(ram);
             r.use_algorithm(0, a, true);
@@ -87,13 +98,108 @@ public:
                 c.type = x.type;
                 c.settable = r.range(x.record, lo, hi, wide, sign);
                 c.min = lo, c.max = hi;
-                c.kind = x.read_only ? CatalogEntry::Meter
-                         : !has_digit(x.value) && !has_digit(most[size_t(e)]) ? CatalogEntry::Choice
-                                                                               : CatalogEntry::Number;
+                c.kind = x.read_only ? CatalogEntry::Meter : CatalogEntry::Number;
             }
+            drawn += lists(r, ram, a, A, f, most);
         }
         return drawn;
     }
+    // The most names a list has (12 for 1.02, Tempo Delay's Time).
+    size_t longest_list() const {
+        size_t n = 0;
+        for (const auto& A : algs_)
+            for (const auto& c : A.entry) n = std::max(n, c.names.size());
+        return n;
+    }
+
+    // A value's text that is a number, with or without a unit: "2.15 sec", "-48dB LoShv", "16 K", "100.
+    // sec", "1.5:1"; not "Off", "In-Phase", "1/16 note", "A440", "Inf:1".
+    static bool number(const std::string& s) {
+        size_t i = 0, n = s.size();
+        auto digits = [&] {
+            const size_t a = i;
+            while (i < n && std::isdigit(static_cast<unsigned char>(s[i]))) i++;
+            return i > a;
+        };
+        auto decimal = [&] {
+            bool d = digits();
+            if (i < n && s[i] == '.') i++, d = digits() || d;
+            return d;
+        };
+        auto letters = [&] {
+            const size_t a = i;
+            while (i < n && (std::isalpha(static_cast<unsigned char>(s[i])) || s[i] == '%')) i++;
+            return i > a;
+        };
+        if (i < n && (s[i] == '+' || s[i] == '-')) i++;
+        if (!decimal()) return false;
+        if (i < n && s[i] == ':') {   // a ratio
+            i++;
+            if (s.compare(i, 3, "Inf") == 0) i += 3;
+            else if (!decimal()) return false;
+        }
+        if (i < n && s[i] == ' ') i++;
+        letters();
+        if (i < n && s[i] == ' ' && i + 1 < n) i++, letters();
+        return i == n;
+    }
+
+private:
+    static int at(const CatalogEntry& c, double q) { return c.min + int(std::lround(q * double(c.max - c.min))); }
+    // Algorithm a's lists (see the top of the file); the draws it made.
+    static int lists(PageReader& r, const uint8_t* ram, int a, CatalogAlgorithm& A, const std::vector<PageReader::Field>& f,
+                     const std::vector<std::string>& most) {
+        auto candidate = [&](const CatalogEntry& c) { return c.settable && c.kind != CatalogEntry::Meter; };
+        static constexpr double kQ[3] = {0.25, 0.5, 0.75};
+        std::vector<std::string> mid(size_t(3 * (A.used + 1)));
+        int drawn = 0;
+        for (int q = 0; q < 3; q++) {
+            r.load(ram);
+            r.use_algorithm(0, a);
+            for (int e = 1; e <= A.used; e++)
+                if (candidate(A.entry[size_t(e)])) r.use_value(0, e, at(A.entry[size_t(e)], kQ[q]));
+            for (int e = 1; e <= A.used; e++) {
+                PageReader::Field m;
+                if (r.field(0, e, &m)) mid[size_t(3 * e + q)] = m.value;
+                drawn++;
+            }
+        }
+        for (int e = 1; e <= A.used; e++) {
+            CatalogEntry& c = A.entry[size_t(e)];
+            if (!candidate(c)) continue;
+            int numbers = number(f[size_t(e)].value) + number(most[size_t(e)]);
+            bool inside = false;   // a word between the ends
+            for (int q = 0; q < 3; q++) {
+                const int v = at(c, kQ[q]);
+                const bool n = number(mid[size_t(3 * e + q)]);
+                numbers += n;
+                inside = inside || (!n && v != c.min && v != c.max);
+            }
+            if (numbers > 0 && !inside && c.max - c.min >= 16) continue;
+            // drawn whole
+            std::vector<std::string> names;
+            r.load(ram);
+            r.use_algorithm(0, a);
+            numbers = 0, inside = false;
+            for (int v = c.min; v <= c.max; v++) {
+                PageReader::Field m;
+                if (!r.use_value(0, e, v) || !r.field(0, e, &m)) {
+                    names.clear();
+                    break;
+                }
+                drawn++;
+                names.push_back(m.value);
+                const bool n = number(names.back());
+                numbers += n;
+                inside = inside || (!n && v != c.min && v != c.max);
+            }
+            if (!names.empty() && (numbers == 0 || inside)) c.names = names, c.kind = CatalogEntry::Choice;
+        }
+        return drawn;
+    }
+
+public:
+
 
     const CatalogAlgorithm* algorithm(int a) const {
         return a >= 0 && a < int(algs_.size()) && algs_[size_t(a)].ok ? &algs_[size_t(a)] : nullptr;
@@ -304,7 +410,7 @@ private:
         for (size_t e = 1; e < f.size(); e++) seen[P[e].text()]++;
         for (size_t e = 1; e < f.size(); e++) {
             A.entry[e].label = P[e].text();
-            if (seen[A.entry[e].label] > 1) A.entry[e].label += " " + std::to_string(e);
+            if (seen[A.entry[e].label] > 1) A.entry[e].label += " " + std::to_string(e), A.entry[e].numbered = true;
         }
     }
     static constexpr size_t kLong = 20;

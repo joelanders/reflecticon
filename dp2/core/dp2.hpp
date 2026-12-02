@@ -60,13 +60,15 @@ constexpr double kEclock = 2000000.0;           // [G]
 constexpr double kCyclesPerFrame = kEclock / kFs;
 constexpr int kSteps = 88;                      // DP/2 program length (routing block END at $57)
 
-// ESP options: MAME arithmetic (what rounds 1-2 rendered with: bit-identical), real host-port timing.
+// ESP options: the one chip model the DP/4 uses too (ES5510Options::dp4(): a 24-bit ALU, delay addresses
+// masked to the MEMSIZ bits, real host-port timing, the low 4 bits of a DLENGTH/ABASE/BBASE/SIGREG
+// read-back as 1s, the skip test after the ALU write). Only the board differs, and here it does not:
+// the DP/2 OS writes MEMSIZ = $0000FF to both ESPs (16 address bits), so each is given 64K words of
+// delay DRAM, as the DP/4's 64K x 16 per ESP (SOURCE.md, "The ESP model").
 inline ensoniq::ES5510Options esp_options(bool timed_halt = true) {
-    ensoniq::ES5510Options o = ensoniq::ES5510Options::dp2();
-    o.host_transfer_at_end = true;   // a GPR/INSTR select waits for END while running; Host Access OK/ = busy
-    o.host_status_real = true;
-    o.host_pc_real = true;           // $16 reads the PC (the OS waits for PC <= $40 before writing, $C22A)
-    o.halt_dram_timed = timed_halt;  // RAM Clear runs through DRAM while halted
+    ensoniq::ES5510Options o = ensoniq::ES5510Options::dp4();
+    o.dram_words = 1u << 16;         // MEMSIZ $0000FF: 64K words per ESP
+    o.halt_dram_timed = timed_halt;  // RAM Clear runs through DRAM while halted (the OS waits for it)
     return o;
 }
 

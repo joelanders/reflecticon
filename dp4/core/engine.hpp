@@ -50,8 +50,8 @@
 // buffer pointer ($D7) is back at $50D0 and the panel ring ($A4/$A6) is empty. An edit holds the load it
 // was worked out against (load_gen); one from before a load or a panel key is dropped.
 //
-// Levels (set_gains): the front panel's input and output pots, a plain gain before the converters and
-// after them.
+// Levels (set_gains): the front panel's four input and four output pots, each a plain gain on its own
+// channel: input k before converter k, output k after DAC k (the DP/4+ manual, Section 1, items 5 and 6).
 //
 // The RAM (32 KB) is copied out every half second, after each load and after each edit: ram() for the
 // readouts (core/pagereader.h reads the edit pages from it), battery() for the session, with a trailer
@@ -79,7 +79,9 @@ constexpr long kRateNum = 1536000, kRateDen = 43;
 constexpr double kFs = double(kRateNum) / double(kRateDen);
 constexpr uint64_t frames_ms(double t) { return uint64_t(t * kFs / 1000.0); }
 
-constexpr int kSlots = 16;   // per unit, fields 1-16 of its algorithm (plugin/dp4_machine.cpp says why 16)
+// per unit, fields 1-23 of its algorithm: every field before the modulation pages of all 62 (the catalog's
+// Algorithm::before_modulation; plugin/dp4_machine.cpp says why not the modulation pages)
+constexpr int kSlots = 23;
 
 struct Target {
     int config = 14;
@@ -215,8 +217,16 @@ public:
         bridge_rate_ = host_rate;
         if (analog_) analog_->reset(kFs, 4, 4);
     }
+    // The host's latency: the rate bridge, the dry path through the ESPs, and the analog model when on. The dry
+    // path (check_machine section 4's dry setting: config 43, 1U 99 "No Effect" on every unit): input 2 reaches
+    // output 2 one machine sample later (unit B: SER0 in, its program, SER1 to the DAC), input 1 output 1 two (unit
+    // A's output reaches the DAC through B, over the A SER3 -> B SER2 link, a sample late in dp4.h's model). The
+    // host is told the mean, so each side is within half a machine sample (14 us). Other configurations' dry paths
+    // run 1 to 3 samples (r10 probe), the same order.
+    static constexpr double kDryPath = 1.5;
     long latency() const {
-        return bridge_.latency() + (analog_ ? std::lround(analog_->latency() * bridge_rate_ / kFs) : 0);
+        return bridge_.latency() + std::lround(kDryPath * bridge_rate_ / kFs) +
+               (analog_ ? std::lround(analog_->latency() * bridge_rate_ / kFs) : 0);
     }
     // A target or edits the driver has not taken yet count as busy or editing in panel() at once (the driver
     // takes them at its next block), so nothing is worked out against a load or a value that is about to go.
@@ -231,10 +241,12 @@ public:
         edits_posted_.store(x.post, std::memory_order_relaxed);
         edits_mb_.post(x);
     }
-    // The input and output pots as plain gains (1 = unity).
-    void set_gains(float in, float out) {
-        in_gain_.store(in, std::memory_order_relaxed);
-        out_gain_.store(out, std::memory_order_relaxed);
+    // The four input and four output pots as plain gains (1 = unity), channel k = input/output k + 1.
+    void set_gains(const float in[4], const float out[4]) {
+        for (int k = 0; k < 4; k++) {
+            in_gain_[k].store(in[k], std::memory_order_relaxed);
+            out_gain_[k].store(out[k], std::memory_order_relaxed);
+        }
     }
     void set_io(bool in34, Outs outs) {
         in34_.store(in34, std::memory_order_relaxed);
@@ -250,8 +262,10 @@ public:
         if (!m_) return;
         take_target();
         take_edits();
-        gin_ = in_gain_.load(std::memory_order_relaxed);   // no glide into the first block
-        gout_ = out_gain_.load(std::memory_order_relaxed);
+        for (int k = 0; k < 4; k++) {   // no glide into the first block
+            gin_[k] = in_gain_[k].load(std::memory_order_relaxed);
+            gout_[k] = out_gain_[k].load(std::memory_order_relaxed);
+        }
         const long n = long(max_seconds * kFs);
         for (long i = 0; i < n; i++) {
             step(nullptr, nullptr);
@@ -286,14 +300,20 @@ public:
         take_edits();
         const bool in34 = in34_.load(std::memory_order_relaxed);
         const Outs outs = Outs(outs_.load(std::memory_order_relaxed));
-        const float gi = in_gain_.load(std::memory_order_relaxed), go = out_gain_.load(std::memory_order_relaxed);
+        float gi[4], go[4];
+        for (int k = 0; k < 4; k++) gi[k] = in_gain_[k].load(std::memory_order_relaxed), go[k] = out_gain_[k].load(std::memory_order_relaxed);
         const float* ins[2] = {in[0], in[1] ? in[1] : in[0]};
+        float pk[4] = {0, 0, 0, 0};
         bridge_.process(ins, out_l, out_r, n, [&](const float* const* x, float* l, float* r, int count) {
             for (int i = 0; i < count; i++) {
-                gin_ = std::fabs(gi - gin_) < 1e-6f ? gi : gin_ + (gi - gin_) * kGlide;
-                gout_ = std::fabs(go - gout_) < 1e-6f ? go : gout_ + (go - gout_) * kGlide;
-                const float a = x[0][i] * gin_, b = x[1][i] * gin_;
-                const float s[4] = {a, b, in34 ? a : 0.0f, in34 ? b : 0.0f};
+                for (int k = 0; k < 4; k++) {
+                    gin_[k] = std::fabs(gi[k] - gin_[k]) < 1e-6f ? gi[k] : gin_[k] + (gi[k] - gin_[k]) * kGlide;
+                    gout_[k] = std::fabs(go[k] - gout_[k]) < 1e-6f ? go[k] : gout_[k] + (go[k] - gout_[k]) * kGlide;
+                }
+                // the host's pair on jacks 1/2, and on 3/4 too when it feeds them; each through its own pot
+                const float s[4] = {x[0][i] * gin_[0], x[1][i] * gin_[1], in34 ? x[0][i] * gin_[2] : 0.0f,
+                                    in34 ? x[1][i] * gin_[3] : 0.0f};
+                for (int k = 0; k < 4; k++) pk[k] = std::max(pk[k], std::fabs(s[k]));
                 int16_t c[4], o[4] = {0, 0, 0, 0};
                 float y[4];
                 if (analog_) analog_->adc(s, c);
@@ -301,14 +321,20 @@ public:
                 step(c, o);
                 if (analog_) analog_->dac(o, y);
                 else for (int k = 0; k < 4; k++) y[k] = ensoniq::dac_plain(o[k]);
-                for (int k = 0; k < 4; k++) y[k] *= gout_;
+                for (int k = 0; k < 4; k++) y[k] *= gout_[k];
                 if (outs == Outs::Out12) l[i] = y[0], r[i] = y[1];
                 else if (outs == Outs::Out34) l[i] = y[2], r[i] = y[3];
                 else l[i] = y[0] + y[2], r[i] = y[1] + y[3];   // the board's sum (4U: outputs 3/4 are 0)
             }
         });
+        for (int k = 0; k < 4; k++) {
+            float cur = in_peak_[k].load(std::memory_order_relaxed);
+            while (pk[k] > cur && !in_peak_[k].compare_exchange_weak(cur, pk[k], std::memory_order_relaxed)) {}
+        }
         publish();
     }
+    // Control thread: input k's peak before the converter (1 = its clipping point) since the last call.
+    float take_input_peak(int k) const { return k >= 0 && k < 4 ? in_peak_[k].exchange(0.0f, std::memory_order_relaxed) : 0.0f; }
 
 private:
     enum class State { Idle, Sent, Released };
@@ -666,7 +692,7 @@ private:
     int ed_unit_ = 0, ed_slot_ = 0, presses_ = 0, edit_note_ = 0;
     uint32_t ed_serial_ = 0, load_gen_ = 0;
     uint64_t ed_at_ = 0, ed_min_ = 0;
-    float gin_ = 1.0f, gout_ = 1.0f;
+    float gin_[4] = {1, 1, 1, 1}, gout_[4] = {1, 1, 1, 1};
     int bridge_rate_ = 48000;
     State state_ = State::Idle;
     Target next_;
@@ -686,7 +712,8 @@ private:
     std::atomic<uint32_t> target_posted_{0}, edits_posted_{0};   // control thread
     uint32_t target_taken_ = 0;
     kit::Mailbox<Edits> edits_mb_;
-    std::atomic<float> in_gain_{1.0f}, out_gain_{1.0f};
+    std::atomic<float> in_gain_[4] = {1.0f, 1.0f, 1.0f, 1.0f}, out_gain_[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    mutable std::atomic<float> in_peak_[4] = {};   // the inputs' peaks since take_input_peak (the Signal/Peak LEDs)
     kit::PanelKeyQueue<64> keyq_;
     kit::RateBridgeT<32> bridge_;
     std::atomic<bool> in34_{true};

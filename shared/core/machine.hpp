@@ -13,6 +13,7 @@
 #include "panel.hpp"
 #include "roms.hpp"
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -28,11 +29,14 @@ struct Param {
     std::string help;                   // the editor's tooltip: what the control does (describe())
     std::string group, short_name;      // the editor's box for it, and its name there (group())
     int group_pos = 0;                  // its place in the box: the order group() lists them in
+    std::string section;                // a sub-heading inside the box, drawn above the first of a run that shares it
     bool momentary = false;             // Bool: a push button, on while held (momentary())
     std::string button;                 // its label
     bool tempo_sync = false;            // a time (ms) or rate (Hz) the host tempo may set (tempo_sync())
     bool soft = false;                  // a slot the machine's setting gives its meaning (soft()): named by
-                                        // Readouts::label, hidden in the editor while its readout is ""
+                                        // Readouts::label
+    bool listed = false;                // Int: its values are names the machine gives (Readouts::choices), such
+                                        // as programs by name: a list, left out while there are none to show
 };
 
 // A box in the editor for related controls (a channel's), two boxes to a row in Info::groups order,
@@ -64,9 +68,10 @@ inline void tempo_sync(std::vector<Param>& params, std::initializer_list<const c
 
 // Soft parameters: slots whose meaning the machine's current setting gives (an algorithm's parameter
 // list, as on a unit with one knob and a parameter number). The editor names each by its
-// Readouts::label and hides it while its readout is "" (the rows after it close up; the box keeps the
-// size of all its rows, so the window does not change); the host shows "label value" as its text
+// Readouts::label and gives its box a wider name column; the host shows "label value" as its text
 // while the value is the current one. Its host name stays the table's, as hosts key automation by it.
+// With Info::hide_unused the slots the setting does not use (readout "") leave the editor; a slot whose
+// values are names gets a list through Readouts::choices (`values` maps them onto a Float slot).
 inline void soft(std::vector<Param>& params, std::initializer_list<const char*> ids) {
     for (auto* id : ids)
         for (auto& p : params)
@@ -97,6 +102,18 @@ struct Readouts {
     std::vector<std::string> label;
     std::string panel;    // the front panel's display as text, or "" (for tests and logs; the editor does not show it)
     std::string status;   // a line for the user (program, warnings), or ""
+    // Optional, per parameter in table order: what the editor offers for it now, where the machine
+    // knows better than the parameter's fixed range (a firmware whose settings change with its
+    // program). The same pointer while nothing in it changes, so the editor rebuilds only then.
+    struct Choice {
+        int top = -1;                     // the highest plain value that does anything now; -1: the parameter's max
+        std::vector<std::string> names;   // a name for each plain value from the parameter's min: shown as a list
+        std::vector<float> values;        // or, as long as names, the plain value each name stands for (a Float
+                                          // slot whose range the setting maps onto: soft parameters)
+        std::optional<std::string> section;   // the sub-heading over it now, in place of Param::section
+        bool meter = false;   // a value the unit measures (a compressor's gain change): its readout alone, no control
+    };
+    std::shared_ptr<const std::vector<Choice>> choices;
 };
 
 class Machine {
@@ -163,6 +180,22 @@ struct Info {
     std::vector<std::string> groups;   // the editor's boxes in order (Param::group), two to a row
     std::string mix_group;             // the box for the kit's Mix control, if any
     bool own_mix = false;   // the unit mixes direct and effect itself (its own knobs): no kit Mix, one wet/dry
+    // The editor leaves out the controls whose readout is "" (the machine's way of saying a control
+    // does nothing now, e.g. a setting the running program lacks) and the boxes left empty, instead
+    // of dimming them; the layout follows as that changes.
+    bool hide_unused = false;
+    // Pages of boxes: buttons at the top choose one; a box whose name starts with a page's prefix
+    // shows only on that page (its name shown without the prefix), the other boxes always.
+    // With hide_unused, a page none of whose boxes has a row shown leaves the bar (a unit joined to
+    // another), and the first page with rows is shown in its place.
+    struct Page {
+        std::string label, prefix;
+    };
+    std::vector<Page> pages;
+    // Boxes as wide as two (Param::group names, prefix included): their rows run down the left half,
+    // then the right, so one long list (an algorithm's parameters) reads in order. Such a box goes
+    // under everything before it, the boxes after it under it.
+    std::vector<std::string> wide_groups;
 };
 
 struct MachineType {
