@@ -50,7 +50,10 @@ Optional parts of `kit::Machine`, each with what goes wrong if it is left out:
   "Tails" below). Without it the host is told `Info::tail_seconds`, one figure for every setting.
 - `Info::hide_unused` and `Info::pages`: for a machine with far more parameters than any one
   setting uses. With `hide_unused` the editor hides a parameter whose readout is blank (instead of
-  dimming it) and packs the groups into columns; `pages` puts groups whose title starts with a
+  dimming it) and packs the groups into two columns, each under the last in its column in the
+  groups' order, choosing columns that make the page shortest (the first two groups head the
+  columns; groups titled alike but for a trailing number, "Delay 1" and "Delay 2", stay in reading
+  order: a later one never left of an earlier one); `pages` puts groups whose title starts with a
   page's prefix behind that page's button, with the prefix left off. With no machine running
   (no ROMs yet) nothing says what is used, so `hide_unused` hides the paged groups and the page
   buttons. Left out, every parameter shows.

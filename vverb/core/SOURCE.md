@@ -72,8 +72,8 @@ group prefixes). All 260 stay host parameters. With no flash image loaded only t
 In / Out show, above the ROM button. The boxes follow the firmware's own runs where it has them
 (the compressor's slots in fours, Xover's three delay lines then its crossover, the envelope's
 four); the chorus and phaser boxes are a reading of the setting names. Bass, modulation, the
-V-Verb bands and the two EQs are sub-headings inside their box. Every algorithm's page fits 982
-points tall. The memories and combis are lists of their stored names. The
+V-Verb bands and the two EQs are sub-headings inside their box. Numbered boxes stay in reading order
+(Delay 1 before Delay 2, Taps 1-4 in turn). Every algorithm's page fits 982 points tall. The memories and combis are lists of their stored names. The
 settings whose every value the display names (ER type, material, modulation type, the crossover
 slopes, chorus mode, pan, the side-chain filter, X-mode) are lists too, of the running algorithm's
 names, made by the same drawing routine at each value up to the slot's own maximum in the

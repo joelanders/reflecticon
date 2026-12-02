@@ -265,20 +265,64 @@ std::vector<int> Editor::shownGroups() const {
     return out;
 }
 
+// Info::hide_unused: each box goes under the last one in its column, in the groups' order. First
+// each to the shorter column; then, with two columns, any choice of columns that makes the page
+// shorter, the first two boxes heading the two columns. Boxes whose titles differ only in a
+// trailing number ("Delay 1", "Delay 2") keep reading order: a later one never in a column left
+// of an earlier one.
 std::vector<Editor::Placed> Editor::stacked(int& height) const {
-    int shared = 0;
-    const auto n = groupCounts(shared);
+    const auto gs = shownGroups();
+    const size_t n = gs.size();
     const int cols = std::max(1, columns());
-    std::vector<int> colH(size_t(cols), 0);
-    std::vector<Placed> out;
-    for (int g : shownGroups()) {
-        const int c = int(std::min_element(colH.begin(), colH.end()) - colH.begin());
-        const int h = kBoxHead + boxBodyH(g) + kBoxFoot;
-        const int y = colH[size_t(c)] ? colH[size_t(c)] + kGap : 0;
-        out.push_back({g, c, y, h});
-        colH[size_t(c)] = y + h;
+    std::vector<int> h(n), run(n, -1);
+    auto stem = [this](int g) {
+        const juce::String t = groupTitle_[size_t(g)];
+        int k = t.length();
+        while (k > 0 && juce::CharacterFunctions::isDigit(t[k - 1])) k--;
+        return k < t.length() && k > 1 && t[k - 1] == ' ' ? t.substring(0, k - 1) : juce::String();
+    };
+    for (size_t i = 0; i < n; i++) {
+        h[i] = kBoxHead + boxBodyH(gs[i]) + kBoxFoot;
+        if (i > 0 && stem(gs[i]).isNotEmpty() && stem(gs[i]) == stem(gs[i - 1])) run[i] = 1;   // follows the box before
     }
-    height = *std::max_element(colH.begin(), colH.end());
+    auto pack = [&](const std::vector<int>& col, std::vector<Placed>* out) {
+        std::vector<int> colH(size_t(cols), 0);
+        for (size_t i = 0; i < n; i++) {
+            const int c = col[i];
+            const int y = colH[size_t(c)] ? colH[size_t(c)] + kGap : 0;
+            if (out) out->push_back({gs[i], c, y, h[i]});
+            colH[size_t(c)] = y + h[i];
+        }
+        return *std::max_element(colH.begin(), colH.end());
+    };
+    auto inOrder = [&](const std::vector<int>& col) {
+        for (size_t i = 1; i < n; i++)
+            if (run[i] > 0 && col[i] < col[i - 1]) return false;
+        return true;
+    };
+    std::vector<int> best(n, 0);
+    {
+        std::vector<int> colH(size_t(cols), 0);
+        for (size_t i = 0; i < n; i++) {
+            int c = int(std::min_element(colH.begin(), colH.end()) - colH.begin());
+            if (run[i] > 0) c = std::max(c, best[i - 1]);
+            best[i] = c;
+            colH[size_t(c)] += (colH[size_t(c)] ? kGap : 0) + h[i];
+        }
+    }
+    int bestH = pack(best, nullptr);
+    if (cols == 2 && n >= 2 && n <= 16) {
+        std::vector<int> col(n);
+        for (uint32_t m = 0; m < (1u << n); m++) {
+            if ((m & 3u) != 2u) continue;   // the first box on the left, the second on the right
+            for (size_t i = 0; i < n; i++) col[i] = int(m >> i & 1u);
+            if (!inOrder(col)) continue;
+            const int ht = pack(col, nullptr);
+            if (ht < bestH) bestH = ht, best = col;
+        }
+    }
+    std::vector<Placed> out;
+    height = n ? pack(best, &out) : 0;
     return out;
 }
 
