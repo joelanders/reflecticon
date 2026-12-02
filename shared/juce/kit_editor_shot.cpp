@@ -5,6 +5,7 @@
 // apart, with audio running, then lets 1.5 s pass and adopts what the panel set. `wait=3` plays 3 s more first; `bpm=120` plays as
 // a host at that tempo (for the Sync menus, e.g. delayASync=6). `preset=3` applies the machine's third preset
 // (1-based, after the other settings) and lists them all. `page=1` shows the editor's second page.
+// Before the shot it adopts what the unit holds, as the plugin's timer does, so sliders show it.
 #include "kit_processor.hpp"
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -101,6 +102,10 @@ int main(int argc, char** argv) {
         proc->host().sync();
         run(0.1);
     }
+    proc->host().refresh_panel();
+    proc->adoptPanelSettings();   // as the plugin's timer does: the sliders follow what the unit holds
+    proc->host().sync();
+    run(0.1);
     proc->host().refresh_panel();
     proc->host().refresh_readouts();
     std::unique_ptr<juce::AudioProcessorEditor> ed(proc->createEditor());

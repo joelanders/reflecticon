@@ -68,7 +68,8 @@ too, with the core settled first, so the editor shows them before audio runs.
 Editor. The plugin's editor shows only the settings the running algorithm takes (`Info::hide_unused`:
 a setting with a blank readout is hidden, and the layout redraws when a load changes the algorithm),
 one engine at a time behind Engine A / Engine B buttons (`Info::pages`, by the "A: " and "B: "
-group prefixes). All 260 stay host parameters.
+group prefixes). All 260 stay host parameters. With no flash image loaded only the memories and
+In / Out show, above the ROM button.
 
 Skipping. Most of the ARM's steps go to loops that wait: the firmware's scheduler finding no task
 ready, and waits on the DSP flag. `vv_system.cpp` (`run_until`) finds such a loop while running,

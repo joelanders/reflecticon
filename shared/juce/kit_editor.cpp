@@ -203,7 +203,7 @@ void Editor::showRows() {
         r->control()->setVisible(show);
         if (r->sync) r->sync->setVisible(show && !proc_.hardwareMode());
     }
-    for (auto& b : pageButtons_) b->setVisible(!proc_.hardwareMode());
+    for (auto& b : pageButtons_) b->setVisible(!proc_.hardwareMode() && pagesShown());
 }
 
 void Editor::setPage(int page) {
@@ -224,7 +224,7 @@ void Editor::layoutSize() {
     } else {
         const int g = int(groups_.size());
         nativeW_ = g ? 2 * kPad + columns() * kBoxW + (columns() - 1) * kGap : kW;
-        nativeH_ = kPad + 30 + 12 + (pageButtons_.empty() ? 0 : kPagesH + 12) + easyHeight() + 12 + 28 + 8 + 20 + kPad;
+        nativeH_ = kPad + 30 + 12 + (pagesShown() ? kPagesH + 12 : 0) + easyHeight() + 12 + 28 + 8 + 20 + kPad;
     }
     const float scale = std::clamp(proc_.editorScale, 0.5f, 3.0f);
     setResizeLimits(nativeW_ / 2, nativeH_ / 2, nativeW_ * 3, nativeH_ * 3);
@@ -270,7 +270,7 @@ std::vector<Editor::Placed> Editor::stacked(int& height) const {
 // Boxes two to a row (each row as tall as its tallest box; with Info::hide_unused stacked per
 // column instead), then the shared controls in as many columns.
 int Editor::easyHeight() const {
-    if (groups_.empty()) return int(rows_.size()) * kRowH;
+    if (groups_.empty()) return int(std::count_if(rows_.begin(), rows_.end(), [this](auto& r) { return rowShown(*r); })) * kRowH;
     int shared = 0;
     auto n = groupCounts(shared);
     if (proc_.info().hide_unused) {
@@ -348,7 +348,7 @@ void Editor::layoutNative() {
         return;
     }
     b.removeFromTop(12);
-    if (!pageButtons_.empty()) {
+    if (pagesShown()) {
         auto bar = b.removeFromTop(kPagesH);
         for (auto& pb : pageButtons_) {
             pb->setBounds(bar.removeFromLeft(kPageW));
@@ -367,7 +367,8 @@ void Editor::layoutNative() {
     };
     boxes_.clear();
     if (groups_.empty()) {
-        for (auto& r : rows_) place(*r, b.removeFromTop(kRowH), kNameW);
+        for (auto& r : rows_)
+            if (rowShown(*r)) place(*r, b.removeFromTop(kRowH), kNameW);
     } else {
         const int cols = std::max(1, columns());
         auto rows = b.removeFromTop(easyHeight());
@@ -456,8 +457,21 @@ void Editor::timerCallback() {
         row.readout.setText(used ? text : juce::String(juce::CharPointer_UTF8("\xe2\x80\x94")), juce::dontSendNotification);
         row.name.setAlpha(used ? 1.0f : 0.4f);
         row.control()->setAlpha(used && sc == 0 ? 1.0f : 0.4f);   // the tempo sets it
-        const bool hide = info.hide_unused && have && !used;
+        // with no machine nothing says what is used: the paged boxes (one engine's, one
+        // algorithm's...) go, the rest stays, so the window is the ROM button and a few controls
+        const bool paged = row.group >= 0 && row.group < int(groupPage_.size()) && groupPage_[size_t(row.group)] >= 0;
+        const bool hide = info.hide_unused && (have ? !used : paged);
         if (hide != row.hidden) row.hidden = hide, relayout = true;
+    }
+    if (have != haveShown_) haveShown_ = have, relayout = true;   // the page buttons come and go with it
+    // a state restored while open (the host's undo, a preset) can change the page or the mode
+    if (!pageButtons_.empty() && !pageButtons_[size_t(std::clamp(proc_.editorPage, 0, int(pageButtons_.size()) - 1))]->getToggleState()) {
+        setPage(proc_.editorPage);
+        relayout = false;
+    }
+    if (panelView_ && panelView_->isVisible() != proc_.hardwareMode()) {
+        setMode(proc_.hardwareMode());
+        relayout = false;
     }
     if (relayout) {
         showRows();

@@ -51,7 +51,9 @@ Optional parts of `kit::Machine`, each with what goes wrong if it is left out:
 - `Info::hide_unused` and `Info::pages`: for a machine with far more parameters than any one
   setting uses. With `hide_unused` the editor hides a parameter whose readout is blank (instead of
   dimming it) and packs the groups into columns; `pages` puts groups whose title starts with a
-  page's prefix behind that page's button, with the prefix left off. Left out, every parameter shows.
+  page's prefix behind that page's button, with the prefix left off. With no machine running
+  (no ROMs yet) nothing says what is used, so `hide_unused` hides the paged groups and the page
+  buttons. Left out, every parameter shows.
 - `adopt_through_params()`: return true if panel keys only ask for a setting and the machine takes
   it in `set_params()` (use `kit::PanelSettings` in `core/panel.hpp` for those). A machine whose
   firmware takes the keys itself leaves it false. Wrong either way and a key changes the host's

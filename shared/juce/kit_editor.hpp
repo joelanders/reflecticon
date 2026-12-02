@@ -44,6 +44,7 @@ private:
     bool rowShown(const Row& r) const;
     void showRows();                                   // components' visibility from mode, page, hidden
     void setPage(int page);
+    bool pagesShown() const { return !pageButtons_.empty() && haveShown_; }   // Info::pages, once a machine runs
 
     struct Row {
         juce::Label name, readout;
@@ -88,6 +89,7 @@ private:
     std::vector<std::unique_ptr<juce::TextButton>> pageButtons_;
     int nativeW_ = 0, nativeH_ = 0;   // the layout's own size; the window shows it scaled
     uint64_t seenUpdates_ = ~0ull;
+    bool haveShown_ = false;   // a machine was running at the last timer tick
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Editor)
 };
