@@ -31,7 +31,11 @@ private:
     void layoutSize();
     void layoutNative();
     int easyHeight() const;   // the rows' part of the easy layout
-    int columns() const;   // box columns: two when two boxes or a wide one are shown
+    // Box columns: two when two boxes or a wide one are shown; with Info::hide_unused and no wide
+    // box, three narrower ones where two would make the window taller than kMaxEditorH (kit_editor.cpp)
+    int columns() const;
+    int boxW() const;
+    int chromeH() const;   // the window's height outside the rows (title, page buttons, presets, status)
     std::vector<int> groupCounts(int& shared) const;   // rows shown, per group
     std::vector<int> shownGroups() const;              // the groups with rows shown, in order
     std::vector<Row*> boxRows(int g) const;            // a box's rows shown, in order
@@ -46,7 +50,7 @@ private:
     struct Placed {
         int group, col, y, h;
     };
-    std::vector<Placed> stacked(int& height) const;
+    std::vector<Placed> stacked(int& height, int cols = 0) const;   // cols 0: columns()
     std::vector<std::vector<int>> gridRows() const;    // without hide_unused: boxes two to a row, a wide one alone
     bool groupOnPage(int g) const;
     bool pageHasRows(int page) const;                  // Info::hide_unused: a row of the page's own boxes is shown

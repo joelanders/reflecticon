@@ -35,6 +35,8 @@ struct Param {
     bool tempo_sync = false;            // a time (ms) or rate (Hz) the host tempo may set (tempo_sync())
     bool soft = false;                  // a slot the machine's setting gives its meaning (soft()): named by
                                         // Readouts::label
+    bool hidden = false;                // a host parameter the editor never shows (one that does nothing on this computer)
+    bool no_default = false;            // no value is a fitting default (a setting whose meaning is the loaded program's): double-click does not reset it
     bool listed = false;                // Int: its values are names the machine gives (Readouts::choices), such
                                         // as programs by name: a list, left out while there are none to show
 };
@@ -159,6 +161,12 @@ public:
     //   true   the panel only asks for them: the machine takes a setting when it comes back
     //          through set_params(), so the host calls set_params() once it has adopted them.
     virtual bool adopt_through_params() const { return false; }
+    // With adopt_through_params() false: the host has written PanelState::adopt into its parameters
+    // (`values`, all of them, in table order) and will not send them through set_params(). A machine
+    // that compares set_params() with what the host last sent, to tell the host's own moves, takes
+    // these as what the host last sent, or it would hear the adopted values as edits the next time
+    // set_params() comes (a memory chosen after it would load with the old one's settings).
+    virtual void adopted(const std::vector<float>& /*values*/) {}
 
     // ---- audio thread ----
     // in: Info::inputs channel pointers (the host's channels mixed down when inputs = 1).

@@ -7,11 +7,13 @@
 // (1-based, after the other settings) and lists them all. `page=1` shows the editor's second page.
 // Before the shot it adopts what the unit holds, as the plugin's timer does, so sliders show it.
 //
-// <target>_editor_shot fit[=1512x900] [sweep=PARAM:FROM:TO] [wait=1] [param=value ...]: no shot; instead
-// every page with a button (Info::pages) and the hardware view, at scale 1, must fit WxH points; `fit`
-// alone is 1512x900 (a 14" MacBook Pro's 1512 x 982 screen less its menu bar, Dock and a title bar). With
-// `sweep` it steps PARAM through FROM..TO, `wait` seconds of audio and an adopt after each value, and
-// measures each. Prints every size; exit 1 if any is larger. With no ROMs found (an empty
+// <target>_editor_shot fit[=1512x900] [presets[=N]] [sweep=PARAM:FROM:TO] [wait=1] [param=value ...]: no
+// shot; instead every page with a button (Info::pages) and the hardware view, at scale 1, must fit WxH
+// points; `fit` alone is 1512x900 (a 14" MacBook Pro's 1512 x 982 screen less its menu bar, Dock and a
+// title bar; kit_editor.cpp, kMaxEditorH). It measures the editor as set; with `presets` each factory
+// preset in turn as well (`presets=5`: every 5th), 2 s of audio after each; with `sweep` it steps PARAM
+// through FROM..TO, 1 s of audio after each value (`wait` sets either time); an adopt before each
+// measurement. Prints every size; exit 1 if any is larger. With no ROMs found (an empty
 // CFFIXED_USER_HOME, say) it measures the editor a new user first sees.
 #include "kit_processor.hpp"
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -37,6 +39,7 @@ int main(int argc, char** argv) {
     double wait = 0;   // `wait=3`: seconds more of audio before the snapshot
     int preset = 0;    // `preset=3`: 1-based
     int fitW = 0, fitH = 0;   // `fit=1512x900`
+    int presetStep = 0;       // `presets` / `presets=5`: with `fit`, every n-th factory preset as well
     juce::String sweepId;     // `sweep=config:0:51`
     int sweepFrom = 0, sweepTo = -1;
     bool waitGiven = false;
@@ -67,6 +70,10 @@ int main(int argc, char** argv) {
             juce::StringArray t;
             t.addTokens(a.fromFirstOccurrenceOf("=", false, false), ":", "");
             if (t.size() == 3) sweepId = t[0], sweepFrom = t[1].getIntValue(), sweepTo = t[2].getIntValue();
+            continue;
+        }
+        if (a == "presets" || a.startsWith("presets=")) {
+            presetStep = a == "presets" ? 1 : std::max(1, a.fromFirstOccurrenceOf("=", false, false).getIntValue());
             continue;
         }
         if (a.startsWith("preset=")) {
@@ -173,19 +180,29 @@ int main(int argc, char** argv) {
             proc->editorPage = 0;
         };
         if (!proc->host().has_machine()) std::printf("  (no machine running: %s)\n", proc->status().toRawUTF8());
-        if (!sp) measure("as set");
-        for (int v = sweepFrom; sp && v <= sweepTo; v++) {
-            sp->setValueNotifyingHost(sp->convertTo0to1(float(v)));
+        auto adopted = [&](double seconds) {   // audio, then what the unit holds, as the plugin's timer takes it
             proc->updateSynced();
             proc->host().sync();
-            run(settle);
+            run(seconds);
             proc->host().refresh_panel();
             proc->adoptPanelSettings();
             proc->host().sync();
             run(0.1);
             proc->host().refresh_panel();
             proc->host().refresh_readouts();
+        };
+        if (!sp) measure("as set");
+        for (int v = sweepFrom; sp && v <= sweepTo; v++) {
+            sp->setValueNotifyingHost(sp->convertTo0to1(float(v)));
+            adopted(settle);
             measure(sweepId + "=" + juce::String(v));
+        }
+        auto ps = proc->host().presets();
+        if (presetStep <= 0) ps.clear();
+        for (size_t i = 0; i < ps.size(); i += size_t(std::max(1, presetStep))) {
+            proc->applyPreset(ps[i]);
+            adopted(waitGiven ? wait : 2.0);
+            measure("preset " + juce::String(int(i) + 1) + " " + juce::String::fromUTF8(ps[i].name.c_str()));
         }
         std::printf("%s: %d views measured, the tallest %d pt (%s), the widest %d pt; limit %d x %d\n",
                     over ? "FAIL" : "fit ok", measured, tallest, tallestAt.toRawUTF8(), widest, fitW, fitH);

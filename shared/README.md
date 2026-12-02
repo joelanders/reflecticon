@@ -58,10 +58,19 @@ Optional parts of `kit::Machine`, each with what goes wrong if it is left out:
   page's prefix behind that page's button, with the prefix left off. With no machine running
   (no ROMs yet) nothing says what is used, so `hide_unused` hides the paged groups and the page
   buttons; a page whose groups are all hidden (a unit joined to another) loses its button, and the
-  first page with something on it shows instead. Left out, every parameter shows.
+  first page with something on it shows instead. Left out, every parameter shows. Where two columns
+  would make the window taller than 900 points (a 14-inch MacBook Pro's 982-point screen less the
+  menu bar and a plugin window's title bar), it uses three narrower ones, the first three groups
+  heading them, within 1512 points wide (not on a page with a wide group, below).
 - `Info::wide_groups`: groups drawn as wide as two columns, their rows running down the left half
   and then the right, for one long list that should read in order (an algorithm's parameters). A
   wide group goes under everything before it. Left out, a long list is one tall column.
+- A setting whose values are names is a list, never a slider: a mode or a type ("PEAK", "RMS1" ...
+  "RMS20", "HALLWY"), and a program, preset or configuration selector ("02 Versatile Hall").
+  `run_standard_checks` holds every machine to it with two checks: "word sliders" sets each slider
+  with a readout to six values across its range and fails where four or more readouts are words (no
+  digit, or letters then digits alone); "names" sets each to twelve, the soft slots in use among
+  them, and fails where the readouts are words or numbers carrying names.
 - `Readouts::choices`: per parameter, what the editor offers now, where the machine knows better
   than the fixed range: `names` (a name per value from the parameter's minimum) turns a slider into
   a list of them, and `top` cuts the slider to the values that do anything now. The host parameter
@@ -118,9 +127,10 @@ build/dp2/dp2_check_machine <folder with the 1.02 U28 and U27 EPROM images>
 
 The editor must fit the screen: every page and the hardware view at most 1512 x 900 points (a 14"
 MacBook Pro's screen less its menu bar, Dock and the window's title bar). `<target>_editor_shot fit`
-measures them, stepping a setting that changes the layout (`sweep=program:0:99`), and exits 1 if
-any is larger; under an empty `CFFIXED_USER_HOME` it measures the editor with no ROMs. A machine
-whose layout follows its program gives its sweeps at the top of `tests/check_machine.cpp`.
+measures them as set, on each factory preset as well with `presets` (`presets=5`: every 5th), and on
+each value of a setting that changes the layout with `sweep=program:0:99`; it exits 1 if any is
+larger. Under an empty `CFFIXED_USER_HOME` it measures the editor with no ROMs. A machine whose
+layout follows its program gives its sweeps at the top of `tests/check_machine.cpp`.
 
 ## Checks on a pull request
 

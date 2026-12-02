@@ -11,6 +11,10 @@ constexpr int kBoxW = 520, kGap = 16, kBoxHead = 28, kBoxFoot = 8, kBoxNameW = 1
 constexpr int kSoftNameW = 170;   // the name column of a box with soft rows: the machine's names are longer
 constexpr float kPanelPxPerMm = 2.4f;   // the hardware panel's scale (a 19" face is ~1160 px)
 constexpr int kPagesH = 30, kPageW = 120;   // the page buttons (Info::pages)
+// The tallest an easy-controls window may be, in points: a 14-inch MacBook Pro's screen (1512 x
+// 982) shows 947 below the menu bar, and a plugin window's title bar takes about 28 of that; 900
+// leaves the rest for the Dock's edge. Three columns of kBoxW3 fit its 1512 width.
+constexpr int kMaxEditorH = 900, kBoxW3 = 482;
 }  // namespace
 
 Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
@@ -81,6 +85,7 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
         } else {
             r->slider = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::NoTextBox);
             r->sa = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(proc_.params, prm.id, *r->slider);
+            if (prm.no_default) r->slider->setDoubleClickReturnValue(false, 0.0);   // after the attachment, which sets it
             r->fullRange = r->slider->getNormalisableRange();
             r->named = std::make_unique<juce::ComboBox>();
             r->named->setTooltip(prm.help);
@@ -221,13 +226,6 @@ bool Editor::pageHasRows(int page) const {
     return false;
 }
 
-int Editor::columns() const {
-    const auto gs = shownGroups();
-    for (int g : gs)
-        if (isWide(g)) return 2;
-    return std::min(2, int(gs.size()));
-}
-
 bool Editor::rowShown(const Row& r) const {
     if (proc_.hardwareMode()) return &r == mixRow();   // the kit's Mix is not on any panel: it stays
     return !r.hidden && groupOnPage(r.group);
@@ -264,8 +262,8 @@ void Editor::layoutSize() {
         nativeH_ = kPad + 30 + 8 + h + 12 + 28 + 8 + 20 + kPad;
     } else {
         const int g = int(groups_.size());
-        nativeW_ = g ? 2 * kPad + columns() * kBoxW + (columns() - 1) * kGap : kW;
-        nativeH_ = kPad + 30 + 12 + (pagesShown() ? kPagesH + 12 : 0) + easyHeight() + 12 + 28 + 8 + 20 + kPad;
+        nativeW_ = g ? 2 * kPad + columns() * boxW() + (columns() - 1) * kGap : kW;
+        nativeH_ = chromeH() + easyHeight();
     }
     const float scale = std::clamp(proc_.editorScale, 0.5f, 3.0f);
     setResizeLimits(nativeW_ / 2, nativeH_ / 2, nativeW_ * 3, nativeH_ * 3);
@@ -273,6 +271,27 @@ void Editor::layoutSize() {
     setSize(int(std::lround(nativeW_ * scale)), int(std::lround(nativeH_ * scale)));
     resized();
 }
+
+int Editor::chromeH() const { return kPad + 30 + 12 + (pagesShown() ? kPagesH + 12 : 0) + 12 + 28 + 8 + 20 + kPad; }
+
+int Editor::columns() const {
+    const auto gs = shownGroups();
+    for (int g : gs)
+        if (isWide(g)) return 2;   // a wide box takes two columns: no third
+    const int n = int(gs.size()), two = std::min(2, n);
+    if (!proc_.info().hide_unused || n < 3) return two;
+    int shared = 0;
+    groupCounts(shared);
+    auto tall = [&](int cols) {
+        int h = 0;
+        stacked(h, cols);
+        if (shared) h += 12 + (shared + cols - 1) / cols * kRowH;
+        return chromeH() + h;
+    };
+    return tall(2) > kMaxEditorH ? 3 : 2;
+}
+
+int Editor::boxW() const { return columns() == 3 ? kBoxW3 : kBoxW; }
 
 std::vector<int> Editor::groupCounts(int& shared) const {
     std::vector<int> n(groups_.size(), 0);
@@ -296,10 +315,10 @@ std::vector<int> Editor::shownGroups() const {
 // shorter, the first two boxes heading the two columns. Boxes whose titles differ only in a
 // trailing number ("Delay 1", "Delay 2") keep reading order: a later one never in a column left
 // of an earlier one.
-std::vector<Editor::Placed> Editor::stacked(int& height) const {
+std::vector<Editor::Placed> Editor::stacked(int& height, int cols) const {
     const auto gs = shownGroups();
     const size_t n = gs.size();
-    const int cols = std::max(1, columns());
+    if (cols <= 0) cols = std::max(1, columns());
     std::vector<int> h(n), run(n, -1);
     std::vector<char> wide(n);
     auto stem = [this](int g) {
@@ -361,6 +380,18 @@ std::vector<Editor::Placed> Editor::stacked(int& height) const {
         for (uint32_t m = 0; m < (1u << n); m++) {
             if ((m & 3u) != 2u) continue;   // the first box on the left, the second on the right
             for (size_t i = 0; i < n; i++) col[i] = int(m >> i & 1u);
+            if (!inOrder(col)) continue;
+            const int ht = pack(col, nullptr);
+            if (ht < bestH) bestH = ht, best = col;
+        }
+    }
+    if (cols == 3 && n >= 3 && n <= 11) {   // the first three boxes heading the three columns
+        std::vector<int> col(n);
+        uint32_t all = 1;
+        for (size_t i = 3; i < n; i++) all *= 3;
+        for (uint32_t m = 0; m < all; m++) {
+            col[0] = 0, col[1] = 1, col[2] = 2;
+            for (size_t i = 3, r = m; i < n; i++, r /= 3) col[i] = int(r % 3);
             if (!inOrder(col)) continue;
             const int ht = pack(col, nullptr);
             if (ht < bestH) bestH = ht, best = col;
@@ -437,6 +468,7 @@ int Editor::easyHeight() const {
         if (shared) h += 12 + (shared + cols - 1) / cols * kRowH;
         return h;
     }
+
     const int cols = std::max(1, columns());
     int h = 0;
     for (auto& gr : gridRows()) {
@@ -544,6 +576,7 @@ void Editor::layoutNative() {
         std::vector<Row*> shared;
         for (auto& r : rows_)
             if (r->group < 0 && rowShown(*r)) shared.push_back(r.get());
+        const int bw = boxW();   // narrower in three columns
         auto fill = [&](juce::Rectangle<int> box, int g) {
             boxes_.push_back({box, g});
             bool soft = false;   // the machine names this box's rows (Param::soft): a wider name column
@@ -560,13 +593,13 @@ void Editor::layoutNative() {
             };
             // a wide box: down its left half, then its right, each half lined up with a column's boxes
             const size_t split = isWide(g) ? wideSplit(g) : members.size();
-            column(box.withWidth(kBoxW).reduced(kBoxInset, 0), 0, split);
-            if (split < members.size()) column(box.withTrimmedLeft(kBoxW + kGap).reduced(kBoxInset, 0), split, members.size());
+            column(box.withWidth(bw).reduced(kBoxInset, 0), 0, split);
+            if (split < members.size()) column(box.withTrimmedLeft(bw + kGap).reduced(kBoxInset, 0), split, members.size());
         };
         if (proc_.info().hide_unused) {
             int h = 0;
             for (auto& p : stacked(h))
-                fill({rows.getX() + std::max(0, p.col) * (kBoxW + kGap), rows.getY() + p.y, p.col < 0 ? 2 * kBoxW + kGap : kBoxW, p.h},
+                fill({rows.getX() + std::max(0, p.col) * (bw + kGap), rows.getY() + p.y, p.col < 0 ? 2 * bw + kGap : bw, p.h},
                      p.group);
             rows.removeFromTop(h);
         }
@@ -578,7 +611,7 @@ void Editor::layoutNative() {
             first = false;
             auto area = rows.removeFromTop(kBoxHead + most + kBoxFoot);
             for (int g : gr) {
-                auto box = area.removeFromLeft(isWide(g) ? 2 * kBoxW + kGap : kBoxW);
+                auto box = area.removeFromLeft(isWide(g) ? 2 * bw + kGap : bw);
                 area.removeFromLeft(kGap);
                 fill(box, g);
             }
@@ -587,7 +620,7 @@ void Editor::layoutNative() {
             rows.removeFromTop(12);
             const int per = (int(shared.size()) + cols - 1) / cols;
             for (int k = 0; k < cols; k++) {
-                auto col = rows.removeFromLeft(kBoxW).reduced(kBoxInset, 0);
+                auto col = rows.removeFromLeft(boxW()).reduced(kBoxInset, 0);
                 rows.removeFromLeft(kGap);
                 for (int j = k * per; j < std::min(int(shared.size()), (k + 1) * per); j++)
                     place(*shared[size_t(j)], col.removeFromTop(kRowH), kNameW);
@@ -695,7 +728,8 @@ void Editor::timerCallback() {
         // Param::listed: a list or nothing, never its bare number (no machine, or no names from it)
         const bool bare = i < info.params.size() && info.params[i].listed &&
                           !(have && r.choices && i < r.choices->size() && !(*r.choices)[i].names.empty());
-        const bool hide = (info.hide_unused && (have ? !used || unnamed : paged || row.soft)) || bare;
+        const bool hide = (i < info.params.size() && info.params[i].hidden) ||
+                          (info.hide_unused && (have ? !used || unnamed : paged || row.soft)) || bare;
         if (hide != row.hidden) row.hidden = hide, relayout = true;
     }
     if (have != haveShown_) haveShown_ = have, relayout = true;   // the page buttons come and go with it

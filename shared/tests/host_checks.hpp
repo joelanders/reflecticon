@@ -226,6 +226,7 @@ inline int run_host_checks(const kit::MachineType& t, const kit::RomSet& roms, i
 struct Setting {
     std::string name;
     std::vector<float> values;   // plain values for the first values.size() params
+    std::string state = "";      // the machine state to boot with (Machine::state), for settings the parameters do not carry at boot
 };
 // The tail the plugin reports to the host (Machine::tail_seconds, else Info::tail_seconds) covers
 // the ring: on the defaults, every factory preset and `extra`, one second of noise then silence,
@@ -260,7 +261,7 @@ inline int run_tail_check(const kit::MachineType& t, const kit::RomSet& roms, st
         kit::Host h(t, p.ptrs());
         std::string err;
         h.prepare(48000, 512);
-        h.install(t.boot(roms, "", &err));
+        h.install(t.boot(roms, c.state, &err));
         const int n = 512, nin = t.info.inputs;
         const size_t len = size_t(n);
         std::vector<float> in(len, 0.0f), ol(len), orr(len);
@@ -427,6 +428,67 @@ inline bool adopt(kit::Host& h, Params& p) {
     });
     return true;
 }
+// ---- word-valued sliders ----
+// A setting whose values are names (a mode, a type, "PEAK", "RMS1" ... "RMS20": a name with a digit
+// in it is still a name) is a list in the editor, not a slider. On the machine's first settings,
+// each Int or Float parameter that has a readout and is not offered as a list (Param::Choice, or
+// Readouts::choices names) is set to six values across its range (to Readouts::choices top where
+// given), `settle` seconds of audio each; it fails where four or more of the readouts are words.
+// A word: a readout with no digit in it ("PEAK", "THEAT."), or letters and then digits alone
+// ("RMS20", "A1"); a number with words around it ("low cut 482 Hz", "off (1.000)", "x0.57") is not.
+inline bool readout_is_word(const std::string& r) {
+    const size_t a = r.find_first_not_of(' '), z = r.find_last_not_of(' ');
+    if (a == std::string::npos) return false;
+    const std::string w = r.substr(a, z - a + 1);
+    if (w.find_first_of("0123456789") == std::string::npos) return w != "\u2026" && w != "-" && w != "--";
+    size_t i = 0;
+    while (i < w.size() && std::isalpha((unsigned char)w[i])) i++;
+    if (i == 0) return false;
+    while (i < w.size() && std::isdigit((unsigned char)w[i])) i++;
+    return i == w.size();
+}
+inline int run_word_slider_check(const kit::MachineType& t, const kit::RomSet& roms, double settle = 0.3) {
+    Params p(t.info);
+    kit::Host* hp = nullptr;
+    render(t, roms, p, 48000, 0.3, [](int) { return 256; }, &hp);
+    std::unique_ptr<kit::Host> h(hp);
+    run_audio(*h, 1.0);
+    const auto r0 = h->readouts();
+    std::string bad;
+    int tried = 0;
+    for (size_t i = 0; i < t.info.params.size() && i < r0.param.size(); i++) {
+        const auto& prm = t.info.params[i];
+        if ((prm.kind != kit::Param::Int && prm.kind != kit::Param::Float) || prm.hidden || r0.param[i].empty()) continue;
+        float top = prm.max;
+        if (r0.choices && i < r0.choices->size()) {
+            const auto& c = (*r0.choices)[i];
+            if (!c.names.empty()) continue;   // offered as a list
+            if (c.top >= 0) top = float(c.top);
+        }
+        const float was = p.v[i].load();
+        int words = 0;
+        std::string seen;
+        for (int k = 0; k < 6; k++) {
+            float v = prm.min + (top - prm.min) * float(k) / 5.0f;
+            if (prm.kind == kit::Param::Int) v = std::round(v);
+            p.v[i].store(v);
+            h->sync();
+            run_audio(*h, settle);
+            const std::string r = h->readouts().param[i];
+            words += readout_is_word(r);
+            if (k == 0 || k == 5) seen += (k ? " .. \"" : "\"") + r + "\"";
+        }
+        p.v[i].store(was);
+        h->sync();
+        run_audio(*h, settle);
+        tried++;
+        if (words >= 4) bad += " " + prm.id + " (" + seen + ")";
+    }
+    std::printf("  %s no slider whose values are words: %d sliders with a readout tried at six values each%s\n", bad.empty() ? "ok  " : "FAIL",
+                tried, bad.empty() ? "" : (", words on:" + bad).c_str());
+    return bad.empty() ? 0 : 1;
+}
+
 // A panel key that sets a parameter must reach the machine, not only the host's parameter: press
 // `keys` (one key, or a sequence such as PROGRAM 5 #), run `settle` seconds of audio, adopt as the
 // plugin does, and the parameter's value and its readout have both changed. (A machine that takes
@@ -551,7 +613,8 @@ inline int run_panel_layout_checks(const kit::MachineType& t, const kit::RomSet&
 // In `dry` settings (plain values for the first params) the output is the input, delayed only by
 // the latency the host is told (Machine::latency): an impulse must come out there, at each rate,
 // or the host's delay compensation puts the machine out of time with the other tracks.
-inline int run_latency_check(const kit::MachineType& t, const kit::RomSet& roms, const std::vector<float>& dry) {
+inline int run_latency_check(const kit::MachineType& t, const kit::RomSet& roms, const std::vector<float>& dry,
+                             const std::string& state = "") {
     int fails = 0;
     for (int rate : {44100, 48000, 96000}) {
         Params p(t.info);
@@ -559,7 +622,7 @@ inline int run_latency_check(const kit::MachineType& t, const kit::RomSet& roms,
         kit::Host host(t, p.ptrs());
         std::string err;
         host.prepare(rate, 512);
-        host.install(t.boot(roms, "", &err));
+        host.install(t.boot(roms, state, &err));
         const int total = rate / 2, at = rate / 10;
         const size_t len = size_t(total);
         std::vector<float> in(len, 0.0f), l(len, 0.0f), r(len, 0.0f);
@@ -848,8 +911,9 @@ struct Spec {
     std::optional<Override> panel_override;
     // "latency": settings in which the output is the input, delayed only by the latency.
     std::optional<std::vector<float>> dry;
-    // Checks not run, by name ("host", "tail", "session start", "latency", "soft", "names", "panel
-    // layout", "panel key", "panel override"), each with the reason, which is printed.
+    std::string dry_state;   // and the machine state booted with them (Machine::state), for settings the parameters do not carry at boot
+    // Checks not run, by name ("host", "tail", "session start", "word sliders", "latency", "soft",
+    // "names", "panel layout", "panel key", "panel override"), each with the reason, which is printed.
     std::map<std::string, std::string> skip;
 };
 
@@ -901,9 +965,10 @@ inline int run_standard_checks(const kit::MachineType& t, const kit::RomSet& rom
         if (prm < 0) missing("session start", "setting to open with");
         else fails += run_session_start_check(t, roms, prm, val);
     }
+    if (section("word sliders", "settings whose values are words are lists")) fails += run_word_slider_check(t, roms);
     if (section("latency", "the latency the host is told")) {
         if (!s.dry) missing("latency", "dry setting");
-        else fails += run_latency_check(t, roms, *s.dry);
+        else fails += run_latency_check(t, roms, *s.dry, s.dry_state);
     }
     if (section("soft", "soft parameters are named")) fails += run_soft_check(t, roms, std::max(1.0, s.settle_seconds));
     if (section("names", "settings whose values are names are lists")) fails += run_names_check(t, roms, std::max(0.05, s.settle_seconds));

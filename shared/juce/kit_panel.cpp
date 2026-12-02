@@ -355,8 +355,15 @@ public:
             v_.press(e_.id + 2, false);
         }
     }
+    // A wheel's notch is one detent, as a detented knob's click; a trackpad's smooth scroll turns by
+    // the pixels it reports (JUCE gives them as deltaY 0.5/256 each on macOS) at the drag's rate.
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& w) override {
-        wheel_ += (w.isReversed ? -w.deltaY : w.deltaY) * 12.0f;
+        const float d = w.isReversed ? -w.deltaY : w.deltaY;
+        if (!w.isSmooth) {
+            if (d != 0.0f) turn(d > 0 ? 1 : -1);
+            return;
+        }
+        wheel_ += d * (256.0f / 0.5f) / kPxPerDetent;
         const int n = int(wheel_);
         wheel_ -= float(n);
         turn(n);
