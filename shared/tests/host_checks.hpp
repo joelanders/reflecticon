@@ -882,6 +882,9 @@ struct Spec {
     int change_param = -1;
     float change_to = 0;
     double settle_seconds = 0;
+    // Audio run after each step of "names"; < 0 = settle_seconds. For a machine whose settle_seconds
+    // is a program load's while a single setting lands sooner (its selectors are lists, not stepped).
+    double names_settle = -1;
     // The setting a session opens with ("session start"); -1 = change_param, change_to.
     int session_param = -1;
     float session_value = 0;
@@ -971,7 +974,7 @@ inline int run_standard_checks(const kit::MachineType& t, const kit::RomSet& rom
         else fails += run_latency_check(t, roms, *s.dry, s.dry_state);
     }
     if (section("soft", "soft parameters are named")) fails += run_soft_check(t, roms, std::max(1.0, s.settle_seconds));
-    if (section("names", "settings whose values are names are lists")) fails += run_names_check(t, roms, std::max(0.05, s.settle_seconds));
+    if (section("names", "settings whose values are names are lists")) fails += run_names_check(t, roms, std::max(0.05, s.names_settle >= 0 ? s.names_settle : s.settle_seconds));
     if (section("panel layout", "the hardware panel's layout")) {
         if (!has_panel) std::printf("  --   no hardware panel\n");
         else fails += run_panel_layout_checks(t, roms);
