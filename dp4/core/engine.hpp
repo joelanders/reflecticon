@@ -580,7 +580,7 @@ private:
         // on unit 4, the configuration; the OS applies it at once, to a unit bypassed now as well
         for (int u = 0; u < 4; u++) {
             if (wants_.mode_serial[u] == mode_done_[u]) continue;
-            if (!(units_ >> u & 1) || wants_.mode_field[u] < 0 || m_->peek(uint16_t(0x497E + u)) == wants_.mode[u]) {
+            if (!own(u) || wants_.mode_field[u] < 0 || m_->peek(uint16_t(0x497E + u)) == wants_.mode[u]) {
                 mode_done_[u] = wants_.mode_serial[u];
                 continue;
             }
@@ -593,7 +593,7 @@ private:
         }
         for (int u = 0; u < 4; u++) {
             if (wants_.bypass_serial[u] == bypass_done_[u]) continue;
-            if (!(units_ >> u & 1) || bypassed(u) == (wants_.bypass[u] != 0)) {
+            if (!own(u) || bypassed(u) == (wants_.bypass[u] != 0)) {
                 bypass_done_[u] = wants_.bypass_serial[u];
                 presses_ = 0;
                 continue;
@@ -607,7 +607,7 @@ private:
         for (int u = 0; u < 4; u++)
             for (int k = 0; k < kSlots; k++) {
                 if (wants_.serial[u][k] == done_serial_[u][k]) continue;
-                if (!(units_ >> u & 1)) {
+                if (!own(u)) {
                     done_serial_[u][k] = wants_.serial[u][k];
                     continue;
                 }
@@ -619,6 +619,17 @@ private:
                 ed_ = Ed::Param;
                 return;
             }
+    }
+    // Unit u runs an algorithm of its own, with edit pages: its struct names fields (+$0B the last field number, the
+    // field list at +$09). Not so for a unit ganged into the unit before it by a multi-unit algorithm: the OS gives
+    // it that algorithm's second part, which has no fields (3.3 sec DDL 2U on C and D: 43 on C, 44 with no fields
+    // on D), and its unit key in EDIT shows the first unit's pages [V: round-12 probe and the OS's EDIT pages]. The
+    // parameters, bypass and bypass mode of every unit that runs its own algorithm are sent, whether or not it
+    // takes a preset of its own (units_of).
+    bool own(int u) const {
+        const uint16_t s = uint16_t(0x510d + u * 0x3c);
+        const int last = m_->peek(uint16_t(s + 0x0b));   // as PageReader::unit: ok and at least one field
+        return word(uint16_t(s + 0x09)) >= 0x8000 && last > 0 && last < 64;
     }
     // SysEx reception on ($49BD, set at a cold start; the SYSTEM pages can turn it off) [V $BBE0]
     bool sysex_on() {

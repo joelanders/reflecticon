@@ -48,7 +48,7 @@ change of the flag to a unit that is bypassed already.
 
 **The panel's settings and the host (round 11).** In hardware mode a key stops the driver. Once the keys have
 been quiet for `kQuiet`, if the OS loaded something since them, the engine publishes what the OS holds
-(`Engine::adopt_panel`): the configuration (`$51FF`) and, per separate unit, the program its struct names
+(`Engine::adopt_panel`): the configuration (`$51FF`) and, per unit that takes a preset of its own, the program its struct names
 (`+$02`, `+$03` above). The machine offers them to the host as Configuration and Preset A-D
 (`PanelState::adopt`), so the host's target becomes what the OS holds and nothing is loaded over it, and
 `battery()`'s trailer names it, so a saved session restores it: the battery RAM brings the unit back running
@@ -129,6 +129,42 @@ no source can move and a routing does nothing. The slots therefore stop at the l
 catalog and checks every loadable algorithm). A few fields before them also pick a controller (3.3 sec DDL's
 DelaySet, Tempo Delay's "FtSw 1 Tapping"); they stay, and do nothing for the same reason.
 
+**Which units have a page (round 12).** A unit gets its page, its bypass and bypass mode rows and its slots
+whenever it runs an algorithm of its own, whether or not it takes a preset of its own. The Preset row and its
+list appear only on a unit that takes a preset (`units_of`, from the arrangement, `$920F`). The test is the OS's
+unit struct: a unit running its own algorithm has a field list (`+$09`) and a last field number (`+$0B`) above
+0. A unit ganged into the unit before it by a multi-unit algorithm runs that algorithm's second part, which has
+no fields. In configuration 41 ("rev rev ddl\*ddl"), 3.3 sec DDL 2U runs as algorithm 43 on C and as 44, with
+no fields, on D.
+
+The OS's panel agrees. In EDIT, a unit key opens "X:<algorithm>" over "Mix=NN Volume=NN" for a unit with
+fields, and the earlier unit's page for a ganged one: D's key in configuration 41 shows "C:3.3 sec DDL 2U", and
+pressed again it bypasses C and D together. In configurations 14, 50 and 51, each unit's key bypasses that unit
+alone, B and D included, and the configuration's (b)ypass (k)ill field exists for all four units.
+
+So the engine sends parameters, bypass and bypass mode to every unit with fields (`Engine::own`), and the
+plugin shows those units (`own_units`, the same test on its RAM copy and on its predictions).
+
+Configuration 14, the default, showed the bug. B (Large Plate, Mix 99 Volume 70, Decay 5.04 s) and D (Large
+Room Rev, Decay 0.92 s) take no preset of their own, so they were hidden. A's Mix at 0 still gave B's plate,
+and C's Volume at 0 left D sounding.
+
+`check_machine` section 9 holds the plugin's units to the OS's EDIT pages on all 52 configurations and every 2U
+and 4U preset. Section 8 checks configuration 14's four units on their outputs.
+
+**What the host adopted is what it last sent (round 12).** The host writes adopted values (`PanelState::adopt`)
+into its parameters without a `set_params`, and tells the machine through the kit's `Machine::adopted`. The
+machine now takes those as the host's last values. Before, it kept the host's values from before the adopt: its
+defaults, right after boot. A move back to such a value then looked like no move, and nothing was sent; for
+example, unit A's Mix at 0 right after boot left the OS at 99. `check_machine` section 8 adopts, moves Mix A and
+Mix B back to their defaults, and the units take them.
+
+**The plugin's Mix (round 12).** Besides each unit's own Mix and Volume, the plugin has the kit's Mix
+(`Info::mix_group` "Configuration"), one wet/dry for the whole machine. Two or four units run in serial and
+parallel routings, so no one unit's Mix takes the sound from dry to wet: in a 2U chain the second unit follows
+the first, and each pair of outputs carries its own units. The kit's Mix defaults to 100 % wet (the unit as it
+is) and delays its dry by the latency the host is told, so the latency check covers its alignment.
+
 **The driver's timings (`core/engine.hpp`) are assumed, not derived from the OS.** Each guards one wait. All
 of them held on every load the checks and shots make: the 52 configurations, the 300 1U/2U/4U presets
 (round 10's editor sweep, 416 loads, none reported "did not take" or still loading) and `check_machine`.
@@ -166,7 +202,7 @@ probe `r11/midi/pcmap.cpp`):
   map is off and the table is the identity for 0-99. With unit A's map on and entry 33 set to 5, program change
   33 loaded preset 5.
 - The unit does what its settings say, and the plugin follows it (`Engine::check_records`). Once a load the
-  driver made has settled, the configuration (`$51FF`) and every separate unit's record (`+$02`, `+$03`) are
+  driver made has settled, the configuration (`$51FF`) and the record (`+$02`, `+$03`) of every unit that takes a preset are
   compared with what the driver asked for and holds. What differs is taken from the records and offered to the
   host through the same path as a preset chosen on the panel, with only the values that differ. The status
   names the cause: the slot's map on ("unit A's Program Change Map (SYSTEM pages) loaded 05 for 33"), the

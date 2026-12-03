@@ -48,6 +48,11 @@ to the board, and it is the same here:
   `spr_readback_low_ones` alone accounts for 40, 74, 77, 83 and 98 (the OS no longer writes those four registers
   again); in the other eight it and `delay_addr` both play a part.
 
+**The plugin's Mix (2026-12-03).** Besides each unit's own Mix entry, the plugin has the kit's Mix
+(`Info::mix_group` "In / Out"), one wet/dry for the whole machine: with the two units in series no one unit's
+Mix takes the sound from dry to wet. It defaults to 100 % wet (the unit as it is) and delays its dry by the
+latency the host is told, which section 6 of `tests/check_machine.cpp` checks.
+
 **Endless tails (`plugin/dp2_machine.cpp`, `tail_seconds()`, `kEndless`).** Infinity for 2-Unit Presets 56
 (30th St. Station) and 90 (Blazing Phaser), and for anything while a unit's edited flag is set. Every other
 2-Unit Preset reports `Info::tail_seconds`, 30 s. So do the configurations and the 1-Unit Presets: none of the

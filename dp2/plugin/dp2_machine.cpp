@@ -119,10 +119,11 @@ public:
             host_[Input1] = v[Input1], host_[Input2] = v[Input2], host_[Output] = v[Output];
             return;
         }
-        // The host adopts an offer without sending it back (adopt_through_params() is false), so its
-        // values become the offered ones unseen. The first values to show it (an offered value arriving
-        // where the host held another) stand for the whole offer: from then on the host holds the offered
-        // values, and a move back to what it held before (a menu's other name) is a move.
+        // The host adopts an offer without sending it back (adopt_through_params() is false); kit::Host
+        // says what it then holds (adopted(), which closes the offer). For a host that adopts without
+        // saying so, the first values to show it (an offered value arriving where the host held another)
+        // stand for the whole offer: from then on the host holds the offered values, and a move back to
+        // what it held before (a menu's other name) is a move.
         if (offer_open_) {
             bool seen = false;
             for (int i = 0; i < NumParams && !seen; i++) {
@@ -210,6 +211,17 @@ public:
                 owner_.store(0, std::memory_order_release);
             }
         }
+    }
+
+    // The host has written an offer into its parameters (kit::Host::adopt) and will not send it back:
+    // `values` is all it holds now, so a move from them is the host's own, a move back to what it held
+    // before the offer included (a Mix set on the panel, then back to its old value on the host). Without
+    // this the comparison is with values from before the offer, where such a move is no move.
+    void adopted(const std::vector<float>& values) override {
+        if (values.size() != host_.size()) return;
+        host_ = values;
+        offer_open_ = false;
+        std::fill(offered_.begin(), offered_.end(), std::nanf(""));
     }
 
     // Each slot's row is named from the catalog (catalog.h) by the unit's algorithm, and shows the value
@@ -705,7 +717,10 @@ kit::Info make_info() {
     i.groups = {"Presets", "In / Out", "A: Unit A", "B: Unit B"};
     i.pages = {{"Unit A", "A: "}, {"Unit B", "B: "}};
     i.wide_groups = {"A: Unit A", "B: Unit B"};
-    i.own_mix = true;   // the presets mix their own direct sound (each 1U preset's Mix entry): no kit wet/dry
+    // The kit's Mix, one wet/dry for the whole machine, beside each unit's own Mix entry: the two units run in
+    // series or in parallel, so no one unit's Mix takes the sound from dry to wet. It defaults to 100 % wet;
+    // its dry is delayed by the latency told.
+    i.mix_group = "In / Out";
     kit::describe(i.params, {
         {"program",
          "The 2-Unit Preset, 0-199, loaded by the unit's own OS as a MIDI program change on channel 1 loads it (CC 32 "

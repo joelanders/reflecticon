@@ -190,6 +190,14 @@ public:
         }
     }
 
+    // The host has written what was offered (PanelState::adopt) into its parameters, without a set_params:
+    // those are now what it last sent, so its next move is told from them. Without this, a move back to the
+    // value the host held before the adopt (its default, right after boot: Mix 0 on a unit the OS runs at 99)
+    // looked like no move at all and was never sent (check_machine, section 8).
+    void adopted(const std::vector<float>& values) override {
+        if (!host_seen_.empty() && values.size() == host_seen_.size()) host_seen_ = values;
+    }
+
     kit::Readouts readouts() const override {
         kit::Readouts o;
         o.param.assign(NumParams, "");
@@ -214,7 +222,7 @@ public:
             std::string& r = o.param[size_t(PresetA + u)];
             const int v = have ? p.preset[u] : target_.preset[u];
             const auto& names = ls.preset[size_t(u)];
-            if (!(slot_units_ >> u & 1)) r = "";   // joined to a unit before it (its 2U/4U preset): the box goes
+            if (!(slot_units_ >> u & 1)) r = "";   // no preset of its own (it runs the configuration's): no row
             else if (v == -2) r = "set on the panel";
             else if (v + 1 >= 0 && v + 1 < int(names.size())) r = names[size_t(v + 1)];
             else if (v < 0) r = "the configuration's";
@@ -242,11 +250,13 @@ public:
             if (k < 2 ? out12_heard : out34_heard) o.param[size_t(Output1 + k)] = db(out_db_[k]);
         }
         // the units' bypass, as the latest RAM copy holds it: nothing beside the box while the unit is on (only
-        // spaces: in use), and what a bypass does while it is bypassed; the mode's box says it all. Joined units
-        // have neither. While a load is on its way, a unit it reloads reads as on (a load clears the bypass).
+        // spaces: in use), and what a bypass does while it is bypassed; the mode's box says it all. Every unit that
+        // runs an algorithm of its own has them, whether or not it takes a preset of its own; a unit ganged into
+        // the unit before it (own_units) has neither, nor slots, so its box and page go. While a load is on its
+        // way, a unit it reloads reads as on (a load clears the bypass).
         o.label.assign(NumParams, "");
         for (int u = 0; u < 4; u++) {
-            if (!(slot_units_ >> u & 1)) continue;
+            if (!(slot_own_ >> u & 1)) continue;
             const bool byp = slot_keeps_[u] && bypassed_[u];
             o.param[size_t(BypassA + u)] = !byp ? " " : mode_[u] ? "silent" : "dry";
             if (slot_mode_[u]) o.param[size_t(ModeA + u)] = " ";
@@ -263,7 +273,7 @@ public:
                 // Engine's Shown::meter), run through the OS's own conversion and printer; while a load is on
                 // its way, in use (" ") until the unit runs it
                 char t[17];
-                if (s.meter && !slot_predicted_ && (snap_.units >> u & 1) && reader_->meter(u, k + 1, p.meter[u], t))
+                if (s.meter && !slot_predicted_ && (snap_own_ >> u & 1) && reader_->meter(u, k + 1, p.meter[u], t))
                     o.param[size_t(slot_param(u, k))] = t;
             }
         o.choices = choices();
@@ -374,11 +384,11 @@ private:
         if (p.busy) {
             if (predicted_gen_ != target_gen_) predict();
         } else if (slots_serial_ != snap_.serial) {
-            fill_slots(*reader_, snap_.units);
+            fill_slots(*reader_, snap_own_);
             slots_serial_ = snap_.serial;
             select_ = ram_[size_t(0x4978 - 0x4000)];
             slot_predicted_ = false;
-            slot_units_ = snap_.units, slot_arr_ = snap_.arrangement;
+            slot_units_ = snap_.units, slot_own_ = snap_own_, slot_arr_ = snap_.arrangement;
             for (int u = 0; u < 4; u++) slot_keeps_[u] = true, slot_mode_[u] = mode_field_[u] >= 0;
             if (!p.editing)   // the OS holds what was sent: start again from what it holds
                 for (int u = 0; u < 4; u++)
@@ -444,6 +454,20 @@ private:
         if (!(n == lists_)) lists_ = std::move(n), lists_gen_++;
         return lists_;
     }
+    // The units with edit pages in a RAM image pr has loaded: those that run an algorithm of their own. A unit
+    // ganged into the unit before it by a multi-unit algorithm runs that algorithm's second part, with no
+    // fields (3.3 sec DDL 2U: 44 on D after 43 on C, configuration 41), and its unit key in EDIT shows the
+    // first unit's pages; every other unit has fields and pages of its own, whether or not it takes a preset
+    // of its own (configuration 14: B and D run the configuration's Large Plate and Large Room Rev). The same
+    // test as Engine::own, which sends the edits; check_machine section 9 holds it to the OS's EDIT pages.
+    static int own_units(const dp4::PageReader& pr) {
+        int m = 0;
+        for (int u = 0; u < 4; u++) {
+            const auto un = pr.unit(u);
+            if (un.ok && un.last > 0) m |= 1 << u;
+        }
+        return m;
+    }
     // the slots from a RAM image pr has loaded, for the units in `units`
     void fill_slots(dp4::PageReader& pr, int units) const {
         for (int u = 0; u < 4; u++) {
@@ -493,30 +517,32 @@ private:
         slot_predicted_ = true;
         slot_units_ = units, slot_arr_ = arrangement;
         for (int u = 0; u < 4; u++) {
-            // what the copy holds stays on a unit the load leaves alone; a separate unit has its (b)ypass (k)ill
-            // field in every configuration (check_machine, section 9)
+            // what the copy holds stays on a unit the load leaves alone
             slot_keeps_[u] = !reload && t.preset[u] == snap_.preset[u];
-            slot_mode_[u] = (units >> u & 1) && (t.config == snap_.config ? mode_field_[u] >= 0 : true);
             dp4::PresetKind k;
             if (!(units >> u & 1) || !preset_kind(arrangement, u, &k) || t.preset[u] < 0) continue;
             if (reload || t.preset[u] != snap_.preset[u])
                 dp4::Catalog::predict_preset(pred_.data(), data_.data(), u, k, t.preset[u]);
         }
+        // every unit's area holds what it will run (the configuration's bytes, or a preset over them)
         side_->load(pred_.data());
-        for (int u = 0; u < 4; u++)
-            if (units >> u & 1) side_->set_algorithm(u, dp4::Catalog::area_algorithm(pred_.data(), u), false);
-        fill_slots(*side_, units);
+        for (int u = 0; u < 4; u++) side_->set_algorithm(u, dp4::Catalog::area_algorithm(pred_.data(), u), false);
+        slot_own_ = own_units(*side_);
+        // a unit with pages of its own has its (b)ypass (k)ill field in every configuration (check_machine,
+        // section 9)
+        for (int u = 0; u < 4; u++) slot_mode_[u] = (slot_own_ >> u & 1) && (t.config == snap_.config ? mode_field_[u] >= 0 : true);
+        fill_slots(*side_, slot_own_);
     }
     void read_copy() const {
         engine_.ram(ram_.data(), &snap_);
         reader_->load(ram_.data());
+        snap_own_ = own_units(*reader_);
         for (int u = 0; u < 4; u++) {
             const uint8_t flags = ram_[size_t(0x510d - 0x4000 + u * 0x3c)];
             bypassed_[u] = (flags & 0x80) != 0;
             mode_[u] = ram_[size_t(0x497e - 0x4000 + u)] != 0;
             mode_field_[u] = reader_->find_field(4, uint16_t(0x497e + u));
-            const bool separate = snap_.units >> u & 1;
-            edited_[u] = separate && (flags & 0x04) != 0;
+            edited_[u] = (snap_own_ >> u & 1) && (flags & 0x04) != 0;
         }
     }
 
@@ -548,16 +574,16 @@ private:
         }
         if (!host_seen_.empty() && !p.editing && !p.busy && snap_.load_gen == p.load_gen) {
             for (int u = 0; u < 4; u++) {
-                const bool separate = snap_.units >> u & 1;
+                const bool own = snap_own_ >> u & 1;
                 const int bi = BypassA + u;
                 const bool host_byp = believed(bi) > 0.5f;
-                if (separate && host_byp != bypassed_[u] && offered_byp_[u] != int(bypassed_[u])) {
+                if (own && host_byp != bypassed_[u] && offered_byp_[u] != int(bypassed_[u])) {
                     put(bi, bypassed_[u] ? 1.0f : 0.0f);
                     offered_byp_[u] = int(bypassed_[u]);
                 }
                 const int mi = ModeA + u;
                 const bool host_kill = believed(mi) > 0.5f;
-                if (separate && mode_field_[u] >= 0 && host_kill != mode_[u] && offered_mode_[u] != int(mode_[u])) {
+                if (own && mode_field_[u] >= 0 && host_kill != mode_[u] && offered_mode_[u] != int(mode_[u])) {
                     put(mi, mode_[u] ? 1.0f : 0.0f);
                     offered_mode_[u] = int(mode_[u]);
                 }
@@ -602,8 +628,8 @@ private:
         const bool first = host_seen_.empty();
         if (first) host_seen_ = v;
         bool sent = false;
-        // a value the host changed since its last call, and not to a value that was on offer for it since then
-        // (an adopt: the host writes those without a set_params, so another parameter's call may come first)
+        // a value the host changed since its last call or adopt (adopted()), and not to a value that was on offer
+        // for it since then (an adopt still on its way: another parameter's call may come first)
         auto changed = [&](int i) { return !first && std::fabs(v[size_t(i)] - host_seen_[size_t(i)]) >= 1e-6f; };
         auto moved = [&](int i) {
             if (!changed(i)) return false;
@@ -615,16 +641,16 @@ private:
         for (int i = 0; i < NumParams; i++)
             if (moved(i) || (i <= PresetD && std::fabs(v[size_t(i)] - host_seen_[size_t(i)]) > 1e-6f)) offer_vec_[size_t(i)] = std::nanf("");
         for (int u = 0; u < 4 && !reload; u++) {
-            const bool separate = snap_.units >> u & 1;
+            const bool own = snap_own_ >> u & 1;
             const int bi = BypassA + u;
-            if (moved(bi) && separate) {
+            if (moved(bi) && own) {
                 edits_.bypass[u] = v[size_t(bi)] > 0.5f ? 1 : 0;
                 edits_.bypass_serial[u]++;
                 offered_byp_[u] = -1;
                 sent = true;
             }
             const int mi = ModeA + u;
-            if (moved(mi) && separate && mode_field_[u] >= 0) {
+            if (moved(mi) && own && mode_field_[u] >= 0) {
                 edits_.mode[u] = v[size_t(mi)] > 0.5f ? 1 : 0;
                 edits_.mode_field[u] = int8_t(mode_field_[u]);
                 edits_.mode_serial[u]++;
@@ -682,10 +708,11 @@ private:
     mutable std::array<int, 4> slot_alg_{{-1, -1, -1, -1}};   // the algorithm on each unit's slots (-1 none)
     mutable std::array<int, 4> choices_alg_{{-2, -2, -2, -2}};
     mutable std::shared_ptr<const std::vector<kit::Readouts::Choice>> choices_;
-    // what the slots stand for: a prediction or the copy, its separate units, arrangement, units whose bypass
-    // the copy still tells, units with a (b)ypass (k)ill field
+    // what the slots stand for: a prediction or the copy, its units that take a preset of their own and those
+    // with pages, arrangement, units whose bypass the copy still tells, units with a (b)ypass (k)ill field
     mutable bool slot_predicted_ = false;
-    mutable int slot_units_ = 0, slot_arr_ = -1;
+    mutable int slot_units_ = 0, slot_own_ = 0, slot_arr_ = -1;   // units with a preset of their own, with pages
+    mutable int snap_own_ = 0;                                     // the copy's units with pages (own_units)
     mutable bool slot_keeps_[4] = {true, true, true, true}, slot_mode_[4] = {};
     mutable Lists lists_;
     mutable bool lists_ok_ = false;
@@ -697,7 +724,7 @@ private:
     mutable bool mode_[4] = {};                       // (b)ypass (k)ill: true = kill ($497E + u)
     mutable int mode_field_[4] = {-1, -1, -1, -1};    // its field in the configuration (SysEx unit 4)
     mutable int offered_mode_[4] = {-1, -1, -1, -1};
-    mutable bool edited_[4] = {};   // the unit's preset is edited (byte 0 bit 2), separate units only
+    mutable bool edited_[4] = {};   // the unit's program is edited (byte 0 bit 2), units with pages only
     mutable int posted_raw_[4][kSlots] = {};
     mutable int offered_raw_[4][kSlots] = {};
     mutable int offered_byp_[4] = {-1, -1, -1, -1};
@@ -801,9 +828,13 @@ kit::Info make_info() {
     // programs by name (the ROMs' and the unit's), never a bare number: left out while the machine gives none
     for (auto& p : i.params)
         if (p.id == "config" || (p.id.size() == 7 && p.id.compare(0, 6, "preset") == 0)) p.listed = true;
-    i.own_mix = true;   // each unit mixes its direct and effect sound itself (its Mix field): no kit Mix
-    i.hide_unused = true;   // rows reading "" leave the editor: the slots past the algorithm's last field, a joined
-                            // unit's rows (so its box and page), inputs 3/4 and levels where nothing hears them
+    // The kit's Mix, one wet/dry for the whole machine, beside the units' own Mix fields: two or four units run
+    // in serial and parallel routings, so no one unit's Mix takes the sound from dry to wet (a 2U chain's
+    // second unit follows the first). It defaults to 100 % wet; its dry is delayed by the latency told.
+    i.mix_group = "Configuration";
+    i.hide_unused = true;   // rows reading "" leave the editor: the slots past the algorithm's last field, a unit's
+                            // Preset where it takes none, a ganged unit's rows (so its box and page), inputs 3/4
+                            // and levels where nothing hears them
     kit::describe(i.params, {
         {"config",
          "The configuration, 0-51, loaded by the unit's own OS as a MIDI program change on channel 5 loads it: how "

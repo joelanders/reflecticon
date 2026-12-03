@@ -12,10 +12,13 @@
 //      say, renamed at once on a program change, a change heard, adopted after a load, GainChange a meter row with
 //      the OS's text),
 //      bypass, the input and output levels, no allocation on the audio thread, and edits kept across a
-//      session save and restore.
+//      session save and restore; configuration 14's units B and D (no preset of their own): their pages,
+//      edits, bypass and session, a move back to the pre-adopt default sent, each unit's Mix and Volume heard.
 //   9. every algorithm's fields before its modulation pages against the slots shown when it is loaded (the
-//      table also to $DP4_ALG_TABLE, a TSV, when set); every configuration's units: a joined unit's rows all
-//      hidden, a separate unit's bypass mode shown; the Configuration and Preset dropdowns' names.
+//      table also to $DP4_ALG_TABLE, a TSV, when set); every configuration's units: a unit that runs its own
+//      algorithm has bypass, bypass mode and slots, a ganged unit none, the Preset row only where one is
+//      taken; the Configuration and Preset dropdowns' names; the units shown against the OS's own EDIT pages
+//      on all 52 configurations and every 2U and 4U preset.
 // check_machine ROM_DIR [SECTIONS]: SECTIONS (e.g. "18") runs only those.
 //
 // The editor's size is checked outside this program, with the kit's shot tool (from the build dir, DP4_ROMPATH
@@ -53,6 +56,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <set>
+#include <thread>
+#include <atomic>
 
 namespace {
 
@@ -732,8 +737,9 @@ int main(int argc, char** argv) {
         // 2U (config 51, units A and C) and 4U (config 50, unit A). Each slot up to the last field before the
         // algorithm's modulation pages is named as the catalog names the field (built here on its own from the
         // OS's tables) and reads the value as the OS's page prints it (GainChange, a meter, reads "": hidden);
-        // the slots after it, and those of units that are not separate, are hidden (readout ""). Each word of a
-        // name is on the field's own page.
+        // the slots after it, and those of a unit ganged into the unit before it (no fields of its own), are
+        // hidden (readout ""). Every unit with fields has its slots, whether or not it takes the preset. Each
+        // word of a name is on the field's own page.
         {
             std::string err;
             auto m = t.boot(roms, "", &err);
@@ -780,7 +786,6 @@ int main(int argc, char** argv) {
                 const kit::Readouts r = m->readouts();
                 const std::string st = m->state();
                 pr.load(reinterpret_cast<const uint8_t*>(st.data()));
-                const int sep = dp4::Catalog::units_of(dp4::Catalog::config_arrangement(reinterpret_cast<const uint8_t*>(st.data()), data.data(), c.config));
                 char what[64];
                 std::snprintf(what, sizeof what, "config %d unit %c preset %d", c.config, 'A' + c.unit, c.preset);
                 // the I/O rows: outputs always shown; inputs 3/4 only with the separate-sources routing ($4978 = 2);
@@ -806,7 +811,7 @@ int main(int argc, char** argv) {
                 }
                 for (int u = 0; u < 4; u++) {
                     const auto un = pr.unit(u);
-                    const dp4::Catalog::Algorithm* al = (sep >> u & 1) && un.ok ? cat.algorithm(un.algorithm) : nullptr;
+                    const dp4::Catalog::Algorithm* al = un.ok && un.last > 0 ? cat.algorithm(un.algorithm) : nullptr;
                     units += al != nullptr;
                     for (int k = 0; k < dp4::kSlots; k++) {
                         const size_t i = size_t(slot(u, k));
@@ -999,10 +1004,12 @@ int main(int argc, char** argv) {
             const double s = until(*h, PPresetA, [](const std::string& r) { return r == "03 PhaseFlange Verb"; });
             auto r = h->readouts();
             check(s > 0 && r.param[PConfig] == "50 Select 4U Psets" && r.label[size_t(a03)] == "Decay" && r.param[size_t(a03)] == "2.81 sec" &&
-                      r.param[size_t(b01)].empty() && r.param[size_t(byB)].empty() && r.param[size_t(byA)] == " ",
+                      r.label[size_t(b01)] == "Mix" && !r.param[size_t(b01)].empty() && r.param[PPresetB].empty() && r.param[size_t(byB)] == " " &&
+                      r.param[size_t(byA)] == " ",
                   "4U 03 from the menu, after " + std::to_string(s) + " s: [" + r.param[PConfig] + "] [" + r.param[PPresetA] +
-                      "], A's parameter 3 [" + r.label[size_t(a03)] + "] [" + r.param[size_t(a03)] + "], B's parameter 1 [" + r.param[size_t(b01)] +
-                      "] (unit B is part of the 4U unit), bypass A [" + r.param[size_t(byA)] + "] B [" + r.param[size_t(byB)] + "]");
+                      "], A's parameter 3 [" + r.label[size_t(a03)] + "] [" + r.param[size_t(a03)] + "], B's parameter 1 [" + r.label[size_t(b01)] + "] [" +
+                      r.param[size_t(b01)] + "] (B runs an algorithm of its own in the 4U preset, with no preset of its own: Preset B [" +
+                      r.param[PPresetB] + "]), bypass A [" + r.param[size_t(byA)] + "] B [" + r.param[size_t(byB)] + "]");
             check(r_at_once.status == "loading..." && at_once == slots_of(r) && at_once != before_menu,
                   "named and read at once, " + std::string(r_at_once.status) + ": all " + std::to_string(4 * dp4::kSlots) + " slots as after the load " +
                       (at_once == slots_of(r) ? "(the same)" : "[" + at_once + "] against [" + slots_of(r) + "]"));
@@ -1143,6 +1150,140 @@ int main(int argc, char** argv) {
             const std::string r2 = g->readouts().param[size_t(a03)];
             check(offered && r2 != r1 && std::fabs(p.v[size_t(a03)].load() - 102.0f / 127.0f) < 1e-4f,
                   "EDIT [" + page + "], knob up 2: A's parameter 3 [" + r2 + "], adopted as " + std::to_string(p.v[size_t(a03)].load()));
+        }
+
+        // Units that run an algorithm of their own without a preset of their own: configuration 14 (the default,
+        // "rev~rev rev+rev": A into B on outputs 1/2, C beside D on 3/4) takes presets on A and C only, while B
+        // runs the configuration's Large Plate and D its Large Room Rev, each with its own EDIT pages. Each has
+        // its page, its edits reach the OS and are kept by a session; and a move back to the value the host held
+        // before an adopt (its default) is sent like any other.
+        {
+            Params p(t.info);
+            p.v[PConfig].store(14);
+            p.v[PInputs34].store(1);   // the host's pair on inputs 3/4 too: C and D hear it
+            p.v[POutputs].store(0);
+            auto h = host_at(p);
+            h->sync();
+            audio(*h, 0.5);
+            adopt(*h, p);
+            audio(*h, 0.6);
+            const int mixA = slot(0, 0), mixB = slot(1, 0), byB = param("bypassB");
+            const kit::Readouts r0 = h->readouts();
+            std::string shown;
+            bool pages = true;
+            for (int u = 0; u < 4; u++) {
+                const std::string uu(1, char('A' + u));
+                int n = 0;
+                for (int k = 0; k < dp4::kSlots; k++) n += !r0.param[size_t(slot(u, k))].empty();
+                const bool takes = u == 0 || u == 2;
+                pages = pages && n > 0 && r0.param[size_t(param(("bypass" + uu).c_str()))] == " " && r0.param[size_t(param(("mode" + uu).c_str()))] == " " &&
+                        r0.param[size_t(PPresetA + u)].empty() == !takes;
+                shown += (u ? ", " : "") + uu + " " + std::to_string(n) + " slots [" + r0.label[size_t(slot(u, 0))] + " " + r0.param[size_t(slot(u, 0))] + ", " +
+                         r0.label[size_t(slot(u, 1))] + " " + r0.param[size_t(slot(u, 1))] + "]" + (takes ? " with a Preset row" : "");
+            }
+            check(pages, "config 14: every unit's page, bypass and bypass mode (" + shown + ")");
+            // the host's Mix A and Mix B were adopted at 99; their default is 0. Moved back to it, the OS takes it.
+            const float def_a = t.info.params[size_t(mixA)].def, adopted_a = p.v[size_t(mixA)].load(), adopted_b = p.v[size_t(mixB)].load();
+            p.v[size_t(mixA)].store(def_a);
+            h->sync();
+            const double sa = until(*h, mixA, [](const std::string& r) { return r == "00"; }, 3.0);
+            p.v[size_t(mixB)].store(t.info.params[size_t(mixB)].def);
+            h->sync();
+            const double sb = until(*h, mixB, [](const std::string& r) { return r == "00"; }, 3.0);
+            check(adopted_a == 1.0f && adopted_b == 1.0f && sa > 0 && sb > 0,
+                  "after the adopt (Mix A and B at 99, host values " + std::to_string(adopted_a) + " and " + std::to_string(adopted_b) +
+                      "), each moved back to its default (0): A reads [" + h->readouts().param[size_t(mixA)] + "] after " + std::to_string(sa) +
+                      " s, B (no preset of its own) [" + h->readouts().param[size_t(mixB)] + "] after " + std::to_string(sb) + " s");
+            // B's bypass, sent and read back
+            p.v[size_t(byB)].store(1);
+            h->sync();
+            const double bb = until(*h, byB, [](const std::string& r) { return r == "dry" || r == "silent"; }, 3.0);
+            const std::string byp_r = h->readouts().param[size_t(byB)];
+            p.v[size_t(byB)].store(0);
+            h->sync();
+            const double bb2 = until(*h, byB, [](const std::string& r) { return r == " "; }, 3.0);
+            check(bb > 0 && bb2 > 0, "B's bypass: [" + byp_r + "] after " + std::to_string(bb) + " s, on again after " + std::to_string(bb2) + " s");
+            // the session: B's edit kept by a save and restore on the same settings, nothing offered back
+            audio(*h, 0.6);
+            adopt(*h, p);
+            {
+                auto g = host_at(p, h->machine_state());
+                g->sync();
+                audio(*g, 1.5);
+                g->refresh_panel();
+                const kit::PanelState gp = g->panel();
+                const bool none = size_t(mixB) >= gp.adopt.size() || std::isnan(gp.adopt[size_t(mixB)]);
+                check(g->readouts().param[size_t(mixB)] == "00" && g->readouts().param[size_t(mixA)] == "00" && none,
+                      "saved and restored: Mix B [" + g->readouts().param[size_t(mixB)] + "], Mix A [" + g->readouts().param[size_t(mixA)] + "], " +
+                          (none ? "nothing offered" : "B offered again"));
+            }
+            // What each unit's Mix and Volume do to what the host hears. On each pair (A and B on outputs 1/2, C and
+            // D on 3/4; the host hears that pair), with the pair's other unit at Mix 0: the unit at Mix 0 too gives
+            // the input itself (its dry signal, at the best lag), with no tail after a burst; at its Mix top, its
+            // reverb's tail; and with its Volume at 0, no tail: the unit is silent. A burst: 1 s of noise (both inputs
+            // the same), then 1.5 s; the dry signal over the noise's second half, the tail 0.3-1.3 s after it.
+            // (the noise smoothed by two 8-sample running means, nulls at multiples of 6 kHz: the unit runs at
+            // 35.7 kHz, and what lies above its 17.9 kHz Nyquist never comes out)
+            std::vector<float> burst(size_t(48000 * 5 / 2), 0.0f);
+            {
+                std::vector<float> a(48000, 0.0f);
+                for (size_t i = 0; i < a.size(); i++)
+                    for (size_t j = 0; j < 8 && j <= i; j++) a[i] += noise[i - j] / 8.0f;
+                for (size_t i = 0; i < a.size(); i++)
+                    for (size_t j = 0; j < 8 && j <= i; j++) burst[i] += 2.0f * a[i - j] / 8.0f;
+            }
+            struct M { double corr, during, tail; };
+            auto measure = [&] {
+                Run o;
+                audio(*h, 2.5, &burst, &o);
+                double best = 0;
+                for (int lag = 0; lag < 400; lag++) {
+                    double xy = 0, xx = 0, yy = 0;
+                    for (size_t i = 24000; i < 48000; i++) {
+                        const double x = burst[i - size_t(lag)], y = o.l[i];
+                        xy += x * y, xx += x * x, yy += y * y;
+                    }
+                    if (xx > 0 && yy > 0) best = std::max(best, std::fabs(xy) / std::sqrt(xx * yy));
+                }
+                auto db = [](double x) { return x > 1e-10 ? 20 * std::log10(x) : -200.0; };
+                return M{best, db(rms(o.l, 24000, 48000)), db(std::max(rms(o.l, 62400, 110400), rms(o.r, 62400, 110400)))};
+            };
+            auto set = [&](int prm, float x) {
+                p.v[size_t(prm)].store(x);
+                h->sync();
+                audio(*h, 0.3);
+            };
+            for (int u = 0; u < 4; u++) set(slot(u, 0), 0.0f);   // every unit at Mix 0
+            until(*h, slot(3, 0), [](const std::string& r) { return r == "00"; }, 3.0);
+            audio(*h, 0.5);
+            bool heard_ok = true;
+            std::string heard;
+            for (int pair = 0; pair < 2; pair++) {
+                set(POutputs, float(pair));   // 1/2, then 3/4
+                const M dry = measure();
+                char b[160];
+                std::snprintf(b, sizeof b, "%souts %s all dry: input %.3f, tail %.0f dB", pair ? "; " : "", pair ? "3/4" : "1/2", dry.corr, dry.tail);
+                heard += b;
+                heard_ok = heard_ok && dry.corr > 0.98 && dry.tail < -140;   // -140 dB: nothing (an exact 0 reads -200)
+                for (int u = 2 * pair; u < 2 * pair + 2; u++) {
+                    const int mix = slot(u, 0), vol = slot(u, 1);
+                    const float vol0 = p.v[size_t(vol)].load();
+                    set(mix, 1.0f);
+                    until(*h, mix, [](const std::string& r) { return r == "99"; }, 3.0);
+                    const M wet = measure();
+                    set(vol, 0.0f);
+                    until(*h, vol, [](const std::string& r) { return r == "00"; }, 3.0);
+                    const M quiet = measure();
+                    set(vol, vol0);
+                    set(mix, 0.0f);
+                    until(*h, mix, [](const std::string& r) { return r == "00"; }, 3.0);
+                    audio(*h, 0.5);
+                    std::snprintf(b, sizeof b, ", %c Mix 99: input %.2f, tail %.0f dB, Volume 0: tail %.0f dB", 'A' + u, wet.corr, wet.tail, quiet.tail);
+                    heard += b;
+                    heard_ok = heard_ok && wet.tail > -100 && quiet.tail < -140;
+                }
+            }
+            check(heard_ok, "config 14, each unit on its pair: " + heard);
         }
 
         // the levels: plain gain around the converters, one pot per channel. Config 43 runs four mono units, input 1
@@ -1301,10 +1442,10 @@ int main(int argc, char** argv) {
         for (int c = 0; built && c < 52; c++) {
             img.assign(st0.begin(), st0.begin() + 32768);
             if (!dp4::Catalog::predict_config(img.data(), data.data(), c)) continue;
-            const int units = dp4::Catalog::units_of(dp4::Catalog::config_arrangement(ram0, data.data(), c));
-            for (int u = 0; u < 4; u++) {
+            for (int u = 0; u < 4; u++) {   // every unit whose algorithm has fields (a ganged unit's has none)
                 const int a = dp4::Catalog::area_algorithm(img.data(), u);
-                if ((units >> u & 1) && a >= 0 && a < dp4::PageReader::kAlgorithms && way[size_t(a)].config < 0)
+                const auto* al = a >= 0 && a < dp4::PageReader::kAlgorithms ? cat->algorithm(a) : nullptr;
+                if (al && al->last > 0 && way[size_t(a)].config < 0)
                     way[size_t(a)] = {c, -1, u, "config " + std::to_string(c) + " unit " + char('A' + u)};
             }
         }
@@ -1393,10 +1534,13 @@ int main(int argc, char** argv) {
               "rows, no other), named as the catalog: " + std::to_string(matched) + " of " + std::to_string(loaded) + "; " + std::to_string(unloadable) +
               " not loadable from the plugin (" + std::to_string(empty_unloadable) + " of them with no fields; the panel's algorithm select "
               "picks 1U presets)" + (first_bad.empty() ? "" : "; first " + first_bad));
-        // every configuration: a joined unit's rows all hidden (its box and page go), a separate unit's preset,
-        // bypass and bypass mode shown; the dropdowns' readouts are their selected names
-        int cfg_ok = 0, cfg_n = 0, names_bad = 0;
-        std::string first_cfg_bad, first_names_bad;
+        // every configuration: a unit that runs an algorithm of its own (fields: struct +$0B > 0) has its bypass,
+        // bypass mode and slots shown whether or not it takes a preset of its own; only a unit ganged into the unit
+        // before it (no fields) has none, so its box and page go; the Preset row only on a unit that takes one
+        // (units_of). The dropdowns' readouts are their selected names. (Which units the OS gives pages to is
+        // checked against its own EDIT pages below.)
+        int cfg_ok = 0, cfg_n = 0, names_bad = 0, no_preset = 0, ganged = 0;
+        std::string first_cfg_bad, first_names_bad, ganged_at, no_preset_at;
         uint32_t lit_any = 0;   // the OS's LEDs lit after any configuration load (the panel's input-configuration LEDs?)
         for (int c = 0; built && c < 52; c++) {
             const kit::Readouts r = load(c, 0, -1);
@@ -1404,26 +1548,35 @@ int main(int argc, char** argv) {
             for (size_t i = 0; i < ps.leds.size() && i < 32; i++)
                 if (ps.leds[i]) lit_any |= 1u << i;
             const std::string st = m->state();
+            pr.load(reinterpret_cast<const uint8_t*>(st.data()));
             const int units = dp4::Catalog::units_of(static_cast<uint8_t>(st[size_t(0x4979 - 0x4000)]));
             cfg_n++;
             std::string why;
             for (int u = 0; u < 4; u++) {
-                const bool sep = units >> u & 1;
+                const bool takes = units >> u & 1;
+                const auto un = pr.unit(u);
+                const bool own = un.ok && un.last > 0;
                 const std::string uu(1, char('A' + u));
                 const std::string pre = r.param[size_t(PPresetA + u)], byp = r.param[size_t(param(("bypass" + uu).c_str()))],
                                   mode = r.param[size_t(param(("mode" + uu).c_str()))];
                 int slots = 0;
                 for (int k = 0; k < dp4::kSlots; k++) slots += !r.param[size_t(slot(u, k))].empty();
+                const std::string seen = "preset [" + pre + "] bypass [" + byp + "] mode [" + mode + "] " + std::to_string(slots) + " slots";
                 // (a configuration may load a unit bypassed: 42 has unit B bypassed, "dry")
-                if (sep && (pre.empty() || (byp != " " && byp != "dry" && byp != "silent") || mode != " " || slots == 0) && why.empty())
-                    why = "unit " + uu + " separate: preset [" + pre + "] bypass [" + byp + "] mode [" + mode + "] " + std::to_string(slots) + " slots";
-                if (!sep && (!pre.empty() || !byp.empty() || !mode.empty() || slots) && why.empty())
-                    why = "unit " + uu + " joined: preset [" + pre + "] bypass [" + byp + "] mode [" + mode + "] " + std::to_string(slots) + " slots";
+                if (own && ((byp != " " && byp != "dry" && byp != "silent") || mode != " " || slots == 0) && why.empty())
+                    why = "unit " + uu + " runs its own algorithm: " + seen;
+                if (!own && (!pre.empty() || !byp.empty() || !mode.empty() || slots) && why.empty())
+                    why = "unit " + uu + " ganged: " + seen;
+                if (pre.empty() == takes && why.empty()) why = "unit " + uu + (takes ? " takes a preset: " : " takes none: ") + seen;
+                if (takes && !own && why.empty()) why = "unit " + uu + " takes a preset but has no fields";
+                if (own && !takes && !no_preset++) no_preset_at = "config " + std::to_string(c) + " unit " + uu;
+                if (!own && !ganged++) ganged_at = "config " + std::to_string(c) + " unit " + uu;
                 const auto* ch = r.choices && size_t(PPresetA + u) < r.choices->size() ? &(*r.choices)[size_t(PPresetA + u)] : nullptr;
-                if (sep && (!ch || ch->names.size() != 101 || ch->names[0] != pre) && !names_bad++)
+                if (takes && (!ch || ch->names.size() != 101 || ch->names[0] != pre) && !names_bad++)
                     first_names_bad = "config " + std::to_string(c) + " unit " + uu + ": preset [" + pre + "], " +
                                       std::to_string(ch ? ch->names.size() : 0) + " names";
-                if (!sep && ch && !ch->names.empty() && !names_bad++) first_names_bad = "config " + std::to_string(c) + " unit " + uu + " joined, with names";
+                if (!takes && ch && !ch->names.empty() && !names_bad++)
+                    first_names_bad = "config " + std::to_string(c) + " unit " + uu + " takes no preset, with names";
             }
             const auto* cc = r.choices && size_t(PConfig) < r.choices->size() ? &(*r.choices)[size_t(PConfig)] : nullptr;
             if ((!cc || cc->names.size() != 52 || cc->names[size_t(c)] != r.param[PConfig]) && !names_bad++)
@@ -1432,8 +1585,10 @@ int main(int argc, char** argv) {
             else if (first_cfg_bad.empty()) first_cfg_bad = "config " + std::to_string(c) + ": " + why;
         }
         check(built && cfg_ok == cfg_n && cfg_n == 52,
-              std::to_string(cfg_ok) + " of " + std::to_string(cfg_n) + " configurations: a joined unit's preset, bypass, mode and slots all "
-              "hidden; a separate unit's preset, bypass (on, dry or silent) and bypass mode shown, with slots" + (first_cfg_bad.empty() ? "" : "; first " + first_cfg_bad));
+              std::to_string(cfg_ok) + " of " + std::to_string(cfg_n) + " configurations: every unit that runs its own algorithm has bypass "
+              "(on, dry or silent), bypass mode and slots (" + std::to_string(no_preset) + " of them with no preset of their own, first " +
+                  no_preset_at + "); a ganged unit none (" + std::to_string(ganged) + ", first " + ganged_at + "); the Preset row only on a unit "
+              "that takes one" + (first_cfg_bad.empty() ? "" : "; first " + first_cfg_bad));
         // The DP/4+ manual's four input-configuration LEDs (Section 1, item 19) would be LED numbers 7, 8, 14 and
         // 15, the only ones OS 1.15 leaves unused: none is lit after any of the 52 loads (no call site or table in
         // the OS names them), so the panel does not draw them (dp4_panel.hpp).
@@ -1445,8 +1600,8 @@ int main(int argc, char** argv) {
         // the same pointer while nothing changes
         const kit::Readouts r1 = m->readouts(), r2 = m->readouts();
         check(built && names_bad == 0 && r1.choices == r2.choices,
-              "dropdowns: Configuration 52 names (readout = the selected name on all 52), each separate unit's Preset 101 (\"the "
-              "configuration's\" then 00-99 from its 1U/2U/4U table; readout = the selected name), none on joined units; the same pointer "
+              "dropdowns: Configuration 52 names (readout = the selected name on all 52), each Preset of a unit that takes one, 101 (\"the "
+              "configuration's\" then 00-99 from its 1U/2U/4U table; readout = the selected name), none on a unit that takes no preset; the same pointer "
               "across two readouts" + (names_bad ? "; " + std::to_string(names_bad) + " wrong, first " + first_names_bad : ""));
         // a preset's name in its dropdown: 1U 54 on unit A of config 43
         {
@@ -1454,6 +1609,152 @@ int main(int argc, char** argv) {
             const auto* ch = r.choices ? &(*r.choices)[size_t(PPresetA)] : nullptr;
             check(ch && ch->names.size() == 101 && ch->names[55] == r.param[PPresetA] && r.param[PPresetA] == "54 Large Plate Rev",
                   "config 43, 1U 54 on A: readout [" + r.param[PPresetA] + "], the list's entry [" + (ch && ch->names.size() > 55 ? ch->names[55] : "?") + "]");
+        }
+        // The units against the OS's own EDIT pages: EDIT, then each unit key, after every configuration and every
+        // 2U (config 51, on A and on C) and 4U (config 50, on A) preset. A unit key opens the unit's first page,
+        // "X:<algorithm>" over "Mix=NN Volume=NN", where the unit runs an algorithm of its own; on a unit ganged
+        // into the unit before it, it opens that unit's page (config 41: D's key shows "C:3.3 sec DDL 2U"). The
+        // plugin shows a unit's bypass, bypass mode and slots exactly where the OS gives it a page of its own:
+        // as many slots as the named algorithm has fields before its modulation pages, Mix and Volume reading as
+        // the page prints them. A unit key on the unit the OS has selected bypasses it (the panel's second press);
+        // it is then pressed again, which takes the bypass off. Several fresh instances at once, each taking the
+        // next load.
+        {
+            struct Case {
+                int config, unit, preset;
+            };
+            std::vector<Case> cases;
+            for (int c = 0; c < 52; c++) cases.push_back({c, 0, -1});
+            for (int n = 0; n < 100; n++) cases.push_back({51, 0, n});
+            for (int n = 0; n < 100; n++) cases.push_back({51, 2, n});
+            for (int n = 0; n < 100; n++) cases.push_back({50, 0, n});
+            struct Got {
+                bool loaded = false;
+                std::string lcd[4];
+                kit::Readouts r;
+            };
+            std::vector<Got> got(cases.size());
+            const int workers = std::max(1, std::min(8, int(std::thread::hardware_concurrency()) - 2));
+            std::vector<std::unique_ptr<Params>> ps;
+            std::vector<std::unique_ptr<kit::Host>> hs;
+            for (int w = 0; built && w < workers; w++) {
+                ps.push_back(std::make_unique<Params>(t.info));
+                auto h = std::make_unique<kit::Host>(t, ps.back()->ptrs());
+                std::string err2;
+                h->prepare(48000, 512);
+                h->install(t.boot(roms, "", &err2));
+                hs.push_back(std::move(h));
+            }
+            std::atomic<size_t> next{0};
+            auto work = [&](size_t w) {
+                kit::Host& h = *hs[w];
+                Params& p = *ps[w];
+                auto bits = [&] {   // the units' bypass flags (struct byte 0 bit 7)
+                    const std::string st = h.machine_state();
+                    int b = 0;
+                    for (int u = 0; u < 4; u++) b |= (static_cast<uint8_t>(st[size_t(0x510d - 0x4000 + u * 0x3c)]) >> 7) << u;
+                    return b;
+                };
+                const int key[4] = {dp4plug::KeyA, dp4plug::KeyB, dp4plug::KeyC, dp4plug::KeyD};
+                for (size_t i; (i = next++) < cases.size();) {
+                    const Case& c = cases[i];
+                    for (size_t k = 0; k < p.v.size(); k++) p.v[k].store(t.info.params[k].def);
+                    p.v[PConfig].store(float(c.config));
+                    if (c.preset >= 0) p.v[size_t(PPresetA + c.unit)].store(float(c.preset));
+                    h.sync();
+                    kit_test::run_audio(h, 0.3);
+                    for (int k = 0; k < 40 && !h.readouts().status.empty(); k++) kit_test::run_audio(h, 0.25);
+                    kit_test::run_audio(h, 0.6);   // a RAM copy after the load
+                    const std::string st = h.machine_state();
+                    Got& g = got[i];
+                    g.r = h.readouts();
+                    g.loaded = g.r.status.empty() && st.size() == kState && static_cast<uint8_t>(st[size_t(0x51ff - 0x4000)]) == c.config &&
+                               (c.preset < 0 || static_cast<uint8_t>(st[size_t(0x510d - 0x4000 + c.unit * 0x3c + 2)]) == c.preset);
+                    press(h, {dp4plug::KeyEdit});
+                    for (int u = 0; u < 4; u++) {
+                        const int b0 = bits();
+                        press(h, {key[u]});
+                        g.lcd[u] = h.panel().alpha;
+                        if (bits() != b0) press(h, {key[u]});
+                    }
+                    press(h, {dp4plug::KeyEdit});
+                }
+            };
+            std::vector<std::thread> th;
+            for (size_t w = 0; w < hs.size(); w++) th.emplace_back(work, w);
+            for (auto& x : th) x.join();
+            auto trim = [](std::string x) {
+                const size_t a = x.find_first_not_of(' '), z = x.find_last_not_of(' ');
+                return a == std::string::npos ? std::string() : x.substr(a, z - a + 1);
+            };
+            auto after = [](const std::string& line, const char* tag) {   // the number after "Mix=" or "Volume=", or -1
+                const size_t at = line.find(tag);
+                return at == std::string::npos ? -1 : std::atoi(line.c_str() + at + std::strlen(tag));
+            };
+            int ok = 0, own_n = 0, ganged_n = 0, no_preset_n = 0, values = 0, not_loaded = 0;
+            std::string first_bad, ganged_list;
+            for (size_t i = 0; built && i < cases.size(); i++) {
+                const Case& c = cases[i];
+                const Got& g = got[i];
+                char what[48];
+                if (c.preset < 0) std::snprintf(what, sizeof what, "config %d", c.config);
+                else std::snprintf(what, sizeof what, "config %d, %s %02d on %c", c.config, c.config == 50 ? "4U" : "2U", c.preset, 'A' + c.unit);
+                std::string why = g.loaded ? "" : "did not load";
+                not_loaded += !g.loaded;
+                for (int u = 0; u < 4 && why.empty(); u++) {
+                    const std::string uu(1, char('A' + u)), lcd = g.lcd[u];
+                    const std::string byp = g.r.param[size_t(param(("bypass" + uu).c_str()))], mode = g.r.param[size_t(param(("mode" + uu).c_str()))];
+                    int n = 0;
+                    for (int k = 0; k < dp4::kSlots; k++) n += !g.r.param[size_t(slot(u, k))].empty();
+                    const bool shown = n > 0 && !byp.empty() && !mode.empty();
+                    const bool os_own = lcd.size() >= 32 && lcd[0] == 'A' + u && lcd[1] == ':';
+                    const std::string seen = "LCD [" + lcd.substr(0, 16) + "|" + (lcd.size() >= 32 ? lcd.substr(16, 16) : "") + "], shown: bypass [" + byp +
+                                             "] mode [" + mode + "] " + std::to_string(n) + " slots";
+                    if (os_own != shown) {
+                        why = "unit " + uu + " " + seen;
+                        break;
+                    }
+                    if (!os_own) {
+                        if (lcd.size() < 2 || lcd[1] != ':' || lcd[0] < 'A' || lcd[0] >= 'A' + u || !g.r.param[size_t(PPresetA + u)].empty() || n || !byp.empty() || !mode.empty())
+                            why = "unit " + uu + " neither its own page nor an earlier unit's: " + seen;
+                        else if (ganged_n++ < 6)
+                            ganged_list += (ganged_list.empty() ? "" : ", ") + std::string(what) + " " + uu + " (" + lcd.substr(0, 2) + ")";
+                        continue;
+                    }
+                    own_n++;
+                    no_preset_n += g.r.param[size_t(PPresetA + u)].empty();
+                    // as many slots as the algorithm the page names has fields before its modulation pages
+                    const std::string name = trim(lcd.substr(2, 14));
+                    bool named = false, fits = false;
+                    for (int a = 0; a < dp4::PageReader::kAlgorithms; a++) {
+                        const auto* al = cat->algorithm(a);
+                        if (!al || trim(std::string(al->name).substr(0, 14)) != name) continue;
+                        named = true;
+                        fits = fits || al->before_modulation() == n;
+                    }
+                    if (!named || !fits) {
+                        why = "unit " + uu + (named ? " slots against the catalog's " : " no catalog algorithm named [") + name + (named ? "" : "]") + ": " + seen;
+                        break;
+                    }
+                    const std::string line = lcd.substr(16, 16);
+                    const int mix = after(line, "Mix="), vol = after(line, "Volume=");
+                    if (mix < 0 || vol < 0) continue;   // a first page without both (the algorithm's own)
+                    values++;
+                    const std::string lm = g.r.label[size_t(slot(u, 0))], lv = g.r.label[size_t(slot(u, 1))];
+                    const std::string rm = trim(g.r.param[size_t(slot(u, 0))]), rv = trim(g.r.param[size_t(slot(u, 1))]);
+                    if (lm != "Mix" || lv != "Volume" || rm.empty() || rv.empty() || std::atoi(rm.c_str()) != mix || std::atoi(rv.c_str()) != vol)
+                        why = "unit " + uu + " slots 1-2 [" + lm + " " + rm + ", " + lv + " " + rv + "]: " + seen;
+                }
+                if (why.empty()) ok++;
+                else if (first_bad.empty()) first_bad = std::string(what) + ": " + why;
+            }
+            check(built && ok == int(cases.size()) && not_loaded == 0,
+                  std::to_string(ok) + " of " + std::to_string(cases.size()) + " loads (52 configurations, 2U 00-99 on A and on C of config 51, 4U "
+                  "00-99 on A of config 50; " + std::to_string(hs.size()) + " instances) against the OS's EDIT pages (EDIT, each unit key): " +
+                  std::to_string(own_n) + " units with a page of their own, each shown with bypass, bypass mode and the named algorithm's "
+                  "slots (" + std::to_string(no_preset_n) + " of them taking no preset of their own; Mix and Volume as the page prints them on " +
+                  std::to_string(values) + "); " + std::to_string(ganged_n) + " ganged (the key opens an earlier unit's page), nothing shown: " +
+                  ganged_list + (ganged_n > 6 ? " ..." : "") + (first_bad.empty() ? "" : "; first " + first_bad));
         }
     }
 

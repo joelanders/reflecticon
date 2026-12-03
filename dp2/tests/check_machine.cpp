@@ -36,7 +36,8 @@
 //      entries whose values are names as lists, their names the OS's own and each name setting the value
 //      it stands for; the rows every setting has never blank, unit B's bypass rows hidden while one 2U
 //      algorithm runs on both units), every configuration 0-199 from the host (named as the unit holds it,
-//      the 2-Unit Preset reading "the configuration's", the 1-Unit Presets shown only in the 92 2-source ones), a
+//      the 2-Unit Preset reading "the configuration's", the 1-Unit Presets shown only in the 92 2-source ones,
+//      unit B's rows hidden exactly where the OS's EDIT pages with B pressed show unit A's), a
 //      configuration from the panel (CONFIG, SELECT, the knob, SELECT) and WRITE/CANCEL, bypass and its
 //      mode (dry or silent, heard; a program load keeps it), the latency the host is told (an impulse with
 //      both units bypassed after the boot, at three rates), the INPUT 1, INPUT 2 and OUTPUT pots (input 2
@@ -451,6 +452,60 @@ int main(int argc, char** argv) {
                       "], display [" + g.panel().alpha + "], Mix A [" + mix_a + "] B [" + mix_b + "] (the panel's edit: not loaded again)" +
                       (r.status.empty() ? "" : " (" + r.status + ")"));
         }
+    }
+
+    // A move back to what the host held before an adopt is a move (the DP/4 playtest's stale default: a
+    // machine that compares each move with what set_params() last had misses one that lands there, as an
+    // adopt never passes through set_params(); kit::Host::adopt says what the host holds, Machine::adopted).
+    // After the boot's offer, unit A's Mix to its default 0, as the DP/4 was seen to lose it, and back. Then
+    // one value set on the panel (EDIT, the knob down: Mix 97) and adopted, the host's Mix back to the 99 it
+    // held: the only value that offer changed, so nothing else shows the host took it (round 12's machine
+    // went by that, and lost this move: the unit stayed at 97 under the host's 99).
+    {
+        const int a01 = param("a01"), b01 = param("b01");
+        Params p(t.info);
+        kit::Host* h = nullptr;
+        render(t, roms, p, 48000, 0.2, [](int) { return 256; }, &h);
+        std::unique_ptr<kit::Host> host(h);
+        run_audio(*host, 1.0);
+        const bool boot_offer = adopt(*host, p);
+        const float a_offered = p.v[size_t(a01)].load();
+        const std::string r0 = host->readouts().param[size_t(a01)];
+        p.v[size_t(a01)].store(float(t.info.params[size_t(a01)].def));
+        host->sync();
+        run_audio(*host, 1.0);
+        const std::string r1 = host->readouts().param[size_t(a01)];
+        p.v[size_t(a01)].store(a_offered);
+        host->sync();
+        run_audio(*host, 1.0);
+        const std::string r2 = host->readouts().param[size_t(a01)];
+        check(boot_offer && r0 == "99" && r1 == "00" && r2 == "99" && host->readouts().status.empty(),
+              "after the boot's offer (A Mix [" + r0 + "]), A Mix to its default " + std::to_string(int(t.info.params[size_t(a01)].def)) +
+                  ": [" + r1 + "]; back: [" + r2 + "]");
+        press(*host, {dp2plug::KeyEdit});
+        run_audio(*host, 0.5);
+        press(*host, {dp2plug::KeyKnobDown, dp2plug::KeyKnobDown, dp2plug::KeyKnobDown});   // the OS takes the second detent
+        run_audio(*host, 0.5);
+        const std::string edit = host->panel().alpha;
+        press(*host, {dp2plug::KeySelect});
+        run_audio(*host, 1.5);
+        std::vector<float> held(p.v.size());
+        for (size_t i = 0; i < held.size(); i++) held[i] = p.v[i].load();
+        const bool panel_offer = adopt(*host, p);
+        int mix = -1, changed = 0;
+        for (size_t i = 0; i < held.size(); i++)
+            if (p.v[i].load() != held[i]) changed++, mix = int(i) == a01 || int(i) == b01 ? int(i) : mix;
+        const std::string m0 = mix >= 0 ? host->readouts().param[size_t(mix)] : "";
+        if (mix >= 0) p.v[size_t(mix)].store(held[size_t(mix)]);
+        host->sync();
+        run_audio(*host, 1.0);
+        const auto r = host->readouts();
+        const std::string m1 = mix >= 0 ? r.param[size_t(mix)] : "";
+        check(panel_offer && mix >= 0 && changed == 1 && m0 == "97" && m1 == "99" && r.status.empty() &&
+                  edit.find("Mix=97") != std::string::npos,
+              "the panel: EDIT, knob down 3 [" + edit + "], adopted: " + std::to_string(changed) + " value changed (" +
+                  (mix >= 0 ? t.info.params[size_t(mix)].id : std::string("no Mix")) + " [" + m0 + "]); the host's back to the " +
+                  "value it held: [" + m1 + "]" + (r.status.empty() ? "" : " (" + r.status + ")"));
     }
 
     // a 1U preset picked on the panel, as the User's Guide selects one: CONFIG, the knob to configuration 52
@@ -1422,15 +1477,19 @@ int main(int argc, char** argv) {
 
         // every configuration from the host: loaded by the unit's OS (CC 32 and a program change on channel 3), the
         // readout its list name and the display's name, the 1-Unit Preset rows shown exactly where its units take
-        // them (byte $57 of its record), the 2-Unit Preset at -1
+        // them (byte $57 of its record), the 2-Unit Preset at -1. Unit B's rows hidden exactly where the OS has no
+        // unit B of its own: EDIT, then B, shows unit A's page ("A:" and the 2U algorithm spanning both) where
+        // they are hidden, unit B's ("B:") where they are shown, its own algorithm whether or not B takes a preset
+        // of its own (the DP/4 playtest's "units hidden wrongly"; the 200 2-Unit Presets: out/r13 in the
+        // private project, 5 hidden, the catalog's rule above)
         {
             const int cf = param("config");
             Params p(t.info);
             auto h = live(p);
             run_audio(*h, 0.3);
             const Reference ref(roms, h->machine_state());
-            int wrong = 0;
-            std::string first, with_units, want_units;
+            int wrong = 0, b_odd = 0;
+            std::string first, with_units, want_units, b_hidden, first_b;
             int n_units = 0;
             for (int c = 0; c < 200; c++) {
                 p.v[size_t(cf)].store(float(c));
@@ -1450,7 +1509,24 @@ int main(int argc, char** argv) {
                                 r.status.empty();
                 if (!ok && !wrong++)
                     first = std::to_string(c) + ": [" + r.param[size_t(cf)] + "] display [" + l + "] A [" + r.param[size_t(pA)] + "] (" + r.status + ")";
+                // B's bypass, mode, Mix and Volume rows: all gone, or all there
+                const int b02 = param("b02");
+                const bool hidden = r.param[size_t(byB)].empty() && r.param[size_t(mdB)].empty() && r.param[size_t(b01)].empty() &&
+                                    r.param[size_t(b02)].empty();
+                const bool shown = !r.param[size_t(byB)].empty() && !r.param[size_t(mdB)].empty() && !r.param[size_t(b01)].empty() &&
+                                   !r.param[size_t(b02)].empty();
+                press(*h, {dp2plug::KeyEdit, dp2plug::KeyB});
+                const std::string eb = h->panel().alpha;
+                press(*h, {dp2plug::KeySelect});
+                run_audio(*h, 1.0);
+                if (hidden) b_hidden += " " + std::to_string(c);
+                if ((eb.rfind(hidden ? "A:" : "B:", 0) != 0 || hidden == shown) && !b_odd++)
+                    first_b = std::to_string(c) + (hidden ? " hidden" : shown ? " shown" : " partly shown") + ", EDIT, B: [" + eb + "]";
             }
+            check(b_odd == 0 && !b_hidden.empty(),
+                  "unit B's rows (bypass, mode, Mix, Volume) hidden in configurations" + b_hidden + ", where EDIT, B shows unit A's "
+                  "page (one 2U algorithm on both), and shown in the others, where it shows unit B's own" +
+                      (b_odd ? " (" + std::to_string(b_odd) + " not, first " + first_b + ")" : ""));
             // the 2-source ones as the probe found them loading each: 33, 52, 100-139, 150-199 (92)
             std::string want_list = " 33 52";
             for (int c = 100; c < 200; c++)
