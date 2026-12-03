@@ -180,10 +180,12 @@ constexpr Setting kSettings[] = {
 };
 constexpr int NumSettings = int(sizeof kSettings / sizeof kSettings[0]);
 constexpr int kMaxNrpn = 133;
-// The longest a reverb rings, measured: each reverb algorithm on its longest settings (SIZE, DECAY,
-// DAMPING, BASS multiplier at their tops; V-Verb's band decays too), until 60 dB down
-// [E: check_machine --tails, "longest"], rounded up. The tail check runs these settings.
-constexpr double kReverbTail = 75;
+// The tail told: one figure for the machine, covering the factory memories and combis as they are
+// (a combi with its own routing): the kit's tail check over all 301 rings 12.2 s at most (memory 130
+// WIDE SPACE) [E: check_machine --preset-tails], and the figure is that rounded up to 10 s, or 30 s
+// if under it (shared/README.md, Tails). Settings pushed to their extremes
+// ring longer (check_machine --extremes); the arrangement is extended for those.
+constexpr double kTailSeconds = 30;
 constexpr int NumAll = NumParams + 2 * NumSettings;
 constexpr size_t pidx(int e, size_t i) { return size_t(NumParams) + size_t(e) * size_t(NumSettings) + i; }
 
@@ -466,36 +468,21 @@ public:
     }
     long latency() const override { return std::lround(latency_); }
     bool live_readouts() const override { return true; }   // a combi changes the memories and routing
-    // The reverbs ring at most kReverbTail (Info::tail_seconds; shared/README.md, Tails). A delay
-    // line fed back (Delay, Xover: each line's time and FEEDB as the display reads them) rings
-    // longer at high feedback: a repeat at gain g is 60 dB down after 3 / -log10 g repeats, taken
-    // with no loss inside the loop, so the feedback EQ only shortens it. At full feedback (FEEDB
-    // -100 % or +100 %, step 0 or 200; also the chorus's) it repeats for good. A line whose text is
-    // not made yet counts as endless until it is.
+    // kTailSeconds, or endless where the unit holds: FEEDB of a delay line at -100 % or +100 % (step 0
+    // or 200), the chorus's feedback at its ends, and the phaser's resonance at its top (measured: no
+    // decay in 400 s; at one step below, 25.2 s) [E: check_machine --ring].
     double tail_seconds() const override {
-        double tail = -1;
+        constexpr double endless = std::numeric_limits<double>::infinity();
+        auto fw = [&](int e, int nrpn) { return fw_val_[e][size_t(setting_index(nrpn))].load(std::memory_order_relaxed); };
         for (int e = 0; e < 2; e++) {
-            const int f = fw_val_[e][size_t(setting_index(106))].load(std::memory_order_relaxed);
-            if (f == 0 || f == 200) return std::numeric_limits<double>::infinity();
-            for (auto [time, fb] : {std::pair{61, 62}, {69, 70}, {77, 78}}) {
-                const int g = fw_val_[e][size_t(setting_index(fb))].load(std::memory_order_relaxed);
-                const int d = fw_val_[e][size_t(setting_index(time))].load(std::memory_order_relaxed);
-                if (g < 0 || d < 0 || g == 100) continue;   // not in the running algorithm, or no feedback
-                if (g == 0 || g == 200) return std::numeric_limits<double>::infinity();
-                std::string txt;
-                if (!get_text(text_[e][size_t(setting_index(time))], d, txt)) return std::numeric_limits<double>::infinity();
-                char* end = nullptr;
-                const double x = std::strtod(txt.c_str(), &end);
-                while (end && *end == ' ') end++;
-                double sec;
-                if (end && end[0] == 'm' && end[1] == 's') sec = x / 1000;
-                else if (end && end[0] == 's') sec = x;
-                else return std::numeric_limits<double>::infinity();
-                const double gain = std::abs(g - 100) / 100.0;
-                tail = std::max(tail, sec * 3 / -std::log10(gain));
-            }
+            for (int fb : {62, 70, 78, 106})
+                if (fw(e, fb) == 0 || fw(e, fb) == 200) return endless;
+            const size_t res = size_t(setting_index(89));
+            if (alg_pub_[e].load(std::memory_order_relaxed) == 11 && fw(e, 89) >= 0 &&
+                fw(e, 89) == top_pub_[e][res].load(std::memory_order_relaxed))
+                return endless;
         }
-        return tail > kReverbTail ? tail : -1;
+        return kTailSeconds;
     }
 
     // The flash image's own memories and combis, by the names it stores (empty records left out).
@@ -711,6 +698,9 @@ private:
     static constexpr double kPowerOnQuietMs = 2000;   // the firmware's power-on loads come in two bursts 1.3 s apart (core/SOURCE.md)
     static constexpr double kLoadQuietMs = 500;   // a load's DSP writes pause 69 ms at most [E: check_machine 2b]
     static constexpr double kKeyHoldMs = 80;   // the firmware scans the keys every 8 ticks and wants 3 scans
+    // a load's DSP writes end within kLoadWritesMs after it shows (1808 ms at most over every memory
+    // and stored combi) and pause at most kLoadPauseMs inside it (69 ms) [E: check_machine 2b, VVERB_ALL_LOADS]
+    static constexpr double kLoadWritesMs = 2000, kLoadPauseMs = 100;
     static constexpr double kLoadMs = 4000;    // a load by MIDI is done when the firmware holds it, or after this
     static constexpr int kTextsPerBlock = 4;   // display texts made per process() call (a memory load changes ~30)
     static constexpr double kTextAgainMs = 30;  // an engine's texts made once more this long after its values change
@@ -795,6 +785,7 @@ private:
             auto& slot = slot_[e];
             if (int(alg) != alg_[e]) {
                 alg_[e] = int(alg);
+                alg_pub_[e].store(int(alg), std::memory_order_relaxed);
                 slot.fill(-1);
                 fmt_val_[e].fill(-1);
                 if (alg < 14) {
@@ -1024,8 +1015,9 @@ private:
         for (int e = 0; e < 2; e++) {
             if (loading_[e] && ((load_target_[e] != 0 && seen_.single[e] == load_target_[e]) || now > load_until_[e]))
                 loading_[e] = false;
-            if (seen_.single[e] != texts_single_[e]) texts_single_[e] = seen_.single[e], texts_wait_[e] = true;
-            if (texts_wait_[e] && now - last_write_ms_ >= kLoadQuietMs) texts_wait_[e] = false, fmt_val_[e].fill(-1);
+            if (seen_.single[e] != texts_single_[e]) texts_single_[e] = seen_.single[e], texts_wait_[e] = true, texts_from_[e] = now;
+            if (texts_wait_[e] && (now - last_write_ms_ >= kLoadPauseMs || now - texts_from_[e] >= kLoadWritesMs))
+                texts_wait_[e] = false, fmt_val_[e].fill(-1);
         }
     }
 
@@ -1137,14 +1129,16 @@ private:
     kit::PanelKeyQueue<64> keys_;
     std::array<std::atomic<int>, 5> detents_{};
     bool loading_[2] = {false, false};
-    // an engine that has just loaded a memory (by MIDI or on the panel): its texts wait until the
-    // link has carried no DSP write for kLoadQuietMs, since DECAY's text follows state the firmware
-    // works out from the load's last writes [E: check_machine 9, memories 2-14 in turn]
+    // an engine that has just loaded a memory (by MIDI or on the panel): its texts wait until that
+    // load's DSP writes have ended (no write for kLoadPauseMs, or kLoadWritesMs after the firmware
+    // shows the memory, whichever comes first), since DECAY's text follows state the firmware works
+    // out from the load's last writes [E: check_machine 9, memories 2-14 in turn]. A host or panel
+    // edit, or the other engine, does not start it nor keep it past kLoadWritesMs [E: check_machine 9].
     bool texts_wait_[2] = {false, false};
     uint32_t texts_single_[2] = {0, 0};
-    uint64_t writes_seen_ = 0;
     bool texts_primed_ = false;
-    double last_write_ms_ = 0;
+    double texts_from_[2] = {0, 0}, last_write_ms_ = 0;
+    uint64_t writes_seen_ = 0;
     double load_until_[2] = {0, 0};
     mutable kit::FirmwareOffer offer_;
     mutable std::vector<float> offered_vec_;
@@ -1162,6 +1156,7 @@ private:
     std::array<int16_t, kMaxNrpn> setting_of_ = filled<kMaxNrpn>(-1);
     std::array<std::array<int8_t, NumSettings>, 2> slot_{};
     static constexpr int16_t kNotBusy = -2;
+    std::atomic<int> alg_pub_[2] = {-1, -1};   // each engine's algorithm, for tail_seconds()
     std::array<PerSetting, 2> slot_max_{}, busy_from_ = {filled(kNotBusy), filled(kNotBusy)};
     std::array<PerSetting, 2> fw_ = {filled(-1), filled(-1)}, cur_set_ = {filled(-1), filled(-1)},
                               sent_set_ = {filled(-1), filled(-1)};
@@ -1222,7 +1217,7 @@ kit::Info make_info() {
     i.settings_name = "ReflecticonVVerb";
     i.rom_env = "VVERB_ROMPATH";
     i.inputs = 2;
-    i.tail_seconds = kReverbTail;
+    i.tail_seconds = kTailSeconds;
     using K = kit::Param;
     i.params = {
         {"progA", "Engine A memory", K::Int, 1, 200, 1, {}, ""},

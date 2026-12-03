@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <random>
 #include <set>
 #include <sstream>
 #include <ctime>
@@ -163,19 +164,29 @@ int main(int argc, char** argv) {
             check(u.power_on(roms.bytes(0), false, &err, 2000), "power-on" + err);
             std::printf("       the firmware's timer tick: %.3f ms of unit time (an encoder's quadrature state lasts one)\n",
                         double(u.sys.timer0.load + 1) * u.sys.steps_per_timer_count() / 16000.0);
-            double worst_shown = 0, worst_gap = 0, worst_end = 0;
+            double worst_shown = 0, worst_gap = 0, worst_end = 0, worst_after = 0;
             bool shown_after = true;
-            std::string slow;
-            for (int prog = 1; prog <= 200; prog += (prog < 14 ? 1 : 7)) {
+            std::string slow, late;
+            // VVERB_ALL_LOADS: every memory and every stored combi (else memories 1-14 and every 7th)
+            const bool all = std::getenv("VVERB_ALL_LOADS") != nullptr;
+            std::vector<std::pair<int, int>> loads;   // (engine or 2 for a combi, number)
+            for (int prog = 1; prog <= 200; prog += (all || prog < 14 ? 1 : 7)) loads.push_back({0, prog});
+            for (int c = 1; all && c <= 200; c++)
+                if (!u.combi_name(c).empty()) loads.push_back({2, c});
+            for (auto [eng, prog] : loads) {
                 const double t0 = u.ms();
-                u.program(0, prog);
+                const uint32_t want_a = eng == 0 ? uint32_t(prog) : 0;
+                const uint32_t a0 = u.sys.r32(0xC0200680), b0 = u.sys.r32(0xC0200684);
+                u.program(eng, prog);
                 double shown = -1, last = t0, gap = 0;
                 uint64_t n = u.link.write_cmds;
                 u.board.in_n = 0;
                 while (u.ms() - last < 3000 && u.ms() - t0 < 20000) {
                     u.board.in_pos = u.board.out_n = 0;
                     u.run_block();
-                    if (shown < 0 && u.sys.r32(0xC0200680) == uint32_t(prog)) shown = u.ms() - t0;   // kSingleA
+                    if (shown < 0 && (eng == 0 ? u.sys.r32(0xC0200680) == want_a   // kSingleA
+                                               : (u.sys.r32(0xC0200680) != a0 || u.sys.r32(0xC0200684) != b0 || u.ms() - t0 > 50)))
+                        shown = u.ms() - t0;
                     if (u.link.write_cmds != n) {
                         n = u.link.write_cmds;
                         if (u.ms() - t0 > 1) gap = std::max(gap, u.ms() - last);
@@ -183,16 +194,19 @@ int main(int argc, char** argv) {
                     }
                 }
                 const double end = last - t0;
+                if (shown >= 0 && end - shown > worst_after) worst_after = end - shown, late = (eng == 2 ? "combi " : "memory ") + std::to_string(prog);
                 if (shown > worst_shown) slow = std::to_string(prog);
                 worst_shown = std::max(worst_shown, shown), worst_gap = std::max(worst_gap, gap), worst_end = std::max(worst_end, end);
                 shown_after = shown_after && shown >= 0;
             }
-            char b[300];
-            std::snprintf(b, sizeof b, "memories 1-14 and every 7th to 200 on engine A: shown after %.0f ms at most (memory %s), "
-                                       "DSP writes end %.0f ms after the change at most, longest pause inside a load %.0f ms",
-                          worst_shown, slow.c_str(), worst_end, worst_gap);
-            check(shown_after && worst_shown < 4000 && worst_end < 4000 && worst_gap < 500,
-                  std::string(b) + " (the machine waits up to 4000 ms for a load and takes 500 ms without a write as its end)");
+            char b[400];
+            std::snprintf(b, sizeof b, "%s: shown after %.0f ms at most (memory %s), "
+                                       "DSP writes end %.0f ms after the change at most and %.0f ms after the load shows (%s), longest pause inside a load %.0f ms",
+                          all ? "all 200 memories on engine A and every stored combi" : "memories 1-14 and every 7th to 200 on engine A",
+                          worst_shown, slow.c_str(), worst_end, worst_after, late.c_str(), worst_gap);
+            check(shown_after && worst_shown < 4000 && worst_after < 2000 && worst_gap < 100,
+                  std::string(b) + " (the machine: a load not shown is given up after 4000 ms; its texts wait for its writes to end, "
+                                   "a pause of 100 ms or 2000 ms after it shows; before audio, 500 ms without a write ends it)");
         }
     };
     // 2c, also alone with --names: every setting of every algorithm, every value's display text
@@ -350,6 +364,38 @@ int main(int argc, char** argv) {
                 check(other == 0, b);
             }
             {
+                // engine A loads memory 3 while engine B's DECAY is automated every 64 ms for 6 s: each of
+                // A's readouts is text again within the load's own write time (kLoadWritesMs), and stays
+                // text however B's setting moves
+                Params p(t.info);
+                auto h = open(p, "");
+                play(*h, 0.5);
+                kit_test::adopt(*h, p);
+                const size_t bdecay = size_t(param_index(t, "bDecay"));
+                p.v[ProgA].store(3.0f);
+                h->sync();
+                const double hold = 2.0;   // the machine's kLoadWritesMs
+                int busy_late = 0, shown = 0;
+                std::string late_at;
+                for (int k = 0; k < int(6.0 / (1024 / 48000.0)); k++) {
+                    if (k % 3 == 0) {   // every 64 ms
+                        p.v[bdecay].store(float(20 + (k / 3) % 60));
+                        h->sync();
+                    }
+                    play(*h, 1024 / 48000.0);
+                    const double at = (k + 1) * 1024 / 48000.0;
+                    if (at < hold + 0.3) continue;   // the load (shown within about 10 ms), then its texts made (4 a block)
+                    const auto r = h->readouts().param;
+                    for (size_t i = NumParams; i < NumParams + (r.size() - NumParams) / 2; i++)   // engine A's
+                        if (!r[i].empty()) {
+                            shown++;
+                            if (r[i] == "\u2026") busy_late++, late_at = " (" + t.info.params[i].id + " at " + std::to_string(at) + " s)";
+                        }
+                }
+                check(shown > 0 && busy_late == 0, "memory 3 on A while B's DECAY moves every 64 ms: A's readouts are text from " + std::to_string(hold + 0.3).substr(0, 4) +
+                                                       " s on (" + std::to_string(busy_late) + " busy of " + std::to_string(shown) + late_at + ")");
+            }
+            {
                 // a combi: its loads done when the firmware holds the combi's memories; a change after it
                 // is an edit, not a reload; a session under it keeps its edits
                 Params p(t.info);
@@ -446,28 +492,241 @@ int main(int argc, char** argv) {
     };
     // each algorithm on its longest settings (memories 1-14 are algorithms 0-13), engine A alone,
     // booted with them as a session (the host's first values only note where it stands)
-    auto longest = [&] {
-        auto on = [&](int prog) {
-            auto v = defaults(t);
-            v[ProgA] = float(prog), v[Inputs] = 0, v[Output] = 0;
-            return v;
-        };
-        const char* rev = " 15=99 16=100 17=130 25=100";   // SIZE, DECAY, DAMPING (its highest frequency), BASS multiplier at their tops
-        std::vector<kit_test::Setting> c;
-        const char* names[8] = {"V-VERB", "HALL", "CATHEDRAL", "THEATER", "GOLD PLATE", "AMBIENCE", "GATED", "REVERSE"};
-        for (int prog = 1; prog <= (std::getenv("VVERB_TAILS_FIRST") ? std::atoi(std::getenv("VVERB_TAILS_FIRST")) : 8); prog++)
-            c.push_back({std::to_string(prog) + " " + names[prog - 1] + " longest", on(prog),
-                         "vv2 " + std::to_string(prog) + " 2" + rev + (prog == 1 ? " 33=100 34=100 35=100" : "")});
-        c.push_back({"9 DELAY, feedback 99 %", on(9), "vv2 9 2 61=600 62=199 69=600 70=199"});
-        c.push_back({"10 XOVER, feedback 99 %", on(10), "vv2 10 2 61=600 62=199 69=600 70=199 77=600 78=199"});
-        c.push_back({"11 CHORUS, feedback 99 %", on(11), "vv2 11 2 106=199"});
-        c.push_back({"12 PHASER, resonance top", on(12), "vv2 12 2 89=100"});
-        c.push_back({"13 TREMOLO", on(13), "vv2 13 2"});
-        c.push_back({"14 COMPRESSOR", on(14), "vv2 14 2"});
-        return c;
+    // A ring on engine A alone (memory `prog`, booted with `state`, 3 s of silence first): from the
+    // end of one second of noise to the last 512-sample block whose louder channel's RMS is above
+    // 60 dB under its loudest block, run for `limit` seconds; a ring reaching the last 2 s of that is
+    // taken along the last 8 s's slope (exact = false). No allowance for standing residue.
+    auto ring_of = [&](int prog, const std::string& state, double limit, bool* exact) {
+        kit_test::Params p(t.info);
+        auto d = defaults(t);
+        d[ProgA] = float(prog), d[Inputs] = 0, d[Output] = 0;
+        for (size_t i = 0; i < d.size(); i++) p.v[i].store(d[i]);
+        kit::Host h(t, p.ptrs());
+        std::string err;
+        h.prepare(48000, 512);
+        h.install(t.boot(roms, state, &err));
+        const int n = 512;
+        std::vector<float> in(n, 0.0f), ol(n), orr(n);
+        const float* ins[2] = {in.data(), in.data()};
+        const double settle = std::getenv("VVERB_RING_SETTLE") ? std::atof(std::getenv("VVERB_RING_SETTLE")) : 3.0;   // as the kit's tail check
+        for (int k = 0; k < int(settle * 48000 / n); k++) h.process(ins, ol.data(), orr.data(), n);
+        std::mt19937 rng(5);
+        std::normal_distribution<float> nd(0, 0.1f);
+        const int burst = 48000 / n;
+        const double per = double(n) / 48000;
+        std::vector<double> db;
+        double peak = -300;
+        const int total = burst + int(limit / per) + 1;
+        for (int k = 0; k < total; k++) {
+            for (auto& x : in) x = k < burst ? nd(rng) : 0.0f;
+            h.process(ins, ol.data(), orr.data(), n);
+            double el = 0, er = 0;
+            for (int i = 0; i < n; i++) el += double(ol[size_t(i)]) * ol[size_t(i)], er += double(orr[size_t(i)]) * orr[size_t(i)];
+            const double L = 10 * std::log10(std::max(el, er) / n + 1e-30);
+            db.push_back(L);
+            peak = std::max(peak, L);
+        }
+        if (peak < -120) {   // nothing comes out
+            *exact = true;
+            return 0.0;
+        }
+        // the last block above the line, as the kit's tail check takes it (a modulated tail dips
+        // under the line and comes back)
+        int last = -1;
+        for (int k = burst; k < total; k++)
+            if (db[size_t(k)] > peak - 60) last = k;
+        const double ring = last < 0 ? 0.0 : (last + 1 - burst) * per;
+        if (ring < limit - 2.0) {
+            *exact = true;
+            return ring;
+        }
+        *exact = false;
+        const size_t m = size_t(8.0 / per), e = db.size();
+        double sx = 0, sy = 0, sxx = 0, sxy = 0;
+        for (size_t i = e - m; i < e; i++) {
+            const double x = double(i) * per, y = db[i];
+            sx += x, sy += y, sxx += x * x, sxy += x * y;
+        }
+        const double slope = (double(m) * sxy - sx * sy) / (double(m) * sxx - sx * sx);
+        if (slope > -0.01) return 1e4;
+        return limit + std::max(0.0, db.back() - (peak - 60)) / -slope;
     };
-    if (argc > 2 && !std::strcmp(argv[2], "--tails")) {   // the tail check on the longest settings alone (KIT_TAIL_MEASURE, KIT_TAIL_VERBOSE)
-        fails += kit_test::run_tail_check(t, roms, longest(), 3.0, 100000);
+    // --preset-tails FIRST STEP: the kit's tail check on factory presets FIRST, FIRST+STEP, ... (to
+    // run all 301 in several processes; with KIT_TAIL_MEASURE and KIT_TAIL_VERBOSE it prints each ring)
+    if (argc > 4 && !std::strcmp(argv[2], "--preset-tails")) {
+        std::vector<kit_test::Setting> part;
+        {
+            kit_test::Params p(t.info);
+            kit::Host h(t, p.ptrs());
+            std::string err;
+            h.prepare(48000, 512);
+            h.install(t.boot(roms, "", &err));
+            const auto presets = h.presets();
+            for (size_t i = size_t(std::atoi(argv[3])); i < presets.size(); i += size_t(std::max(1, std::atoi(argv[4]))))
+                part.push_back({presets[i].name, presets[i].values});
+        }
+        return kit_test::run_tail_check(t, roms, part, 3.0, 1 << 30);
+    }
+    // --ring P "vv2 P 2 n=v ..." [limit]: one ring, as ring_of measures it
+    if (argc > 4 && !std::strcmp(argv[2], "--ring")) {
+        bool ex = false;
+        const double r = ring_of(std::atoi(argv[3]), argv[4], argc > 5 ? std::atof(argv[5]) : 400, &ex);
+        std::printf("memory %s, %s: %s%.1f s\n", argv[3], argv[4], ex ? "" : "over (along the slope) ", r);
+        return 0;
+    }
+    // each algorithm on the longest settings --tail-search found (engine A alone, DRY off), and Delay
+    // and Xover at 99 % feedback (their tail told from the settings)
+    const char* kLongestFound[14] = {
+        "vv2 1 2 0=0 1=51 2=100 3=0 4=0 5=90 6=78 7=3 8=24 9=29 10=86 11=63 12=0 13=0 14=0 15=99 16=100 18=29 27=1 28=33 29=16 30=0 31=0 32=40 33=100 34=100 35=100 36=400 37=280 38=362",
+        "vv2 2 2 0=0 1=55 2=65 3=0 4=200 7=0 8=53 9=29 10=0 11=0 12=0 15=99 16=100 17=130 18=29 19=49 25=100 26=200 27=0 28=0 29=38",
+        "vv2 3 2 0=0 1=57 2=100 3=33 4=0 7=0 8=86 9=29 10=0 11=0 12=0 15=99 16=100 17=0 18=29 25=100 26=200 27=0 28=35 29=28",
+        "vv2 4 2 0=0 1=62 2=100 3=9 4=200 7=0 8=42 9=17 10=0 11=0 12=0 15=99 16=100 17=0 18=29 19=38 20=12 25=100 27=0 28=27 29=27",
+        "vv2 5 2 0=0 1=53 2=82 4=200 9=29 10=0 11=0 12=0 15=99 16=100 17=0 18=0 25=100 27=0 28=9 29=67 40=100 41=61 42=49 43=42 44=46 45=10 46=91 47=33 48=31 49=67 50=108 51=156",
+        "vv2 6 2 0=0 1=55 4=200 10=122 11=0 12=0 15=99 16=100 18=29 19=34",
+        "vv2 7 2 0=0 1=53 4=200 10=111 11=66 12=0 15=99 16=100 18=29 20=5 21=24 25=100 26=154",
+        "vv2 8 2 0=0 1=49 4=200 10=100 11=82 12=0 15=99 16=100 18=29 22=39 25=100 26=150",
+        "vv2 9 2 0=0 1=54 52=94 53=0 54=64 55=0 60=350 61=500 62=100 63=72 67=0 68=74 69=500 70=100 71=72 75=100 109=147 110=0 111=34 112=0",
+        "vv2 10 2 0=0 1=55 56=0 57=2 58=66 59=1 60=300 61=600 62=100 63=100 64=44 65=3 66=0 67=17 68=43 69=600 70=100 71=88 72=0 73=58 74=0 75=50 76=44 77=600 78=100 79=55 80=0 81=0 82=55 83=77",
+        "vv2 11 2 52=0 53=0 54=0 55=0 84=100 85=8 86=100 87=0 95=0 96=160 97=50 98=100 99=2 100=0 103=18 105=50 106=199 107=0 108=0 109=0 110=40 111=0 112=40 113=100 114=0 115=0 116=0",
+        "vv2 12 2 84=55 85=4 88=8 89=99 90=99 91=100 92=0 93=0 94=130 95=99 101=0 102=99 103=36 104=100 105=40 113=31 114=62 115=290 116=192",
+        "vv2 13 2 84=69 85=12 95=74 103=36 105=50 113=26 114=105 115=259 116=169",
+        "vv2 14 2 117=84 118=6 119=0 120=4 121=150 122=99 123=137 124=10 125=0 126=183 127=34 128=0 129=0 130=0 131=0 132=334",
+    };
+    const char* kAlgNames[14] = {"V-VERB", "HALL", "CATHEDRAL", "THEATER", "GOLD PLATE", "AMBIENCE", "GATED",
+                                 "REVERSE", "DELAY", "XOVER", "CHORUS", "PHASER", "TREMOLO", "COMPRESSOR"};
+    // --extremes: each algorithm on the longest settings --tail-search found, and Delay and Xover at
+    // 99 % feedback, measured as ring_of measures them (to 400 s, no residue allowance). Printed, not
+    // judged: the tail told covers the factory memories and combis, and these ring longer.
+    auto extremes = [&] {
+        std::printf("each algorithm on its longest settings found (printed, not judged against the tail told, %.0f s)\n",
+                    t.info.tail_seconds);
+        auto one = [&](const std::string& name, int prog, const char* state) {
+            bool ex = false;
+            const double r = ring_of(prog, state, 400, &ex);
+            std::printf("       %-26s rings %s%.1f s\n", name.c_str(), ex ? "" : "over ", r);
+            std::fflush(stdout);
+        };
+        for (int prog = 1; prog <= 14; prog++)
+            one(std::to_string(prog) + " " + kAlgNames[prog - 1], prog, kLongestFound[prog - 1]);
+        one("9 DELAY, feedback 99 %", 9, "vv2 9 2 0=0 61=600 62=199 69=600 70=199");
+        one("10 XOVER, feedback 99 %", 10, "vv2 10 2 0=0 61=600 62=199 69=600 70=199 77=600 78=199");
+    };
+    // 10: where the unit holds, the tail told is endless: FEEDB at +100 % on Delay and Xover, the
+    // chorus's feedback at +100 %, the phaser's resonance at its top
+    auto endless_tails = [&] {
+        std::printf("10. where the unit holds, the tail told is endless\n");
+        auto told = [&](int prog, const char* state) {
+            kit_test::Params p(t.info);
+            auto d = defaults(t);
+            d[ProgA] = float(prog), d[Inputs] = 0, d[Output] = 0;
+            for (size_t i = 0; i < d.size(); i++) p.v[i].store(d[i]);
+            kit::Host h(t, p.ptrs());
+            std::string err;
+            h.prepare(48000, 512);
+            h.install(t.boot(roms, state, &err));
+            std::vector<float> z(512, 0.0f), l(512), r(512);
+            const float* zi[2] = {z.data(), z.data()};
+            for (int k = 0; k < 200; k++) h.process(zi, l.data(), r.data(), 512);
+            h.sync();
+            return h.tail();
+        };
+        const double off = told(9, "vv2 9 2 62=150");
+        check(off >= 0 && std::isfinite(off), "9 DELAY at FEEDB +50 %: the fixed tail (" + std::to_string(off) + " s)");
+        for (auto [name, prog, state] : {std::tuple{"9 DELAY at FEEDB +100 %", 9, "vv2 9 2 62=200"},
+                                          {"10 XOVER at FEEDB -100 %", 10, "vv2 10 2 70=0"},
+                                          {"11 CHORUS at feedback +100 %", 11, "vv2 11 2 106=200"},
+                                          {"12 PHASER at its top resonance", 12, "vv2 12 2 89=100"}}) {
+            const double x = told(prog, state);
+            check(std::isinf(x), std::string(name) + ": endless (" + std::to_string(x) + ")");
+        }
+    };
+    // --tail-search P: memory P's algorithm (1-14) on engine A alone, its longest ring searched for:
+    // from the longest settings found so far (kLongestFound; the first search started from SIZE,
+    // DECAY, DAMPING, BASS and V-Verb's band decays at their tops), each slot set to its lowest and
+    // its highest value in turn, kept where the ring grows, twice round. DRY off; FX LEVEL fixed;
+    // Delay and Xover with FEEDB at 0 % (their lines' feedback is measured apart: --extremes) and the
+    // chorus at 99 % feedback; the phaser's resonance one below its top (at the top it
+    // holds). Rings as ring_of measures them, to 15 s while searching, then the best to its end.
+    if (argc > 3 && !std::strcmp(argv[2], "--tail-search")) {
+        const int prog = std::atoi(argv[3]);
+        std::map<int, int> val, top;   // NRPN -> value, highest
+        {
+            vverb::Unit u;
+            std::string err;
+            if (!u.power_on(roms.bytes(0), false, &err, 2000)) return 1;
+            u.program(0, prog);
+            for (double t0 = u.ms(); u.ms() - t0 < 1500;) {
+                u.board.in_n = 0, u.board.in_pos = u.board.out_n = 0;
+                u.run_block();
+            }
+            while (!vv_arm7_settled(u.sys.cpu())) u.sys.run(1);
+            for (int slot = 0, n = vverbplug::display_slots(u, 0); slot < n; slot++) {
+                const int nrpn = vverbplug::display_slot_nrpn(u, 0, slot);
+                if (nrpn < 0) continue;
+                top[nrpn] = vverbplug::display_slot_max(u, 0, slot);
+                val[nrpn] = int(u.sys.r32(0xC0213D3C + 4 * uint32_t(slot)));
+            }
+        }
+        {   // from the longest settings found so far (kLongestFound) over the memory's own
+            std::istringstream is(std::string(kLongestFound[prog - 1]).substr(4));
+            int p0, eng;
+            is >> p0 >> eng;
+            std::string kv;
+            while (is >> kv) {
+                const auto eq = kv.find('=');
+                const int n = std::atoi(kv.c_str()), v = std::atoi(kv.c_str() + eq + 1);
+                if (val.count(n)) val[n] = std::min(v, top[n]);
+            }
+        }
+        // the levels only scale: DRY off (the dry path in the loudest block would shorten the ring),
+        // FX LEVEL as the memory has it
+        if (val.count(0)) val[0] = 0;
+        // Delay and Xover: the lines' feedback off (FEEDB 0 %, step 100; --extremes measures 99 %)
+        for (int fb : {62, 70, 78})
+            if (val.count(fb) && (prog == 9 || prog == 10)) val[fb] = 100;
+        // Phaser: resonance one below its top (at the top the loop holds: told as endless)
+        if (prog == 12 && val.count(89)) val[89] = top[89] - 1;
+        const std::set<int> fixed = {0, 1, 62, 70, 78, 89, 106};
+        auto state_of = [&](const std::map<int, int>& v) {
+            std::string st = "vv2 " + std::to_string(prog) + " 2";
+            for (auto& [n, x] : v) st += " " + std::to_string(n) + "=" + std::to_string(x);
+            return st;
+        };
+        auto ring = [&](const std::map<int, int>& v, double limit, bool* exact) { return ring_of(prog, state_of(v), limit, exact); };
+        bool ex = false;
+        double best = ring(val, 15, &ex);
+        std::printf("memory %d, from its longest settings: %.1f s%s\n", prog, best, ex ? "" : " (along the slope)");
+        std::fflush(stdout);
+        for (int pass = 0; pass < 2; pass++) {
+            bool moved = false;
+            for (auto& [nrpn, x] : val) {
+                if (fixed.count(nrpn)) continue;
+                for (int tryv : {0, top[nrpn]}) {
+                    if (tryv == x) continue;
+                    auto v2 = val;
+                    v2[nrpn] = tryv;
+                    const double r = ring(v2, 15, &ex);
+                    if (r > best * 1.02) {
+                        std::printf("  NRPN %d %d -> %d: %.1f s%s\n", nrpn, x, tryv, r, ex ? "" : " (along the slope)");
+                        std::fflush(stdout);
+                        best = r, x = tryv, moved = true;
+                    }
+                }
+            }
+            if (!moved) break;
+        }
+        double measured = ring(val, std::min(400.0, std::max(30.0, 2 * best + 10)), &ex);
+        if (!ex) measured = ring(val, 400, &ex);
+        std::printf("memory %d longest: %s rings %.1f s%s\n  state: %s\n", prog, ex ? "" : "over", measured,
+                    ex ? "" : " (not down 60 dB by 400 s)", state_of(val).c_str());
+        return 0;
+    }
+    if (argc > 2 && !std::strcmp(argv[2], "--extremes")) {
+        extremes();
+        return 0;
+    }
+    if (argc > 2 && !std::strcmp(argv[2], "--endless-tails")) {
+        endless_tails();
         std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
         return fails ? 1 : 0;
     }
@@ -649,7 +908,6 @@ int main(int argc, char** argv) {
         s.change_to = 160;   // an algorithm the power-on memories do not run: SHARC code first reached while audio runs
         s.settle_seconds = 3.0;   // the firmware loads the memory in about a second of unit time
         s.names_settle = 0.3;     // one setting, as "word sliders" waits: 270 of them, the memory lists not stepped
-        s.tail_settings = longest();   // with Delay and Xover at 99 % feedback: the tail told follows them
         s.tail_preset_every = std::getenv("VVERB_ALL_TAILS") ? 1 : 25;   // 300-odd memories and combis
         // PRESET one detent clockwise, then OK: engine A loads memory 2, offered to the host
         s.panel_key = {{vverbplug::kEncoderIds + 1, vverbplug::KeyOk}, ProgA, 1.5};
@@ -1298,6 +1556,7 @@ int main(int argc, char** argv) {
     }
 
     host_flow();
+    endless_tails();
 
     std::printf("8. CPU use (one thread, process() only, 10 s of noise, 512-sample blocks)\n");
     for (int rate : {48000, 96000})

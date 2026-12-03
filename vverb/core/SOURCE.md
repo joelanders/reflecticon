@@ -78,11 +78,15 @@ later, and one text is made again every 4 ms of unit time round both engines; at
 `process()` call (1-75 us each). `check_machine` 7b loads memories 1-14 (one per algorithm) and
 changes DECAY at 32- and 64-sample host blocks, and compares every readout with what a unit at
 rest draws. After a load (by MIDI or on the panel) an engine's texts wait until the link has
-carried no DSP write for 500 ms (`kLoadQuietMs`; 2b: a load's writes pause 69 ms at most): DECAY's
-text made earlier follows the previous memory's derived decay ("400 ms" for memory 2's "1.91 s")
-[E: `check_machine` 9]. A readout whose text is not made yet shows "…", never the step number;
-`check_machine` 9 checks memories 2-14 and a combi show only the old text, "…" and then the new
-text (final within 1.4 s and 2.5 s). The firmware takes an NRPN anywhere from a few ms to over a second after it arrives. The host's own
+carried no DSP write for 100 ms (`kLoadPauseMs`), or 2000 ms after the load shows
+(`kLoadWritesMs`), whichever comes first: over every memory and stored combi a load's writes end
+1808 ms after it shows at most and pause 69 ms at most inside it (`check_machine` 2b with
+`VVERB_ALL_LOADS`). Without the wait DECAY's text made earlier follows the previous memory's derived
+decay ("400 ms" for memory 2's "1.91 s") [E: `check_machine` 9]. Only a load starts the wait, and
+writes that keep coming (automation on either engine) end it at 2000 ms at most (`check_machine` 9: memory 3 on A while B's DECAY moves every 64 ms, A's
+readouts are text from 2.3 s on). A readout whose text is not made yet shows "…", never the step
+number; `check_machine` 9 checks memories 2-14 and a combi show only the old text, "…" and then
+the new text (final within 1.4 s and 2.5 s). The firmware takes an NRPN anywhere from a few ms to over a second after it arrives. The host's own
 display of a value (an automation lane) is still the step number. Texts are made once at boot
 too, with the core settled first, so the editor shows them before audio runs.
 
@@ -154,6 +158,25 @@ host is told that plus the rate bridge's delay and the block of silence the mach
 `check_machine` 4 runs the kit's latency check on a dry path (memory 1, DRY 0 dB, FX LEVEL off,
 input A to output A: 75, 80 and 144 samples at 44.1, 48 and 96 kHz) and the same at 48 kHz on
 memories 1-10, one per algorithm with a dry level [E].
+
+Tail. The unit has no tail figure, so the machine tells one fixed figure, 30 s, covering the
+factory memories and combis as they are: the kit's tail check (one second of noise, then until the
+louder channel's 512-sample RMS stays 60 dB under its loudest block, after 3 s of settle) run on all
+301 memories and combis of the flash image, each with its own routing, rings 12.2 s at most (memory
+130 WIDE SPACE; 117 ALLU CAN GET 11.5 s, the rest under 8.4 s) [E: `check_machine --preset-tails`],
+and the figure is that rounded up to 10 s, or 30 s if under it. The full check runs every 25th of
+them (`VVERB_ALL_TAILS` runs all). Settings pushed to their extremes ring longer, and the
+arrangement is extended for those rather than every bounce carrying minutes of silence: measured
+the same way to 400 s with no allowance for standing residue (`check_machine --ring`), Cathedral at
+162.8 s, V-Verb 142.3 s (the low crossover at its top; the same with all three crossovers at their
+tops), Gold Plate 56.5 s, Chorus at 99 % feedback 54.5 s, Phaser at resonance 99 25.2 s, Delay at 99 %
+feedback 34.0 s, Xover at 99 % feedback still not 60 dB down at 400 s. Those settings were found by `check_machine --tail-search`:
+each algorithm on engine A alone with DRY off, from SIZE, DECAY, DAMPING, BASS and V-Verb's band
+decays at their tops, each other slot tried at its lowest and highest value and kept where the ring
+grew, twice round; it did not try values between the ends, combinations of slots, FX LEVEL, the
+routings or engine B (`check_machine --extremes` prints them). Endless only where the unit holds:
+FEEDB at -100 % or +100 % on Delay and Xover, the chorus's feedback at its ends, and the phaser's
+resonance at its top (no decay in 400 s) [E: `check_machine` 10].
 
 Version. The machine reads v1.2's RAM and calls its routines by address, so it refuses a flash
 image whose program (its first 320 KB: the ARM code, its tables and the DSP's boot stream) is not
