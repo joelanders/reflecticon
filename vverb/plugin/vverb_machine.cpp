@@ -18,8 +18,11 @@
 namespace vverbplug {
 namespace {
 
-enum P { ProgA, ProgB, Combi, Inputs, Output, Dsp, NumParams };
+enum P { ProgA, ProgB, Combi, Inputs, Output, NumParams };
 enum InputsChoice { InA, InAB };
+
+// set_interpreted(): the checks' switch to the interpreter (not a setting; the output is the same)
+std::atomic<bool> g_interpreted{false};
 enum OutputChoice { OutA, OutB, OutAB };
 
 // Each engine's settings as host parameters, one per NRPN number the firmware takes (its MIDI receive
@@ -512,7 +515,8 @@ public:
         w.prog[0] = std::clamp(int(std::lround(v[ProgA])), 1, 200);
         w.prog[1] = std::clamp(int(std::lround(v[ProgB])), 1, 200);
         w.combi = std::clamp(int(std::lround(v[Combi])), 0, 200);
-        w.interpret = v[Dsp] > 0.5f || !jit_built_;
+        // translated wherever the translator is built and the host gives it executable memory
+        w.interpret = g_interpreted.load(std::memory_order_relaxed) || !jit_built_;
         // a setting the host moves is asked for; the first call only notes where the host stands
         // (a session's settings come back through state(), a memory's from the firmware)
         if (v.size() >= size_t(NumAll)) {
@@ -592,7 +596,6 @@ public:
         o.param[Inputs] = want_inputs() == InA ? "A" : "A and B";
         static const char* outs[] = {"A", "B", "A + B"};
         o.param[Output] = outs[std::clamp(want_output(), 0, 2)];
-        o.param[Dsp] = !jit_built_ ? "interpreter (no native code here)" : want_.interpret ? "interpreter" : "native code, as compiled";
         char b[160];
         std::snprintf(b, sizeof b, "A %s   B %s   routing %u   %d Hz", mem(s.single[0]).c_str(), mem(s.single[1]).c_str(),
                       s.routing, unit_->rate_hz());
@@ -1225,14 +1228,13 @@ kit::Info make_info() {
         {"combi", "Combi", K::Int, 0, 200, 0, {}, ""},
         {"inputs", "Inputs", K::Choice, 0, 1, InAB, {"A", "A and B"}, ""},
         {"output", "Output", K::Choice, 0, 2, OutAB, {"A", "B", "A + B"}, ""},
-        {"dsp", "DSP emulation", K::Choice, 0, 1, 0, {"Native code", "Interpreter"}, ""},
     };
     kit::group(i.params, "Memories", {{"progA", "Engine A"}, {"progB", "Engine B"}, {"combi", "Combi"}});
     // the memories and combis are the flash image's, under their stored names: lists, left out while
     // there is no image to name them (Param::listed)
     for (auto& p : i.params)
         if (p.id == "progA" || p.id == "progB" || p.id == "combi") p.listed = true;
-    kit::group(i.params, "In / Out", {{"inputs", "Inputs"}, {"output", "Output"}, {"dsp", "DSP"}});
+    kit::group(i.params, "In / Out", {{"inputs", "Inputs"}, {"output", "Output"}});
     i.groups = {"Memories", "In / Out"};
     // engine A's keep their plain ids ("decay"), engine B's are prefixed ("bDecay")
     // a box's place for each setting: in table order, those under a sub-heading after the rest
@@ -1266,10 +1268,6 @@ kit::Info make_info() {
         }
         for (const char* g : kGroupName) i.groups.push_back(std::string(e ? "B: " : "A: ") + g);
     }
-#ifndef SH_JIT
-    for (auto& p : i.params)
-        if (p.id == "dsp") p.hidden = true;   // no translator on this computer: the interpreter is the only choice
-#endif
     i.own_mix = true;   // each engine's DRY and FX LEVEL are the unit's wet/dry: no kit Mix on top
     i.hide_unused = true;   // only the settings the running algorithms have
     i.pages = {{"Engine A", "A: "}, {"Engine B", "B: "}};
@@ -1284,8 +1282,6 @@ kit::Info make_info() {
          "Which of the DSP's two stereo inputs get the plugin's input: A only, or A and B (both engines hear it in the parallel routings)."},
         {"output",
          "Which of the DSP's two stereo outputs the plugin plays: A, B, or the two added together (outside the unit)."},
-        {"dsp",
-         "How the unit's DSP program runs: translated to native code (less CPU) or interpreted. The sound is the same, bit for bit. Native code needs an Apple silicon or other 64-bit ARM computer and a host that allows it."},
     });
     i.roms = {
         {"flash image (512 KB)", {524288}, {{"51dc201ea23a9467524285261b3563e46421d54b42b448b0860be8f753eee8e3", "v1.2"}}, {"rev2496", "2496"}},
@@ -1315,6 +1311,8 @@ int display_slot_max(vverb::Unit& u, int engine, int slot) {
     if (alg >= 14 || slot < 0 || slot >= kAlgTables[alg].count) return -1;
     return int(u.sys.r32(kAlgTables[alg].desc + uint32_t(4 * kAlgTables[alg].stride * slot)));
 }
+
+void set_interpreted(bool on) { g_interpreted.store(on, std::memory_order_relaxed); }
 
 bool setting_named(int nrpn) {
     for (int n : kNamedNrpn)

@@ -35,7 +35,7 @@
 
 namespace {
 
-enum P { ProgA, ProgB, Combi, Inputs, Output, Dsp, NumParams };
+enum P { ProgA, ProgB, Combi, Inputs, Output, NumParams };
 
 double thread_cpu() {
     timespec ts;
@@ -815,7 +815,7 @@ int main(int argc, char** argv) {
         // Memories with other algorithms than the power-on ones run SHARC code not run before.
         for (int interp = 0; interp < 2; interp++) {
             auto v = defaults(t);
-            v[Dsp] = float(interp);
+            vverbplug::set_interpreted(interp != 0);
             std::string err;
             auto mm = t.boot(roms, "", &err);
             mm->prepare(48000, 512);
@@ -854,6 +854,7 @@ int main(int argc, char** argv) {
             check(total == 0, std::string("  and the audio thread allocated nothing") +
                                   (interp ? "" : " (code first reached while audio runs is interpreted, not compiled there)"));
         }
+        vverbplug::set_interpreted(false);
     }
 
     {
@@ -888,17 +889,18 @@ int main(int argc, char** argv) {
         auto v = defaults(t);
         v[ProgA] = 50;   // not the power-on memory: code translated while running
         auto jit = run(t, roms, 48000, v, 3.0, none);
-        v[Dsp] = 1;
+        vverbplug::set_interpreted(true);
         auto ip = run(t, roms, 48000, v, 3.0, none);
         double e = 0;
         for (float x : jit) e += double(x) * x;
         check(e > 1e-6, "the output is not silent");
         check(jit == ip, "3 s of noise through A 50 / B 2: translated and interpreted outputs equal, bit for bit");
-        v[Dsp] = 0;
-        auto sw = run(t, roms, 48000, v, 3.0, [](int k, kit::Machine&, std::vector<float>& vv) {
-            if (k == 100 || k == 200) { vv[Dsp] = k == 100 ? 1.0f : 0.0f; return true; }
+        vverbplug::set_interpreted(false);
+        auto sw = run(t, roms, 48000, v, 3.0, [](int k, kit::Machine&, std::vector<float>&) {
+            if (k == 100 || k == 200) { vverbplug::set_interpreted(k == 100); return true; }
             return false;
         });
+        vverbplug::set_interpreted(false);
         check(sw == ip, "switched to the interpreter and back while running: the same output");
     }
 
@@ -927,7 +929,7 @@ int main(int argc, char** argv) {
     {
         using namespace vverbplug;
         auto v = defaults(t);
-        v[Dsp] = 1;   // interpreted: the translator would allocate compiling memory 3's code (2.)
+        set_interpreted(true);   // the translator would allocate compiling memory 3's code (2.)
         std::string err;
         auto mm = t.boot(roms, "", &err);
         mm->prepare(48000, 512);
@@ -995,6 +997,7 @@ int main(int argc, char** argv) {
         check(p3.leds[LedEdit] != 0, "EDIT: its LED lights");
         check(allocs == 0, "the audio thread allocated nothing for the panel (" + std::to_string(allocs) + ")");
         check(mm->readouts().status.empty(), "the DSP kept running");
+        set_interpreted(false);
     }
 
     std::printf("6. skipping the ARM's waiting loops changes nothing\n");
@@ -1263,7 +1266,7 @@ int main(int argc, char** argv) {
         const int decay = param_index(t, "decay"), density = param_index(t, "density"), spread = param_index(t, "spread"),
                   predelay = param_index(t, "predelay"), bdecay = param_index(t, "bDecay");
         auto v = defaults(t);
-        v[Dsp] = 1;   // interpreted, so allocation counts mean the settings path
+        set_interpreted(true);   // so allocation counts mean the settings path
         std::string err;
         auto mm = t.boot(roms, "", &err);
         mm->prepare(48000, 512);
@@ -1418,6 +1421,7 @@ int main(int argc, char** argv) {
                   "memory 10 (" + r2.param[ProgA] + "): X-OVER LOW TYPE lists " + lo + "; ER TYPE, not in it, lists " + er);
         }
 
+        set_interpreted(false);
         // heard: DECAY 10 against 100 on memory 1 (set before audio): 1 s of noise, then the tail
         // from 0.5 to 2.5 s after the input stops
         auto tail = [&](float d) {
@@ -1562,12 +1566,13 @@ int main(int argc, char** argv) {
     for (int rate : {48000, 96000})
         for (int interp = 0; interp < 2; interp++) {
             auto v = defaults(t);
-            v[Dsp] = float(interp);
+            vverbplug::set_interpreted(interp != 0);
             double cpu = 0;
             run(t, roms, rate, v, 10.0, none, &cpu);
             std::printf("       host %d Hz, %s: %.1f %% of one core (the unit runs at its own 96 kHz)\n", rate,
                         interp ? "interpreted" : "translated ", 100 * cpu);
         }
+    vverbplug::set_interpreted(false);
 
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails ? 1 : 0;
