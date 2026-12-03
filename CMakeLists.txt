@@ -1,5 +1,6 @@
-# JUCE plugins for rmx16/, dmx1580/, dn780/, sg323/, qrs/, sst282/ and sp2016/, built on the code they share
-# (shared/). See shared/README.md. The 224 plugin builds on its own from 224/juce-plugin/.
+# JUCE plugins for rmx16/, dmx1580/, dn780/, sg323/, qrs/, sst282/, sp2016/, dp4/ and dp2/, built on the code they
+# share (shared/, and ensoniq/ for dp4/ and dp2/). See shared/README.md. The 224 plugin builds on its own from
+# 224/juce-plugin/.
 #
 #   cmake -S . -B build -G Ninja -DFETCHCONTENT_SOURCE_DIR_JUCE=/path/to/JUCE
 #   cmake --build build
@@ -77,3 +78,5 @@ add_subdirectory(sg323)
 add_subdirectory(qrs)
 add_subdirectory(sst282)
 add_subdirectory(sp2016)
+add_subdirectory(dp4)
+add_subdirectory(dp2)

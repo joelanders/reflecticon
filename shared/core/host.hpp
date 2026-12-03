@@ -97,6 +97,13 @@ public:
         std::lock_guard<std::mutex> g(readouts_m_);
         return readouts_;
     }
+    // One parameter's readout and label (Readouts::param[i], label[i]; "" when there is none). Not the
+    // audio thread.
+    std::pair<std::string, std::string> readout(size_t i) const {
+        std::lock_guard<std::mutex> g(readouts_m_);
+        return {i < readouts_.param.size() ? readouts_.param[i] : std::string(),
+                i < readouts_.label.size() ? readouts_.label[i] : std::string()};
+    }
     std::vector<Preset> presets() const {
         std::lock_guard<std::mutex> g(control_);
         return control_machine_ ? control_machine_->presets() : std::vector<Preset>{};
@@ -149,7 +156,7 @@ public:
     // Take settings from the panel (PanelState::adopt) into the host parameters: `write` sets them
     // (on this thread, e.g. through the plugin's parameter objects) while the worker is held off.
     // A machine that already holds them is not asked to type them back: what was written becomes
-    // the applied set. A machine that takes panel settings through its parameters
+    // the applied set, and the machine is told (Machine::adopted). A machine that takes panel settings through its parameters
     // (Machine::adopt_through_params) gets them now.
     template <class F>
     void adopt(F&& write) {
@@ -161,6 +168,7 @@ public:
         }
         for (size_t i = 0; i < scratch_.size(); i++) scratch_[i] = values_[i]->load(std::memory_order_relaxed);
         applied_ = scratch_;
+        if (control_machine_) control_machine_->adopted(applied_);
     }
     // Read the panel from the machine now (tests).
     void refresh_panel() {
