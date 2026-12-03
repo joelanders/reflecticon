@@ -1268,7 +1268,10 @@ kit::Info make_info() {
         }
         for (const char* g : kGroupName) i.groups.push_back(std::string(e ? "B: " : "A: ") + g);
     }
-    i.own_mix = true;   // each engine's DRY and FX LEVEL are the unit's wet/dry: no kit Mix on top
+    // Each engine has its own DRY and FX LEVEL, and both engines are heard at once in the parallel
+    // routings and combis, so no one setting of the unit takes the sound from dry to wet: the kit's Mix
+    // does that, after the unit, beside the inputs and output
+    i.mix_group = "In / Out";
     i.hide_unused = true;   // only the settings the running algorithms have
     i.pages = {{"Engine A", "A: "}, {"Engine B", "B: "}};
     kit::describe(i.params, {

@@ -113,8 +113,10 @@ LINEAR and RAND) [E]. `check_machine` 2c draws every value of every setting in a
 each setting whose texts are mostly words is a list (the crossover slopes, "6 dB" to "18 dB", are a
 list of three steps too). ER/Rev reads "53" on V-Verb and "65%" on Hall because that is what each
 algorithm's own routine draws (V-Verb's at c001dd60 passes no glyph 15; Hall's at c001ad10 does).
-Each engine's DRY and FX LEVEL are the unit's wet/dry, so the plugin has no kit Mix on top
-(`Info::own_mix`). Each slider ends at its slot's maximum in the running algorithm (pre-delay
+Each engine has its own DRY and FX LEVEL, and with the inputs on A and B and the output A + B (the
+plugin's defaults, the parallel routings and the combis) both engines are heard, so no one setting of
+the unit takes the sound from dry to wet. The kit's Mix does that, after the unit, in the In / Out box;
+the engines' DRY and FX LEVEL stay as the unit's own. Each slider ends at its slot's maximum in the running algorithm (pre-delay
 150 of the parameter's 200 on V-Verb). The display's glyph 15 is a percent sign and 10 11
 an infinity sign (a level at its bottom reads "-∞ dB"), as the LCD draws them [E].
 
