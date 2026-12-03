@@ -29,9 +29,23 @@
 //            14 shows nothing. Rear-panel jacks: not drawn.
 //   LEDs     the OS's LED numbers: 2 Select, 1 Edit, 4 System/MIDI, 7 unit A, 6 unit B, 3 Config (the
 //            keys' yellow LEDs); 15 A and 14 B bypassed (red); 11 "1 src", 10 "2 src" (green; 11 lit on
-//            every 1-source configuration, 10 lit and 11 dark once configuration 2, "Select 1U Preset",
-//            A and B apart, is loaded). 16-23 and 24-31 are the two digits' segments. The inputs' signal and peak LEDs are
-//            the analog stage's, not the OS's: drawn, not driven (id -1).
+//            every 1-source configuration, 10 lit and 11 dark once configuration 52, "Select 1U Preset",
+//            A and B apart, is loaded). 16-23 and 24-31 are the two digits' segments. 32-35 are the inputs'
+//            signal and peak LEDs (32/33 input 1, 34/35 input 2), which are not the OS's: the 1.02 OS lights
+//            no LED from the input level [M: private project round 11: a 1 kHz sine at -40 to +6 dB below full
+//            scale on either input changes none of the LEDs it sends]. The DP/2 has no schematic. On the
+//            DP/4+ (Digital Board 401024201 Rev C, sheet 3) the gate array U45 drives each input channel's
+//            three level lines, CH1_30DB, CH1_12DB and CH1_6DB .. CH4_*: no comparator and no OS latch, the
+//            gate array's own reading of the converter data. Each
+//            line is stretched by a diode, 27K and 0.1 uF (CR200-203, R201-204, C200-204 on the 12DB lines;
+//            CR3-6, R1-4, C1-3 and Q16-19 on the 6DB lines) and goes out on J12 to the Keypad-Display Board
+//            401024101 Rev D (sheet 2, P4 "CHANNEL LEVEL LED'S", inverters U13/U14, LEDs L17-L28). The
+//            thresholds are the nets' names: 30, 12 and 6 dB below the converter's full scale. Assumed for
+//            the DP/2, as its pots are taken from the same board: the green signal LED on the 30DB line, the
+//            red peak LED, which the User's Guide says warns that the input "is approaching the point where
+//            it will be too loud", on the 6DB line (kSignalDb, kPeakDb), lit from each input converter's largest code
+//            since the panel was last drawn (Engine::take_input_peak()), which stands in for the stretching;
+//            with no audio in between (the machine stopped) they keep their state.
 //   digits   0 left, 1 right: the number of the preset or configuration shown
 //   alpha    the 2 x 16 LCD, line 1 then line 2
 //   pots     outputs, input 1, input 2: the host parameters "output", "input1", "input2"
@@ -47,11 +61,16 @@ enum Dp2Key {
     // the rear panel's footswitch contacts (not drawn)
     Footswitch1L = 14, Footswitch1R = 6, Footswitch2L = 15, Footswitch2R = 7
 };
-constexpr int kLeds = 32, kDigits = 2, kLcd = 32;
+constexpr int kOsLeds = 32, kLeds = 36, kDigits = 2, kLcd = 32;
 enum Dp2Led {
     LedEdit = 1, LedSelect = 2, LedConfig = 3, LedSystem = 4, LedUnitB = 6, LedUnitA = 7, LedTwoSrc = 10, LedOneSrc = 11,
-    LedBypassB = 14, LedBypassA = 15
+    LedBypassB = 14, LedBypassA = 15,
+    // the inputs' (not the OS's): see above
+    LedSignal1 = 32, LedPeak1 = 33, LedSignal2 = 34, LedPeak2 = 35
 };
+// the inputs' LEDs light at these levels below the converter's full scale (the DP/4+ gate array's 30DB and
+// 6DB lines, assumed for the DP/2: see above)
+constexpr float kSignalDb = -30.0f, kPeakDb = -6.0f;
 
 inline kit::PanelLayout dp2_layout() {
     using E = kit::PanelElement;
@@ -66,8 +85,8 @@ inline kit::PanelLayout dp2_layout() {
     L.alpha = kLcd;
     L.notes = "Compared against the DP/2 User's Guide v1.0 (pages 7, 8, 11 and 13), which draws the panel in pieces; "
               "no photograph was to hand, so positions are schematic. The panel's own controller is not emulated; the "
-              "display, digits and LEDs are what the OS sends it. The inputs' signal and peak LEDs (analog) are drawn, "
-              "not driven. The rear panel's footswitch contacts (codes 14, 6, 15, 7: 1-L, 1-R, 2-L, 2-R) are not drawn.";
+              "display, digits and LEDs are what the OS sends it. The inputs' signal and peak LEDs light at 30 and 6 dB "
+              "below the converter's full scale (the DP/4+ board's level lines, assumed). The rear panel's footswitch contacts (codes 14, 6, 15, 7: 1-L, 1-R, 2-L, 2-R) are not drawn.";
     constexpr uint32_t kYellow = 0xffffd030, kRed = 0xffff3020, kGreen = 0xff40e060;
     auto add = [&](E e) { L.elements.push_back(std::move(e)); };
     auto text = [&](float x, float y, const char* s, float size = 2.0f, int just = E::Centre) {
@@ -123,8 +142,9 @@ inline kit::PanelLayout dp2_layout() {
     pot(74.0f, 27.0f, "input1");
     pot(86.0f, 27.0f, "input2");
     text(74.0f, 37.5f, "1", 2.2f), text(86.0f, 37.5f, "2", 2.2f), text(80.0f, 41.0f, "inputs", 2.2f);
-    for (float cx : {74.0f, 86.0f}) {
-        led(cx - 2.2f, 18.5f, -1, kGreen), led(cx + 2.2f, 18.5f, -1, kRed);
+    for (int k = 0; k < 2; k++) {
+        const float cx = k ? 86.0f : 74.0f;
+        led(cx - 2.2f, 18.5f, LedSignal1 + 2 * k, kGreen), led(cx + 2.2f, 18.5f, LedPeak1 + 2 * k, kRed);
     }
     text(80.0f, 14.2f, "signal  peak", 1.9f);
     // the two digits and the LCD

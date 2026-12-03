@@ -7,8 +7,10 @@
 // command decoding is agreed with the DP/2 session (ensoniq/dp2/emu/panel.h keeps its own copy: the DP/2 1.02 OS
 // sends the same codes from the same kinds of call sites). The DP/4+ keypad/display sheet 4 (401024101 Rev D)
 // shows a 2 x 16 HD44780-type LCD and 32 LEDs in an 8 x 4 matrix (two 7-segment digits, unit select, bypass,
-// source and mode LEDs), but the DP/4+ drives them from its own OS with no panel controller, so its matrix
-// numbering is not this protocol's; the LED inventory agrees.
+// source and mode LEDs). The DP/4+ drives them through a panel controller too: U31, an MC68HC05C4 on its digital
+// board (401024201 Rev C, sheet 9), on the serial DISPOUT/DISPIN lines, driving the COL/AN matrix, the LCD and
+// the key ROWs. Its ROM is not dumped either, so how its matrix cells map to this protocol's LED numbers is
+// not known; the LED inventory agrees. (Corrected in round 11: this said the DP/4+ had no panel controller.)
 //
 // Host -> panel (one byte per OCF tick from the ring $5050-$506F, $840D; or direct, $B385):
 //   $00-$7F  character at the cursor, cursor advances                          [G] (ASCII strings)
@@ -59,7 +61,9 @@
 //   preset, $A533) [V]: on the classic DP/4 the footswitch jack is read through the panel controller [G].
 //   Raw codes equal LED numbers for every key that has an LED (0-6, 13) [V tables]: the panel scans one matrix.
 // Data knob: not on the ACIA. Input capture (P20 edge, ICF $ADE5) with direction on P21 (1 = +1)  [V]
-// Signal/Peak and MIDI LEDs: no host command drives them (none of the LED numbers above) [V]; analog or panel-local.
+// Signal/Peak LEDs: no host command drives them (none of the LED numbers above) [V]. The gate array's level
+//   outputs light them, three per input (core/SOURCE.md, "The Signal/Peak LEDs"). The MIDI LED is the right
+//   digit's point, LED 24, which the OS drives (core/SOURCE.md, "The panel LEDs").
 #pragma once
 #include <cstdint>
 #include <cstdio>

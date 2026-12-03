@@ -7,7 +7,7 @@ and the DP/2 port (`ensoniq/dp2/emu/es5510.*`).
 
 ```cpp
 #include "es5510.h"
-ensoniq::ES5510 esp(ensoniq::ES5510::Options::dp4());   // or ::mame(), ::dp2(), or set fields
+ensoniq::ES5510 esp(ensoniq::ES5510::Options::dp4());   // or ::mame(), or set fields
 esp.host_w(0x80, 0x22);  esp.host_r(0x12);              // the chip's host bus
 esp.set_halt_line(true); esp.run_frame(86);             // one sample period; idle(86) while halted
 esp.ser_w(0, l); esp.ser_w(1, r); /* run */ esp.ser_r(6);
@@ -23,10 +23,10 @@ saturation), table addressing, MEMSIZ decoding, SPR read/write semantics, the ho
 
 ## Deliberate differences, each a switch in `ES5510::Options`
 
-`Options::mame()` turns every one off (MAME behaviour, 1M words). `Options::dp2()` is `mame()` plus
-`skip_after_alu_write`: MAME arithmetic as the DP/2 port computed it (`dp4/emu/check.sh dp2` reproduces its
-reverb renders bit for bit) with the skip timing the DP/2 session found its programs need. Since 2026-12-02
-both machines take `dp4()`, the DP/2 with its board's 64K words (`dp2/core/SOURCE.md`); `dp2()` stays for that check.
+`Options::mame()` turns every one off (MAME behaviour, 1M words). Both machines take `dp4()`, the DP/2 with
+its board's 64K words (`dp2/core/SOURCE.md`, "Model choices"). The DP/2 port's earlier preset (`mame()` plus
+`skip_after_alu_write`) had no user left here and was removed; its bit-identity check runs on the research
+repository's own copy of this core.
 
 | switch | DP/4 default | MAME | why |
 |---|---|---|---|
@@ -59,7 +59,8 @@ offset 0, where MAME indexes past its arrays.
 - `core`: `Options::dp4()` with `skip_after_alu_write=0` renders all 62 DP/4 algorithms (noise in, 20000
   frames) bit-identically to the round-1 DP/4 core; the check also counts the algorithms the skip default
   changes (only ones with skippable steps).
-- `dp2`: `Options::dp2()` renders the DP/2 session's 5 images bit-identically to its own port.
+- `dp2` (on the research repository's copy): the DP/2 port's preset renders the DP/2 session's 5 images
+  bit-identically to its own port.
 - `switches`: `mame()` and `dol_round=zero` change the Large Plate render; VCF-Distortion is silent with
   `skip_after_alu_write=0` and not with the default.
 - `render`: the full DP/4 machine (real OS) matches the round-1 core on the image the OS loaded.

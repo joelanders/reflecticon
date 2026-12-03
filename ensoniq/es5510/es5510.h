@@ -82,9 +82,6 @@ struct ES5510Options {
 		o.skip_after_alu_write = false;
 		return o;
 	}
-	// MAME arithmetic and 1M words (what ensoniq/dp2/emu/es5510.* computed), with the skip test
-	// after the ALU write (found by the DP/2 session, 2026-12-01)
-	static ES5510Options dp2() { ES5510Options o = mame(); o.skip_after_alu_write = true; return o; }
 };
 
 class ES5510 {

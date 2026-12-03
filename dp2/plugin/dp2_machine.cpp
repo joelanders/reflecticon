@@ -29,11 +29,18 @@ enum P {
     ModeB,
     SlotA24,                     // unit A's and B's entry 24 (only FuzzBox has one: Gate Release Time)
     SlotB24,
+    PresetA,                     // per unit, a 1U preset 0-199, or -1 (the configuration's own unit)
+    PresetB,
+    Config,                      // the configuration 0-199, or -1 (the program, a 2U preset, runs)
     NumParams
 };
+// The 2U presets that hold what they are given for good (tail_seconds(); core/SOURCE.md, "Endless tails").
+constexpr int kEndless[] = {56, 90};
+
 constexpr int slot_param(int u, int s) { return s < kFirstSlots ? (u ? SlotB : SlotA) + s : u ? SlotB24 : SlotA24; }
 constexpr int bypass_param(int u) { return u ? BypassB : BypassA; }
 constexpr int mode_param(int u) { return u ? ModeB : ModeA; }
+constexpr int preset_param(int u) { return u ? PresetB : PresetA; }
 
 // The front panel's INPUT and OUTPUT pots, taken as on the DP/4+ keypad-display board 401024101 Rev D,
 // sheet 3 (the DP/2 has no schematic; assumed the same), computed as dp4_machine.cpp does: a 50k pot in an
@@ -75,23 +82,31 @@ public:
     void prepare(int host_rate, int max_block) override { engine_.prepare(host_rate, max_block); }
     long latency() const override { return engine_.latency(); }
     bool live_readouts() const override { return true; }
-    // Two ROM presets hold what they are given for good: 56 (30th St. Station) settles into a steady
-    // -65 dBFS cycle 35 dB under a burst, 90 (Blazing Phaser) feeds back at a loop gain of 1 or more
-    // and keeps sounding near -27 dBFS (both measured to 115 s). An edited program can ring longer
-    // than any fixed figure (Versatile Hall's decay goes to 250 s), so it reports no end either.
-    // Every other program reports Info::tail_seconds (see "Tails" in shared/README.md). How the list was
-    // made (all 100 programs at 40 s, then 115 s on the two that rang to the end) and the gap it leaves:
-    // core/SOURCE.md, "Endless tails".
+    // Some ROM programs hold what they are given for good (kEndless): 56 (30th St. Station) settles into a
+    // steady -65 dBFS cycle 35 dB under a burst, 90 (Blazing Phaser) feeds back at a loop gain of 1 or more
+    // and keeps sounding near -27 dBFS (both measured to 115 s); bank 2's are in core/SOURCE.md. An edited
+    // program can ring longer than any fixed figure (Versatile Hall's decay goes to 250 s), so it reports no
+    // end either. Every other program reports Info::tail_seconds (see "Tails" in shared/README.md). How the
+    // list was made (all 200 programs at 40 s, then 115 s on those that rang to the end) and the gap it
+    // leaves: core/SOURCE.md, "Endless tails". The 200 1U presets and the configurations' own units were not
+    // measured: they report the fixed figure (endless only where a program is known to hold).
     double tail_seconds() const override {
         const dp2::Shown p = engine_.panel();
         const bool edited = p.valid && (p.unit[0].edited || p.unit[1].edited);
-        return edited || target_.program == 56 || target_.program == 90 ? std::numeric_limits<double>::infinity() : -1.0;
+        const bool endless = std::find(std::begin(kEndless), std::end(kEndless), target_.program) != std::end(kEndless);
+        return edited || endless ? std::numeric_limits<double>::infinity() : -1.0;
     }
 
-    // The program is always the host's. A unit's parameters, bypass and bypass mode go to the OS once
-    // the host has moved them. What the host has not moved is the OS's: after each program load, and when a session
-    // opens (the battery RAM holds its edits), the OS's own values are offered back to the host
-    // (panel()), as are the panel's after it was used.
+    // The selection is the host's: the program (a 2U preset) on both units, or a configuration with its own
+    // units, in which (the 2-source ones) each unit may run a 1U preset instead. Choosing one kind sets the other to -1
+    // (offered back to the host once loaded): a program, the Configuration; a configuration, the Program and
+    // the 1U presets; a 1U preset, the Program (and, in a configuration whose units take none, 52 is chosen,
+    // as the User's Guide selects 1-Unit Presets). -1 chosen on the Program loads the configuration it runs
+    // in, with its own units; -1 on the Configuration goes back to the program last chosen. A session opens
+    // on what ran (the battery RAM brings it back). A unit's parameters, bypass and bypass mode go to the OS
+    // once the host has moved them. What the host has not moved is the OS's: after each load, and when a
+    // session opens (the battery RAM holds its edits), the OS's own values are offered back to the host
+    // (panel()), as are the panel's selection and values after it was used.
     void set_params(const std::vector<float>& v) override {
         offer_.host_set(v);
         // The pots are the analog stage's, not the OS's: a move of them alone posts nothing to the OS (after a
@@ -104,8 +119,6 @@ public:
             host_[Input1] = v[Input1], host_[Input2] = v[Input2], host_[Output] = v[Output];
             return;
         }
-        const int prog = std::clamp(int(std::lround(v[Program])), 0, 99);
-        const bool new_program = !first_ && prog != target_.program;
         // The host adopts an offer without sending it back (adopt_through_params() is false), so its
         // values become the offered ones unseen. The first values to show it (an offered value arriving
         // where the host held another) stand for the whole offer: from then on the host holds the offered
@@ -126,10 +139,50 @@ public:
             return std::abs(v[size_t(i)] - host_[size_t(i)]) > 1e-6f &&
                    !(std::abs(v[size_t(i)] - offered_[size_t(i)]) <= 1e-6f);   // NaN: not offered
         };
+        auto value = [&](int i, int lo, int hi) { return std::clamp(int(std::lround(v[size_t(i)])), lo, hi); };
+        const int prog = value(Program, -1, 199), cfg = value(Config, -1, dp2::Engine::kConfigs - 1);
+        const int16_t pre[2] = {int16_t(value(PresetA, -1, 199)), int16_t(value(PresetB, -1, 199))};
+        const std::string bat = engine_.battery();
+        const int16_t none[2] = {-1, -1};
+        dp2::Target t = target_;
+        auto program = [&](int n) { t.program = n, t.config = -1, t.preset[0] = t.preset[1] = -1; };
+        auto config = [&](int c, const int16_t* p) {   // its units' 1U presets only where it takes them
+            const bool units = engine_.config_two_src(bat, c);
+            t.config = c, t.program = -1, t.preset[0] = units ? p[0] : -1, t.preset[1] = units ? p[1] : -1;
+        };
+        const dp2::Shown now = engine_.panel();
+        bool fresh_selection = first_;
+        if (first_) {
+            // a session opens on what ran, as the host's values name it; else the Configuration, the 1U presets
+            // (in 52), the program, in that order; nothing named: what runs (the cold start's configuration 50)
+            const bool restored = engine_.restored() && now.valid;
+            if (restored && now.loaded >= 0 && prog == now.loaded) program(prog);
+            else if (restored && now.loaded < 0 && cfg == now.config) config(cfg, pre);
+            else if (cfg >= 0) config(cfg, pre);
+            else if (pre[0] >= 0 || pre[1] >= 0) config(dp2::Engine::kSelect1U, pre);
+            else if (prog >= 0) program(prog);
+            else if (now.valid && now.loaded >= 0) program(now.loaded);
+            else config(now.valid ? std::clamp(now.config, 0, dp2::Engine::kConfigs - 1) : dp2::Engine::kColdConfig, none);
+        } else {
+            // what the host moved (a value it held still, while the offer of -1 is on its way, is no move)
+            const bool mc = moved(Config) && cfg != t.config, mp = moved(Program) && prog != t.program;
+            const bool mu[2] = {moved(PresetA) && pre[0] != t.preset[0], moved(PresetB) && pre[1] != t.preset[1]};
+            if (mc && cfg >= 0) config(cfg, mu[0] || mu[1] ? pre : none);
+            else if (mc) program(mp && prog >= 0 ? prog : last_program_);   // "the program's": back to it
+            else if (mu[0] || mu[1]) {
+                const int16_t p[2] = {mu[0] ? pre[0] : t.preset[0], mu[1] ? pre[1] : t.preset[1]};
+                config(t.config >= 0 && engine_.config_two_src(bat, t.config) ? t.config : dp2::Engine::kSelect1U, p);
+            } else if (mp && prog >= 0) program(prog);
+            else if (mp)   // "the configuration's": the one the program runs in, with its own units
+                config(now.valid ? std::clamp(now.config, 0, dp2::Engine::kConfigs - 1) : dp2::Engine::kColdConfig, none);
+            fresh_selection = mc || mp || mu[0] || mu[1];
+        }
         for (int u = 0; u < 2; u++) {
+            // a new selection for this unit brings its own values
+            const bool fresh = !first_ && (t.program != target_.program || t.config != target_.config || t.preset[u] != target_.preset[u]);
             for (int s = 0; s < kSlots; s++) {
                 const int i = slot_param(u, s);
-                if (new_program) target_.set[u][s] = 0;   // a new program brings its own
+                if (fresh) target_.set[u][s] = 0;
                 else if (!first_ && moved(i)) target_.set[u][s] = 1;
                 target_.value[u][s] = v[size_t(i)];
             }
@@ -138,9 +191,14 @@ public:
             if (!first_ && moved(mode_param(u))) mode_set_[u] = true;       // so does the mode (the configuration's)
             target_.kill[u] = int8_t(mode_set_[u] ? (v[size_t(mode_param(u))] > 0.5f ? 1 : 0) : -1);
         }
-        if (new_program || first_) target_.adopt++, want_load_ = true;
+        if (fresh_selection) {
+            target_.adopt++;   // offer the OS's values once it is loaded
+            want_load_ = true;
+        }
+        target_.program = t.program, target_.config = t.config;
+        target_.preset[0] = t.preset[0], target_.preset[1] = t.preset[1];
+        if (t.program >= 0) last_program_ = t.program;
         first_ = false;
-        target_.program = prog;
         host_ = v;
         engine_.set_target(target_);
         // before audio starts, load it here so the first block hears it (a session load, an offline
@@ -156,15 +214,20 @@ public:
 
     // Each slot's row is named from the catalog (catalog.h) by the unit's algorithm, and shows the value
     // as the OS's own page code draws it ("2.15 sec", "-75dB", "Out-of-Phase") on the newest copy of the
-    // battery RAM. Until the host's program is loaded, both come from that program's record, so a
-    // program change shows its names and values at once. A slot whose entry is a list (the catalog
-    // tells which) gets its names (Readouts::choices), each at the slot's value for it, drawn the same
-    // way, so the readout is always one of them. Program is a list of the 100 names the unit holds.
-    // Rows with a readout of "" leave the editor (Info::hide_unused): the slots past the algorithm's
-    // entries; GainChange, a live meter the page drawer cannot read (it draws the OS's RAM copy, which
-    // the OS fills only while its display shows that page); and unit B's bypass rows while one 2U
-    // algorithm runs on both units (A's rows then bypass the pair), so unit B's page leaves. Program,
-    // unit A's bypass rows and the pots always have one.
+    // battery RAM. Until the host's selection is loaded, both come from its record (the 2U preset's, the
+    // configuration's units, a unit's 1U preset), so a change shows its names and values at once. A slot whose
+    // entry is a list (the catalog tells which) gets its names (Readouts::choices), each at the slot's value
+    // for it, drawn the same way, so the readout is always one of them. The 2-Unit Preset (Program) is a list
+    // of the 200 names the unit holds after -1, "the configuration's"; the Configuration of the 200 after -1,
+    // "the program's"; each unit's 1-Unit Preset of the 200 after -1, "the configuration's". Each reads its
+    // -1 entry while the other kind runs. GainChange (in the compressors, expanders and gates of seven
+    // algorithms) is a live meter: a readout with no control (Readouts::Choice::meter), the OS's own text
+    // for it ("-12dB"), drawn by the page drawer with the unit's ESP's GPR $BF as the OS reads it for the meter
+    // (pagereader.h, set_meter()). Rows with a readout of "" leave the editor (Info::hide_unused): the slots
+    // past the algorithm's entries; the 1-Unit Presets unless the configuration's units take them (2-source);
+    // and unit B's bypass and preset rows while one 2U algorithm runs on both units (A's rows then bypass the
+    // pair), so unit B's page leaves. The 2-Unit Preset, the Configuration, unit A's rows and the pots
+    // always have one.
     kit::Readouts readouts() const override {
         kit::Readouts o;
         o.param.assign(NumParams, "");
@@ -175,10 +238,15 @@ public:
             std::snprintf(b, sizeof b, "%+.1f dB", double(x));
             return std::string(b);
         };
+        auto num2 = [](int n) {
+            char b[8];
+            std::snprintf(b, sizeof b, "%02d", n);
+            return std::string(b);
+        };
+        const dp2::Target& T = target_;
         // the rows every setting has: never hidden
-        char num[8];
-        std::snprintf(num, sizeof num, "%02d", target_.program);
-        o.param[Program] = num;
+        o.param[Program] = T.program >= 0 ? num2(T.program) : std::string(" ");
+        o.param[Config] = T.config >= 0 ? num2(T.config) : std::string(" ");
         for (int u = 0; u < 2; u++) o.param[size_t(bypass_param(u))] = o.param[size_t(mode_param(u))] = " ";
         o.param[Input1] = db(host_[Input1], kInMin);
         o.param[Input2] = db(host_[Input2], kInMin);
@@ -190,15 +258,36 @@ public:
             o.status = "the OS stopped";
             return o;
         }
-        if (want_load_ && (p.loaded == target_.program || (p.gave_up && p.failed == target_.program))) want_load_ = false;
-        const bool pending = want_load_ && p.loaded != target_.program;
-        draw(pending);
+        using E = dp2::Engine;
+        lists();
+        const bool units = T.config >= 0 && drawn_.units_take[size_t(T.config)];   // its units take 1U presets
+        const bool config_failed = p.gave_up && p.failed_kind == E::LoadConfig && p.failed == T.config;
+        const bool program_failed = p.gave_up && p.failed_kind == E::LoadProgram && p.failed == T.program;
+        bool unit_failed[2], unit_runs[2];
+        for (int u = 0; u < 2; u++) {
+            unit_failed[u] = p.gave_up && p.failed_kind == E::LoadUnitA + u && p.failed == T.preset[u];
+            unit_runs[u] = T.preset[u] >= 0 ? p.two_src && p.unit[u].list == 0 && p.unit[u].number == T.preset[u] : p.unit[u].list != 0;
+        }
+        const bool config_runs = T.config >= 0 && p.config == T.config && p.unit[0].list != 1 && p.unit[1].list != 1;
+        const bool runs = T.config >= 0 ? config_runs && (!units || (unit_runs[0] && unit_runs[1]))
+                          : T.program >= 0 ? p.loaded == T.program : true;
+        if (want_load_ && (runs || config_failed || program_failed || unit_failed[0] || unit_failed[1])) want_load_ = false;
+        // what is on its way, drawn from its record: the 2U preset, a configuration's own units, a unit's 1U preset
+        Pending pend;
+        if (want_load_) {
+            if (T.config < 0 && T.program >= 0 && p.loaded != T.program) pend.program = T.program;
+            for (int u = 0; u < 2 && T.config >= 0 && !config_failed; u++) {
+                if (units && T.preset[u] >= 0 && !unit_runs[u] && !unit_failed[u]) pend.preset[u] = T.preset[u];
+                else if (T.preset[u] < 0 && (!config_runs || !unit_runs[u])) pend.config_unit[u] = T.config;
+            }
+        }
+        draw(pend);
+        const bool pending = pend.program >= 0 || pend.preset[0] >= 0 || pend.preset[1] >= 0 || pend.config_unit[0] >= 0 ||
+                             pend.config_unit[1] >= 0;
         o.choices = drawn_.choices;
-        std::snprintf(num, sizeof num, "%02d", pending || p.loaded < 0 ? target_.program : p.loaded);
-        const std::string name = pending ? drawn_.name : std::string(p.name);
-        // the name the list shows for the number; a configuration chosen on the panel is no program
-        // (the status names it), so then nothing beside the list
-        o.param[Program] = (pending || p.loaded >= 0) && !name.empty() ? std::string(num) + " " + name : std::string(" ");
+        auto entry = [](const std::vector<std::string>& l, int v) { return v + 1 >= 0 && v + 1 < int(l.size()) ? l[size_t(v + 1)] : std::string(" "); };
+        o.param[Program] = entry(drawn_.program_list, T.program);
+        o.param[Config] = entry(drawn_.config_list, T.config);
         for (int u = 0; u < 2; u++) {
             const dp2::UnitShown& U = p.unit[u];
             for (int s = 0; s < kSlots; s++) {
@@ -206,25 +295,40 @@ public:
                 o.label[size_t(slot_param(u, s))] = drawn_.label[u][s];
             }
             o.param[size_t(bypass_param(u))] = !U.bypass ? " " : U.kill ? "silent" : "dry";
+            o.param[size_t(preset_param(u))] = units ? entry(drawn_.preset_list, T.preset[u]) : std::string();
         }
-        if (drawn_.joined) o.param[size_t(bypass_param(1))] = o.param[size_t(mode_param(1))] = "";
-        if (p.loading || pending) o.status = "loading program " + std::string(num) + "...";
-        else if (p.setting) o.status = "setting parameters on the unit...";
-        else if (p.gave_up)
-            o.status = "the unit did not take program change " + std::to_string(p.failed) +
-                       " (its MIDI settings, on the SYS/MIDI pages, may have changed)";
-        else if (p.sysex_off)
+        if (drawn_.joined)
+            o.param[size_t(bypass_param(1))] = o.param[size_t(mode_param(1))] = o.param[size_t(preset_param(1))] = "";
+        if (!pending) meters(p, o);
+        if (p.loading || pending) {
+            const int n = p.loading_number;
+            if (p.load_kind == E::LoadConfig) o.status = "loading configuration " + num2(n) + "...";
+            else if (p.load_kind == E::LoadUnitA || p.load_kind == E::LoadUnitB)
+                o.status = "loading 1-Unit Preset " + num2(n) + " on unit " + (p.load_kind == E::LoadUnitB ? "B" : "A") + "...";
+            else if (p.load_kind == E::LoadProgram) o.status = "loading 2-Unit Preset " + num2(n) + "...";
+            else if (T.config >= 0) o.status = "loading configuration " + num2(T.config) + "...";
+            else o.status = "loading 2-Unit Preset " + num2(T.program) + "...";
+        } else if (p.setting)
+            o.status = "setting parameters on the unit...";
+        else if (p.gave_up) {
+            const std::string why = " (its MIDI settings, on the SYS/MIDI pages, may have changed)";
+            const int n = p.failed;
+            if (p.failed_kind == E::LoadConfig) o.status = "the unit did not take configuration " + num2(n) + why;
+            else if (p.failed_kind == E::LoadUnitA || p.failed_kind == E::LoadUnitB)
+                o.status = "the unit did not take 1-Unit Preset " + num2(n) + " on unit " +
+                           (p.failed_kind == E::LoadUnitB ? "B" : "A") + why;
+            else o.status = "the unit did not take 2-Unit Preset " + num2(n) + why;
+        } else if (p.sysex_off)
             o.status = "the unit's SysEx is off (SYS/MIDI pages): parameter changes cannot reach it";
         else if (p.refused >= 0)
             o.status = std::string("the unit did not take the value for ") + (p.refused / 100 ? "B" : "A") + " " +
                        drawn_.label[p.refused / 100][p.refused % 100];
-        else if (p.panel_list && p.loaded < 0)
-            o.status = std::string("a configuration from the panel: ") + p.name;
         return o;
     }
 
-    // The 2U presets as the unit holds them: 0-49 in the battery RAM (factory copies after a cold
-    // start, until rewritten on the panel), 50-99 in ROM.
+    // The 200 2U presets as the unit holds them: 0-49 and 100-149 in the battery RAM (factory copies after a
+    // cold start, until rewritten on the panel), 50-99 and 150-199 in ROM. Each sets the 2-Unit Preset alone
+    // (a configuration running goes to -1 as when the host chooses one).
     std::vector<kit::Preset> presets() const override {
         std::vector<kit::Preset> out;
         const auto names = engine_.program_names();
@@ -250,7 +354,15 @@ public:
                 500 < 250;
         const uint32_t lit = (p.led_on & ~p.led_blink) | (blink_on ? p.led_blink : 0u);
         s.leds.assign(kLeds, 0);
-        for (int i = 0; i < kLeds; i++) s.leds[size_t(i)] = (lit >> i & 1) ? 255 : 0;
+        for (int i = 0; i < kOsLeds; i++) s.leds[size_t(i)] = (lit >> i & 1) ? 255 : 0;
+        // the inputs' signal and peak LEDs: each input converter's peak since the last look, against the
+        // thresholds below its full scale (dp2_panel.hpp)
+        for (int k = 0; k < 2; k++) {
+            const float pk = engine_.take_input_peak(k);
+            const float lvl = pk > 0.0f ? 20.0f * std::log10(pk) : -200.0f;
+            s.leds[size_t(LedSignal1 + 2 * k)] = lvl >= kSignalDb ? 255 : 0;
+            s.leds[size_t(LedPeak1 + 2 * k)] = lvl >= kPeakDb ? 255 : 0;
+        }
         // the digits: LED 23 - k (left) and 31 - k (right) are segments a..g, 16 and 24 the points
         s.digits.assign(kDigits, 0);
         for (int d = 0; d < kDigits; d++) {
@@ -264,10 +376,21 @@ public:
         if (p.adopt_serial) {
             const float nan = std::nanf("");
             s.adopt.assign(NumParams, nan);
-            if (p.adopt_panel && p.adopt_program >= 0) s.adopt[Program] = float(p.adopt_program);
+            // The selection: the panel's (the 2U preset, or the configuration and each unit's 1U preset); after
+            // a load, the target's where the host holds another (the other kind sent to -1, 52 for a 1U preset).
             // After a load or when a session opens: what the host has set since stays the host's, and what
             // it holds already (its value gives the unit's) is left alone, so nothing moves for nothing.
             // After the panel: all of it (the host's values may be older than set_params() has seen).
+            const struct { int param, panel, target; } sel[] = {
+                {Program, p.adopt_program, target_.program},
+                {Config, p.adopt_config, target_.config},
+                {PresetA, p.adopt_preset[0], target_.preset[0]},
+                {PresetB, p.adopt_preset[1], target_.preset[1]}};
+            for (const auto& e : sel) {
+                if (p.adopt_panel && e.panel >= -1) s.adopt[size_t(e.param)] = float(e.panel);
+                else if (!p.adopt_panel && std::abs(host_[size_t(e.param)] - float(e.target)) > 0.5f)
+                    s.adopt[size_t(e.param)] = float(e.target);
+            }
             for (int u = 0; u < 2; u++) {
                 const int bi = bypass_param(u);
                 if (p.adopt_panel || (!bypass_set_[u] && (host_[size_t(bi)] > 0.5f) != p.unit[u].bypass))
@@ -292,6 +415,13 @@ public:
                 seen_serial_ = p.adopt_serial;
                 offer_open_ = true;
                 for (int i = 0; i < NumParams; i++) offered_[size_t(i)] = i < int(s.adopt.size()) ? s.adopt[size_t(i)] : nan;
+                if (p.adopt_panel) {
+                    // what the panel selected is the target now: the host taking the offer moves nothing
+                    target_.program = p.adopt_program, target_.config = p.adopt_config;
+                    for (int u = 0; u < 2; u++) target_.preset[u] = int16_t(std::max(-1, p.adopt_preset[u]));
+                    if (target_.program >= 0) last_program_ = target_.program;
+                    want_load_ = false;
+                }
                 if (p.adopt_panel)
                     for (int u = 0; u < 2; u++) {
                         bypass_set_[u] = mode_set_[u] = false;
@@ -317,31 +447,86 @@ public:
     }
 
 private:
-    // The slots' labels and value text, drawn again when the battery RAM copy or the program changes: from
-    // the units as the copy has them, or (pending) from the host's program's record. A slot past the
-    // algorithm's entries is "" (hidden); so is GainChange, a meter the OS draws live (label and text).
-    void draw(bool pending) const {
+    // What is on its way to the unit, drawn from its record until the OS has it: the program (a 2U preset),
+    // or per unit a 1U preset or the configuration's own unit.
+    struct Pending {
+        int program = -1;
+        int preset[2] = {-1, -1};
+        int config_unit[2] = {-1, -1};   // the configuration whose own unit it is
+        bool operator==(const Pending& o) const {
+            return program == o.program && preset[0] == o.preset[0] && preset[1] == o.preset[1] &&
+                   config_unit[0] == o.config_unit[0] && config_unit[1] == o.config_unit[1];
+        }
+    };
+
+    // The selection lists as the unit holds them, and which configurations' units take 1U presets: read again
+    // from each new battery RAM copy.
+    void lists() const {
         const uint32_t serial = engine_.battery_serial();
-        if (drawn_.serial == serial && drawn_.pending == pending && drawn_.program == target_.program) return;
-        drawn_.serial = serial, drawn_.pending = pending, drawn_.program = target_.program;
+        if (drawn_.lists_serial == serial && !drawn_.program_list.empty()) return;
+        drawn_.lists_serial = serial;
+        const std::string bat = engine_.battery();
+        auto listing = [](const char* none, const std::vector<std::string>& pn) {
+            std::vector<std::string> n{none};
+            for (size_t k = 0; k < pn.size(); k++) {
+                char b[40];
+                std::snprintf(b, sizeof b, "%02d %s", int(k), pn[k].c_str());
+                n.push_back(b);
+            }
+            return n;
+        };
+        drawn_.program_list = listing("the configuration's", engine_.program_names(bat));
+        drawn_.config_list = listing("the program's", engine_.config_names(bat));
+        drawn_.preset_list = listing("the configuration's", engine_.preset_names(bat));
+        drawn_.units_take.assign(size_t(dp2::Engine::kConfigs), false);
+        for (int c = 0; c < dp2::Engine::kConfigs; c++) drawn_.units_take[size_t(c)] = engine_.config_two_src(bat, c);
+    }
+
+    // The meters' readouts (GainChange): each drawn by its page as the unit's display would, with the
+    // reading of the unit's ESP the OS takes for it (Shown::meter).
+    void meters(const dp2::Shown& p, kit::Readouts& o) const {
+        bool any = false;
+        for (int u = 0; u < 2; u++)
+            for (int s = 0; s < kSlots; s++) any |= drawn_.meter[u][s];
+        if (!any) return;
+        const std::string bat = engine_.battery();
+        dp2::PageReader& r = *reader_;
+        r.load(reinterpret_cast<const uint8_t*>(bat.data()));
+        for (int u = 0; u < 2; u++)
+            for (int s = 0; s < kSlots; s++) {
+                if (!drawn_.meter[u][s]) continue;
+                r.set_meter(r.meter_index(r.record(u, s + 1), p.meter[u]));
+                dp2::PageReader::Field f;
+                std::string t = r.field(u, s + 1, &f) ? std::string(f.value) : std::string();
+                t = t.substr(0, t.find(' '));   // line 1's dB text; the value runs on into line 2's bar
+                o.param[size_t(slot_param(u, s))] = t.empty() ? std::string(" ") : t;
+            }
+        r.set_meter(-1);
+    }
+
+    // The slots' labels and value text, drawn again when the battery RAM copy or what is pending changes:
+    // from the units as the copy has them, or from the record of what is on its way. A slot past the
+    // algorithm's entries is "" (hidden); a meter (GainChange) gets its label, its text from meters().
+    void draw(const Pending& pend) const {
+        const uint32_t serial = engine_.battery_serial();
+        if (drawn_.serial == serial && drawn_.pend == pend) return;
+        drawn_.serial = serial, drawn_.pend = pend;
         const std::string bat = engine_.battery();
         dp2::PageReader& r = *reader_;
         uint8_t block[2][dp2::Engine::kBlock];
         bool have[2] = {false, false};
-        if (pending)
-            for (int u = 0; u < 2; u++) have[u] = engine_.program_block(bat, target_.program, u, block[u]);
-        // the battery copy as the page drawer is to see it: a pending program's value blocks in its units
+        for (int u = 0; u < 2; u++)
+            have[u] = pend.program >= 0          ? engine_.program_block(bat, pend.program, u, block[u])
+                      : pend.preset[u] >= 0      ? engine_.preset_block(bat, pend.preset[u], block[u])
+                      : pend.config_unit[u] >= 0 ? engine_.config_block(bat, pend.config_unit[u], u, block[u])
+                                                 : false;
+        // the battery copy as the page drawer is to see it: what is pending, its value blocks in its units
         auto prepare = [&] {
             r.load(reinterpret_cast<const uint8_t*>(bat.data()));
             for (int u = 0; u < 2; u++)
                 if (have[u]) r.use_block(u, block[u]);
         };
         prepare();
-        drawn_.name.clear();
-        if (pending) {
-            const auto names = engine_.program_names();
-            drawn_.name = names[size_t(std::clamp(target_.program, 0, 99))];
-        }
         const dp2::CatalogAlgorithm* alg[2] = {nullptr, nullptr};
         int last[2] = {0, 0};
         for (int u = 0; u < 2; u++) {
@@ -352,10 +537,11 @@ private:
                 const int e = s + 1;
                 std::string& text = drawn_.text[u][s];
                 drawn_.label[u][s] = A && e <= A->used ? A->entry[size_t(e)].label : std::string();
+                drawn_.meter[u][s] = false;
                 text.clear();
                 if (!A || e > A->used || e > un.last) continue;
                 dp2::PageReader::Field f;
-                if (A->entry[size_t(e)].kind == dp2::CatalogEntry::Meter) drawn_.label[u][s].clear();   // not drawn live
+                if (A->entry[size_t(e)].kind == dp2::CatalogEntry::Meter) drawn_.meter[u][s] = true, text = " ";   // meters()
                 else if (r.field(u, e, &f) && f.value[0]) text = f.value;
                 else text = " ";   // drawn as nothing: in use, nothing to show
             }
@@ -380,22 +566,22 @@ private:
                     n.push_back(r.use_value(u, s + 1, v) && r.field(u, s + 1, &f) ? f.value : "");
                 }
             }
-        {   // the program list: the 100 names as the unit holds them (0-49 can be rewritten on the panel)
-            const auto pn = engine_.program_names();
-            auto& n = names[size_t(Program)];
-            for (size_t k = 0; k < pn.size(); k++) {
-                char b[40];
-                std::snprintf(b, sizeof b, "%02d %s", int(k), pn[k].c_str());
-                n.push_back(b);
-            }
-        }
+        // the selection lists, as lists() read them: each after what -1 stands for
+        names[size_t(Program)] = drawn_.program_list;
+        names[size_t(Config)] = drawn_.config_list;
+        for (int u = 0; u < 2; u++) names[size_t(preset_param(u))] = drawn_.preset_list;
+        bool meter[NumParams] = {};
+        for (int u = 0; u < 2; u++)
+            for (int s = 0; s < kSlots; s++) meter[slot_param(u, s)] = drawn_.meter[u][s];
         bool same = drawn_.choices != nullptr;
-        for (size_t i = 0; same && i < names.size(); i++) same = (*drawn_.choices)[i].names == names[i];
+        for (size_t i = 0; same && i < names.size(); i++)
+            same = (*drawn_.choices)[i].names == names[i] && (*drawn_.choices)[i].meter == meter[i];
         if (same) return;
         auto ch = std::make_shared<std::vector<kit::Readouts::Choice>>(size_t(NumParams));
         for (size_t i = 0; i < names.size(); i++) {
+            (*ch)[i].meter = meter[i];   // the readout alone, no control
             if (names[i].empty()) continue;
-            if (i == size_t(Program)) {   // an Int: name k is program k
+            if (i == size_t(Program) || i == size_t(Config) || i == size_t(PresetA) || i == size_t(PresetB)) {   // Ints: name k is value min + k
                 (*ch)[i].names = std::move(names[i]);
                 continue;
             }
@@ -413,15 +599,18 @@ private:
     dp2::Catalog catalog_;
     struct Drawn {
         uint32_t serial = ~0u;
-        bool pending = false;
-        int program = -1;
-        std::string name;                      // the pending program's
+        Pending pend{-2, {-2, -2}, {-2, -2}};   // none drawn yet
         std::string text[2][kSlots], label[2][kSlots];
+        bool meter[2][kSlots] = {};            // a meter: its text comes from meters()
+        uint32_t lists_serial = ~0u;           // lists():
+        std::vector<std::string> program_list, config_list, preset_list;   // the names from -1
+        std::vector<bool> units_take;          // per configuration: its units take 1U presets
         bool joined = false;                   // a 2U algorithm on both units: unit B's rows are A's
         std::shared_ptr<const std::vector<kit::Readouts::Choice>> choices;
     };
     mutable Drawn drawn_;
-    mutable bool want_load_ = false;           // the host has asked for a program the OS has not loaded yet
+    mutable bool want_load_ = false;           // the host has asked for a selection the OS has not loaded yet
+    mutable int last_program_ = 2;             // the 2U preset -1 on the Configuration goes back to
     std::atomic<int> owner_{0};   // 0 free, 1 control (loading before audio), 2 audio
     std::atomic<bool> audio_started_{false};
     // control thread
@@ -456,8 +645,11 @@ kit::Info make_info() {
     i.tail_seconds = 30;   // fixed (shared/README.md, Tails): the longest decaying program, 69, rings 21.3 s
     using K = kit::Param;
     i.params.resize(NumParams);
-    i.params[Program] = {"program", "Program", K::Int, 0, 99, 2, {}, ""};
-    i.params[Program].listed = true;   // the 100 names the unit holds (readouts()): no row while there are none
+    // named as the User's Guide names them: 2-Unit Presets, Configurations, 1-Unit Presets
+    i.params[Program] = {"program", "2-Unit Preset", K::Int, -1, 199, 2, {}, ""};
+    i.params[Program].listed = true;   // the 200 names the unit holds after -1 (readouts()): no row while there are none
+    i.params[Config] = {"config", "Configuration", K::Int, -1, dp2::Engine::kConfigs - 1, -1, {}, ""};
+    i.params[Config].listed = true;    // the 200 names the unit holds after -1
     for (int u = 0; u < 2; u++) {
         const std::string U(1, char('A' + u)), id(1, char('a' + u)), box = U + ": Unit " + U;   // on page "Unit A"
         K& b = i.params[size_t(bypass_param(u))];
@@ -467,6 +659,10 @@ kit::Info make_info() {
                                "What bypassing does is the Bypass mode: its input passes dry (b), or nothing passes (k). "
                                "A program load leaves it as it is. While one 2U algorithm runs on both units, unit A's "
                                "Bypass bypasses the pair (either key does on the unit) and unit B's rows are hidden.";
+        K& pr = i.params[size_t(preset_param(u))];
+        pr = {"preset" + U, "1-Unit Preset " + U, K::Int, -1, 199, -1, {}, ""};
+        pr.listed = true;   // the 200 names the unit holds, after -1 (readouts())
+        pr.group = box, pr.short_name = "1-Unit Preset", pr.group_pos = -1;   // first in the box
         K& md = i.params[size_t(mode_param(u))];
         md = {id + "Mode", U + " Bypass mode", K::Choice, 0, 1, 0, {"bypass (dry)", "kill (silent)"}, ""};
         md.group = box, md.short_name = "Bypass mode", md.group_pos = 1;
@@ -488,8 +684,8 @@ kit::Info make_info() {
                      "SysEx parameter change; a new program brings its own values." +
                      (s >= 2 ? " Hidden when the algorithm has fewer parameters. A menu when its values are names "
                                "(Left/Right LFO: Out-of-Phase, In-Phase). GainChange (in the compressors, expanders "
-                               "and gates of seven algorithms) is a live meter, read-only on the unit too, and is not "
-                               "shown here (the unit's display shows it on its page)."
+                               "and gates of seven algorithms) is a live meter, read-only on the unit too: shown as "
+                               "the unit's display shows it on its page (\"-12dB\"), with no control."
                              : "");
         }
     }
@@ -501,20 +697,44 @@ kit::Info make_info() {
     i.params[Input1] = {"input1", "Input 1", K::Float, kInMin, kInMax, 0, {}, "dB"};
     i.params[Input2] = {"input2", "Input 2", K::Float, kInMin, kInMax, 0, {}, "dB"};
     i.params[Output] = {"output", "Outputs", K::Float, kOutMin, kOutMax, 0, {}, "dB"};
-    kit::group(i.params, "Program", {{"program", "Program"}});
+    kit::group(i.params, "Presets", {{"program", "2-Unit Preset"}, {"config", "Configuration"}});
     kit::group(i.params, "In / Out", {{"input1", "Input 1"}, {"input2", "Input 2"}, {"output", "Outputs"}});
-    // A page per unit, its box as wide as two so its rows (up to 25) read in order down two columns;
-    // Program and the pots on both. A unit whose box has no rows (B under a 2U algorithm) leaves the bar.
-    i.groups = {"Program", "In / Out", "A: Unit A", "B: Unit B"};
+    // A page per unit, its box as wide as two so its rows (up to 26) read in order down two columns; the
+    // 2-Unit Preset, the Configuration and the pots on both. A unit whose box has no rows (B under a 2U
+    // algorithm) leaves the bar.
+    i.groups = {"Presets", "In / Out", "A: Unit A", "B: Unit B"};
     i.pages = {{"Unit A", "A: "}, {"Unit B", "B: "}};
     i.wide_groups = {"A: Unit A", "B: Unit B"};
     i.own_mix = true;   // the presets mix their own direct sound (each 1U preset's Mix entry): no kit wet/dry
     kit::describe(i.params, {
         {"program",
-         "The 2U preset, 0-99, loaded by the unit's own OS as a MIDI program change loads it (0-49 are the "
-         "user presets in the battery RAM, factory copies until rewritten on the panel; 50-99 are in ROM). "
-         "A menu of the 100 names as the unit holds them; the readout is the name on the unit's display, and the "
-         "units' parameters then show what it loaded."},
+         "The 2-Unit Preset, 0-199, loaded by the unit's own OS as a MIDI program change on channel 1 loads it (CC 32 "
+         "picks the bank: 100-199 are bank 2, shown on the unit's digits with a dot, 50.). It runs in the 1-source "
+         "configuration last loaded (50 \"1 Src: Mono In\", the cold start's, at first). 0-49 and 100-149 are user "
+         "presets in the battery RAM (factory copies until rewritten on the panel); 50-99 and 150-199 are in ROM. "
+         "A menu of the 200 names as the unit holds them, after -1, \"the configuration's\", which it reads while a "
+         "configuration runs; the units' parameters then show what it loaded. Choosing a preset sets the "
+         "Configuration to -1; choosing -1 loads the configuration it runs in, with that configuration's own units."},
+        {"config",
+         "The Configuration, 0-199: how the two units are wired, with an effect of its own on each, loaded as a MIDI "
+         "program change on channel 3 loads it (CC 32 picks the bank: 100-199 are bank 2). 0-49 and 100-149 are user "
+         "configurations in the battery RAM (factory copies until rewritten on the panel); 50-99 and 150-199 are in "
+         "ROM (50 \"1 Src: Mono In\" and 51 \"1 Src: Stereo In\" with dry units, 52 \"Select 1U Preset\", 150 \"2 Src:"
+         "Stereo Out\" and on). In the 2-source ones (33, 52, 100-139 and 150-199) each unit can run a 1-Unit "
+         "Preset. A menu of the 200 names as the unit holds them, after -1, \"the program's\", which it reads while "
+         "a 2-Unit Preset runs. Choosing one sets the 2-Unit Preset to -1; choosing -1 goes back to the 2-Unit "
+         "Preset last chosen."},
+        {"presetA",
+         "A 1-Unit Preset for unit A, 0-199, or -1 for the configuration's own unit. Shown while a configuration "
+         "whose units take 1-Unit Presets runs (the 2-source ones: 33, 52, 100-139 and 150-199; byte $57 of its "
+         "record says so). The unit's OS loads it as a MIDI program change on channel 1 loads it (CC 32 picks "
+         "100-199). Set while another configuration or a 2-Unit Preset runs, it loads 52 first, as the User's Guide "
+         "selects 1-Unit Presets on the panel. A menu of the 200 names as the unit holds them (0-49 and 100-149 "
+         "are user presets in the battery RAM; 50-99 and 150-199 in ROM)."},
+        {"presetB",
+         "A 1-Unit Preset for unit B, 0-199, or -1: as unit A's, on channel 2. Configuration 52 loads with unit B "
+         "bypassed in kill mode, as the OS has it, so a preset there is silent until B's Bypass is off. Hidden "
+         "while one 2U algorithm runs on both units."},
         {"input1",
          "The front panel's input 1 pot, before the converter (the host's left channel, the unit's input 1): unity "
          "at 0 dB, up to +24.6 dB, off at the bottom. Its circuit is taken from the DP/4+ (assumed the same)."},
@@ -533,7 +753,7 @@ kit::Info make_info() {
     i.about = "An emulation of a 1990s dual-processor effects unit running its own OS and effect programs. "
               "Bring your own 1.02 ROM images (OS U28, code U27). Not affiliated with or endorsed by the maker.";
     i.panel = dp2_layout();
-    i.hide_unused = true;   // rows whose readout is "" leave the editor (readouts(): past the entries, meters, B when joined)
+    i.hide_unused = true;   // rows whose readout is "" leave the editor (readouts(): past the entries, B when joined)
     return i;
 }
 

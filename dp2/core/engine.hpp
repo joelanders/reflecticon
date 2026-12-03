@@ -7,16 +7,31 @@
 // so there is no "compute the program, then play it" split. Settings go in the way a player's do, and
 // come back from the OS's own RAM and display:
 //
-//   control thread   set_target() posts the wanted settings: the program (2U preset 0-99), and per
-//                    unit A and B the bypass and the parameters the host has set (each 0..1 across
-//                    its range).
+//   control thread   set_target() posts the wanted settings: a configuration (0-199) with its own units, or
+//                    in one whose units take them per unit a 1U preset (0-199); or the program (a 2U
+//                    preset, 0-199); and per unit A and B the bypass and the parameters the host has set
+//                    (each 0..1 across its range).
 //   audio thread     process() runs the machine. Between jobs its driver compares the newest target
 //                    with what the OS holds and does one job at a time, in this order:
-//                    - a program: a MIDI program change on channel 1 (after a cold start the OS loads
-//                      2U preset 0-99 from a program change on channels 1-3, RAM $5B2B-$5B37). A load
-//                      is over when the ESPs' HALT bits have been set and released and the OS has
-//                      written no ESP for 300 ms (1.5 s after the release at most); with no load after
-//                      4 s the driver gives that target up;
+//                    - a configuration: the target's, when it is not running (not loaded, or a 2U preset
+//                      loaded over its units, or a unit set back to its own beside the other's 1U preset);
+//                      for the program, a configuration that takes 2U presets when the one running takes
+//                      1U presets ($5AF7 = 1: the 2-source ones, 33, 52, 100-139, 150-199), the one last
+//                      seen, else 50, the cold start's; for a 1U preset with no configuration, 52 "Select 1U
+//                      Preset", as the User's Guide selects 1-Unit Presets. CC 32 (the bank) and a program
+//                      change on channel 3 load configuration 0-199 [M: private project round 12];
+//                    - a program: a program change on channel 1. In a configuration with $5AF7 = 0 a
+//                      program change on channel 1 or 2 loads a 2U preset, on channel 3 a configuration
+//                      (the slot table at $5B2B-$5B37, the handler at $B30D; $8FEA picks the list by
+//                      $5AF7). A load is over when the ESPs' HALT bits have been set and released and the
+//                      OS has written no ESP for 300 ms (1.5 s after the release at most); with no load
+//                      after 4 s the driver gives that target up;
+//                    - a unit's 1U preset: in a configuration with $5AF7 = 1 a program change on channel 1
+//                      loads a 1U preset into unit A, on channel 2 into B [M: private project round 11].
+//                      Each program change goes after CC 32 on its channel, 0 for 0-99 and 1 for
+//                      100-199: the OS keeps that bank per channel ($5DB5 bit 4, handler at $B597) and a
+//                      program change adds 100 while it is set, so a bank left set by the panel's MIDI
+//                      or an earlier load would load the wrong preset;
 //                    - a bypass mode: the configuration's "(b)ypass (k)ill" page, set with the SysEx
 //                      parameter change below on the configuration (unit 2; entry 4 for A, 5 for B,
 //                      value 0 b or 1 k). It is bit 6 of the unit's first byte; a program load leaves
@@ -57,17 +72,22 @@
 // Hardware mode: panel_key() queues a raw key (1-15) or a data-knob detent for the thread running the
 // machine. A key stops the driver at once: it forgets its target and waits until the keys have been
 // quiet for kQuiet and a new target arrives, so it never sets anything over the player. Once the keys
-// are quiet, what the OS holds is published as an adopt (adopt_serial counts them): $5B20 is the
-// number on the unit's two digits and $5B25 says which list it is in (1 = the 2U presets, which the
-// Program parameter selects; 2 = the configurations) [M: private project round 5], with the units'
-// parameters and bypass.
+// are quiet, what the OS holds is published as an adopt (adopt_serial counts them), from each unit's
+// struct (+$02 the number, +$03 the list: 0 a 1U preset, 1 a 2U preset, 2 the configuration's own unit)
+// and $5244 (the configuration): the 2U preset, or the configuration with each unit's 1U preset; with
+// the units' parameters and bypass [M: private project rounds 5, 11]. ($5B20 and $5B25, the number on
+// the digits and its list, are not enough: after the power-up they show the 2U list with a
+// configuration's own units running, and a 2U preset that takes the display over, 199's tuner, leaves
+// $5B20 as it was.)
 //
 // The battery RAM (32 KB: user presets, configurations, MIDI settings, the last selection and its
 // edits, the units' state) is copied out every half second, after each job and whenever a unit's
 // algorithm, values or bypass change (battery(), battery_serial()): for the session, which boot() can
 // restore, and for the plugin's page drawing.
 //
-// The front panel's INPUT and OUTPUT pots are plain gains around the converters (set_levels()).
+// The front panel's INPUT and OUTPUT pots are plain gains around the converters (set_levels()). The
+// input converters' peaks since the last take_input_peak() light the signal and peak LEDs (dp2_panel.hpp).
+// Each unit's GainChange meter is GPR $BF of its ESP, published as meter[] (see Shown).
 #pragma once
 #include "dp2.hpp"
 #include "../../ensoniq/analog.hpp"
@@ -93,8 +113,12 @@ constexpr uint64_t frames_ms(double t) { return uint64_t(t * kFs / 1000.0); }
 // Parameter slots per unit: list entries 1-24 (see above).
 constexpr int kSlots = 24;
 
+// What runs is the configuration (with per unit a 1U preset, in one whose units take them), else the
+// program; with neither, and no 1U preset, what the unit runs is held (nothing is loaded).
 struct Target {
-    int program = 2;                 // 2U preset 0-99
+    int program = 2;                 // a 2U preset 0-199 on both units, or -1 (a configuration runs)
+    int config = -1;                 // a configuration 0-199, or -1 (the program runs)
+    int16_t preset[2] = {-1, -1};    // per unit: a 1U preset 0-199, or -1 (the configuration's own unit)
     int8_t bypass[2] = {-1, -1};     // per unit: 1 bypassed, 0 not, -1 leave it
     int8_t kill[2] = {-1, -1};       // per unit, what bypassing does: 1 kill (silence), 0 bypass (dry), -1 leave it
     uint8_t set[2][kSlots] = {};     // 1: the OS is to hold value[][]
@@ -110,6 +134,7 @@ struct Slot {
 };
 struct UnitShown {
     int alg = -1;
+    int number = -1, list = -1;        // what it runs: +$02 the number, +$03 the list (0 1U preset, 1 2U, 2 configuration)
     int used = 0;                      // slots with an entry
     bool bypass = false;
     bool kill = false;                 // bypassing silences the unit (k) instead of passing it dry (b)
@@ -119,21 +144,29 @@ struct UnitShown {
 
 // What the machine's thread publishes (trivially copyable: it goes through a seqlock).
 struct Shown {
-    bool valid = false, stopped = false, gave_up = false, panel_list = false;
+    bool valid = false, stopped = false, gave_up = false;
     bool busy = false;                 // the driver has work left
     bool loading = false, setting = false;
     bool sysex_off = false;            // the OS takes no SysEx ($5B33 = 0, a MIDI setting on its SYS pages)
     char lcd[32] = {};
     uint32_t led_on = 0, led_blink = 0;
     int number = -1, list = 0;         // $5B20, $5B25
-    int loaded = -1;                   // the program the OS holds as far as the driver knows; -1 = not known
-    char name[17] = {};                // its name, from the LCD (the preset screen's first line)
-    int failed = -1;                   // the program the driver gave up on
+    int loaded = -1;                   // the 2U preset the units run (unit A's struct), or -1 (a configuration's)
+    char name[17] = {};                // the name on the preset screen's first line, as last seen
+    int config = -1;                   // the configuration loaded ($5244)
+    bool two_src = false;              // its units take 1U presets ($5AF7 = 1), else one 2U preset
+    int load_kind = -1;                // what is loading (Engine::LoadKind), or -1
+    int loading_number = -1;
+    int failed = -1;                   // what the driver gave up on (failed_kind says which kind), or -1
+    int failed_kind = -1;
     int refused = -1;                  // unit * 100 + slot of the last value the OS did not take, or -1
     UnitShown unit[2];
-    // the last adopt: what the OS holds after the panel was used, or once the host's program is loaded
-    bool adopt_panel = false;          // from the panel (program, parameters, bypass), else the host's load (parameters)
-    int adopt_program = -1;            // the program set on the panel, or -1
+    uint16_t meter[2] = {};            // per unit, the top 16 bits of GPR $BF of its ESP: its GainChange meter
+    // the last adopt: what the OS holds after the panel was used, or once the host's selection is loaded
+    bool adopt_panel = false;          // from the panel (selection, parameters, bypass), else the host's load (parameters)
+    int adopt_program = -1;            // from the panel: the 2U preset, or -1 (a configuration)
+    int adopt_config = -1;             // from the panel: the configuration, or -1 (a 2U preset)
+    int adopt_preset[2] = {-2, -2};    // from the panel: each unit's 1U preset, -1 none, -2 not adopted
     uint32_t adopt_serial = 0;
 };
 
@@ -151,7 +184,8 @@ public:
         m_->record_unmapped = false;
         m_->on_write = [this](const Write& w) { last_write_ = w.frame; };
         m_->on_halt = [this](int, bool h) { if (h) halt_seen_ = true; };
-        if (battery.size() == size_t(kBattery)) std::memcpy(m_->ram, battery.data(), size_t(kBattery));
+        restored_ = battery.size() == size_t(kBattery);
+        if (restored_) std::memcpy(m_->ram, battery.data(), size_t(kBattery));
         m_->power_on();
         // the power-up: logo, the battery RAM's signature check (a cold init copies the factory
         // presets when it fails), the boot programs; over when the mute is off and the ESPs are quiet
@@ -162,9 +196,10 @@ public:
             if (i > least && (i & 1023) == 0 && m_->latch0600 == 0 && m_->frames - last_write_ > kSettle) break;
         }
         booting_ = false;
-        // a saved session's battery RAM brings its program back, with its edits
-        if (m_->peek(0x5B25) == 1 && m_->peek(0x5B20) <= 99) loaded_ = m_->peek(0x5B20);
-        panel_list_ = m_->peek(0x5B25) != 1;
+        // a saved session's battery RAM brings its selection back, with its edits. The units say what runs:
+        // after the power-up the digits show the 2U list ($5B25 = 1) with a configuration's own units too
+        // [M: private project round 11, a session saved on configuration 11 reopened]
+        note_config();
         take_name();
         read_units();
         snapshot_battery();
@@ -186,36 +221,80 @@ public:
 
     // The serial of the newest battery() copy: it changes with each copy.
     uint32_t battery_serial() const { return bseq_.load(std::memory_order_acquire) / 2; }
+    // Booted from a saved battery RAM image (a session), not a cold start.
+    bool restored() const { return restored_; }
 
-    // Program n's (2U preset 0-99) value block for unit u (0 A, 1 B): kBlock bytes, byte 0 its algorithm,
-    // as a load copies it to the unit. Its record (below) holds the name, then A's block, then B's. bat: a
-    // battery() copy. False if n or u is out of range.
+    // The preset tables, as the OS loads from them: user presets in the battery RAM, the rest in the code
+    // EPROM, a record each with a length byte, the 16-character name, then the value blocks (kBlock bytes,
+    // byte 0 the algorithm: one for a 1U preset, A's then B's for a 2U preset) [M: private project rounds 6
+    // and 11, by marking each copy and loading the preset]:
+    //            1U presets ($33 a record)             2U presets ($57 a record)
+    //   0-49     battery RAM $2000                     battery RAM $29F6
+    //   50-99    code EPROM bank $18 from $0000        code EPROM bank $18 from $09F6
+    //   100-149  battery RAM $4000                     battery RAM $49F6
+    //   150-199  code EPROM bank $19 from $0000        code EPROM bank $19 from $09F6
+    // (battery RAM offsets: the image battery() gives; the user tables are the second and third 8 KB pages.)
     static constexpr int kBlock = 0x22;
+    const uint8_t* record(const std::string& bat, bool two_unit, int n) const {
+        if (n < 0 || n > 199 || bat.size() != size_t(kBattery) || !m_) return nullptr;
+        const int size = two_unit ? 0x57 : 0x33, from = two_unit ? 0x09F6 : 0;
+        const int bank = n / 100, k = n % 100;
+        return k < 50 ? reinterpret_cast<const uint8_t*>(bat.data()) + 0x2000 * (1 + bank) + from + size * k
+                      : m_->u27.data() + (0x18 + bank) * 0x2000 + from + size * (k - 50);
+    }
+    // Program n's (2U preset 0-199) value block for unit u (0 A, 1 B), as a load copies it to the unit. bat: a
+    // battery() copy. False if n or u is out of range.
     bool program_block(const std::string& bat, int n, int u, uint8_t* out) const {
-        if (n < 0 || n > 99 || u < 0 || u > 1 || bat.size() != size_t(kBattery) || !m_) return false;
-        const uint8_t* r = n < 50 ? reinterpret_cast<const uint8_t*>(bat.data()) + 0x2000 + 0x09F6 + 0x57 * n
-                                  : m_->u27.data() + 0x18 * 0x2000 + 0x09F6 + 0x57 * (n - 50);
+        const uint8_t* r = u >= 0 && u <= 1 ? record(bat, true, n) : nullptr;
+        if (!r) return false;
         std::memcpy(out, r + 17 + kBlock * u, size_t(kBlock));
         return true;
     }
-
-    // The 100 programs' names as the OS would load them now: 0-49 from the battery RAM (the 2U preset
-    // table at $69F6 with RAM page 0 selected), 50-99 from the code EPROM (bank $18 from $29F6), $57
-    // bytes a record with the 16-character name after its first byte [M: private project round 6, by
-    // marking each copy and loading the program]. Control thread.
-    std::vector<std::string> program_names() const {
-        const std::string bat = battery();
+    // The configurations' records ($5B bytes: a length, the name, unit A's and B's value blocks as in a 2U preset,
+    // then the configuration's own settings), 200 of them in two banks as the presets are: 0-49 in the battery RAM
+    // at $6000 and 100-149 at $0000 (factory copies, from the code EPROM's banks $1E and $1F, after a cold start,
+    // until rewritten on the panel), 50-99 in the code EPROM's bank $1A and 150-199 in bank $1B. Byte $57 is 1 in
+    // the 92 whose units take 1U presets (the 2-source ones: 33 "Stereo Grunge CV", 52 "Select 1U Preset",
+    // 100-139 and 150-199, "2 Src:Stereo Out" and on), which set $5AF7 to 1 when loaded, and 0 in the other 108
+    // [M: private project round 12, each of the 200 loaded by CC 32 and a program change on channel 3, its name
+    // found in both images, $5244 and $5AF7 read].
+    static constexpr int kConfigs = 200, kConfigRecord = 0x5B;
+    const uint8_t* config_record(const std::string& bat, int c) const {
+        if (c < 0 || c >= kConfigs || bat.size() != size_t(kBattery) || !m_) return nullptr;
+        const int k = c % 100;
+        return k < 50 ? reinterpret_cast<const uint8_t*>(bat.data()) + (c < 100 ? 0x6000 : 0x0000) + kConfigRecord * k
+                      : m_->u27.data() + (c < 100 ? 0x1A : 0x1B) * 0x2000 + kConfigRecord * (k - 50);
+    }
+    bool config_block(const std::string& bat, int c, int u, uint8_t* out) const {
+        const uint8_t* r = u >= 0 && u <= 1 ? config_record(bat, c) : nullptr;
+        if (!r) return false;
+        std::memcpy(out, r + 17 + kBlock * u, size_t(kBlock));
+        return true;
+    }
+    // Configuration c's units take 1U presets (per unit, by program change on channels 1 and 2).
+    bool config_two_src(const std::string& bat, int c) const {
+        const uint8_t* r = config_record(bat, c);
+        return r && r[0x57] == 1;
+    }
+    // 1U preset n's (0-199) value block.
+    bool preset_block(const std::string& bat, int n, uint8_t* out) const {
+        const uint8_t* r = record(bat, false, n);
+        if (!r) return false;
+        std::memcpy(out, r + 17, size_t(kBlock));
+        return true;
+    }
+    // Names as the OS would load them now (control thread): the 200 programs (2U presets), the 200 1U presets
+    // and the 200 configurations. With `bat`, from that battery() copy.
+    std::vector<std::string> program_names(const std::string& bat) const { return names(bat, true, 200); }
+    std::vector<std::string> program_names() const { return program_names(battery()); }
+    std::vector<std::string> preset_names(const std::string& bat) const { return names(bat, false, 200); }
+    std::vector<std::string> preset_names() const { return preset_names(battery()); }
+    std::vector<std::string> config_names(const std::string& bat) const {
         std::vector<std::string> out;
-        for (int n = 0; n < 100; n++) {
-            const uint8_t* r = n < 50 ? reinterpret_cast<const uint8_t*>(bat.data()) + 0x2000 + 0x09F6 + 0x57 * n
-                                      : m_->u27.data() + 0x18 * 0x2000 + 0x09F6 + 0x57 * (n - 50);
-            std::string s;
-            for (int i = 1; i <= 16; i++) s += r[i] >= 0x20 && r[i] < 0x7F ? char(r[i]) : '?';
-            while (!s.empty() && s.back() == ' ') s.pop_back();
-            out.push_back(s);
-        }
+        for (int c = 0; c < kConfigs; c++) out.push_back(name_of(config_record(bat, c)));
         return out;
     }
+    std::vector<std::string> config_names() const { return config_names(battery()); }
 
     // A panel key: raw codes 1-15 as the panel sends them, or kKnobDown / kKnobUp for one detent of the
     // data knob. From one control thread at a time.
@@ -284,12 +363,14 @@ public:
         const float g1 = gain_in_[0].load(std::memory_order_relaxed), g2 = gain_in_[1].load(std::memory_order_relaxed);
         const float go = gain_out_.load(std::memory_order_relaxed);
         const float* ins[2] = {in[0], in[1] ? in[1] : in[0]};
-        bridge_.process(ins, out_l, out_r, n, [this, g1, g2, go](const float* const* x, float* l, float* r, int count) {
+        int pk[2] = {0, 0};
+        bridge_.process(ins, out_l, out_r, n, [this, g1, g2, go, &pk](const float* const* x, float* l, float* r, int count) {
             for (int i = 0; i < count; i++) {
                 const float s[2] = {x[0][i] * g1, x[1][i] * g2};
                 int16_t c[2], o[2] = {0, 0};
                 if (analog_) analog_->adc(s, c);
                 else c[0] = ensoniq::adc_plain(s[0]), c[1] = ensoniq::adc_plain(s[1]);
+                for (int k = 0; k < 2; k++) pk[k] = std::max(pk[k], std::abs(int(c[k])));
                 step(c[0], c[1], &o[0], &o[1]);
                 if (analog_) {
                     float y[2];
@@ -300,11 +381,43 @@ public:
                 }
             }
         });
+        for (int k = 0; k < 2; k++) {
+            int cur = in_peak_[k].load(std::memory_order_relaxed);
+            while (pk[k] > cur && !in_peak_[k].compare_exchange_weak(cur, pk[k], std::memory_order_relaxed)) {}
+        }
+        in_blocks_.fetch_add(1, std::memory_order_release);
         publish();
+    }
+    // Control thread (one caller): input k's (0, 1) largest converter output since the last call, as a
+    // fraction of its full scale (32767): the signal and peak LEDs. With no audio since the last call the
+    // machine has not run, and the last answer stands (as its display does), however often it is asked.
+    float take_input_peak(int k) const {
+        if (k < 0 || k > 1) return 0.0f;
+        const uint32_t blocks = in_blocks_.load(std::memory_order_acquire);
+        if (blocks != peak_blocks_[k])
+            peak_blocks_[k] = blocks, last_peak_[k] = float(in_peak_[k].exchange(0, std::memory_order_relaxed)) / 32767.0f;
+        return last_peak_[k];
     }
 
 private:
+    std::vector<std::string> names(const std::string& bat, bool two_unit, int count) const {
+        std::vector<std::string> out;
+        for (int n = 0; n < count; n++) out.push_back(name_of(record(bat, two_unit, n)));
+        return out;
+    }
+    // a record's 16-character name (bytes 1-16), trailing spaces dropped
+    static std::string name_of(const uint8_t* r) {
+        std::string s;
+        for (int i = 1; r && i <= 16; i++) s += r[i] >= 0x20 && r[i] < 0x7F ? char(r[i]) : '?';
+        while (!s.empty() && s.back() == ' ') s.pop_back();
+        return s;
+    }
+
     enum class Job { None, Load, Edit, Mode, Bypass };
+public:
+    enum LoadKind { LoadProgram, LoadConfig, LoadUnitA, LoadUnitB };
+    static constexpr int kSelect1U = 52, kColdConfig = 50;   // "Select 1U Preset"; "1 Src: Mono In", a cold start's
+private:
     static constexpr uint64_t kTick = 64;                   // driver and panel-key polling, in frames (1.8 ms)
     static constexpr uint64_t kSettle = frames_ms(300);     // no ESP writes for this long: a load is over
     static constexpr uint64_t kMaxRamp = frames_ms(1500);   // or this long after the HALT release
@@ -349,6 +462,22 @@ private:
     bool bypassed(int u) const { return (m_->peek(kUnitBase[u]) & 0x80) != 0; }
     bool killing(int u) const { return (m_->peek(kUnitBase[u]) & 0x40) != 0; }
     bool sysex_off() const { return m_->peek(kSysexOn) == 0; }
+    // the configuration loaded, and whether its units take 1U presets (two sources) or one 2U preset
+    // [M: private project round 11: every configuration loaded by program change, $5244 and $5AF7 read]
+    int config_now() const { return m_->peek(0x5244); }
+    bool two_src() const { return m_->peek(0x5AF7) == 1; }
+    // what unit u runs: its number and list (0 1U preset, 1 2U preset, 2 the configuration's own)
+    int unit_number(int u) const { return m_->peek(uint16_t(kUnitBase[u] + 0x02)); }
+    int unit_list(int u) const { return m_->peek(uint16_t(kUnitBase[u] + 0x03)); }
+    bool unit_runs(int u, int n) const { return unit_list(u) == 0 && unit_number(u) == n; }
+    // the 2U preset the units run (unit A's struct; B's names the same), or -1
+    int program_now() const { return unit_list(0) == 1 ? unit_number(0) : -1; }
+    // configuration c runs: loaded, and no 2U preset loaded over its units since
+    bool config_runs(int c) const { return config_now() == c && unit_list(0) != 1 && unit_list(1) != 1; }
+    // the 1-source configuration a 2U preset goes back to: the last one seen
+    void note_config() {
+        if (!two_src() && config_now() < kConfigs) one_src_cfg_ = config_now();
+    }
 
     // The values a SysEx parameter change takes for an entry, by its record's type byte: the checks
     // in code bank $17 at $2A54, one per type, against the value's low byte for 8-bit types (signed
@@ -396,6 +525,7 @@ private:
             const uint16_t list = peek16(base + 0x09u), block = peek16(base + 0x20u);
             const int count = list >= 0x8000 ? m_->peek(uint16_t(base + 0x0B)) : 0;
             U.alg = alg;
+            U.number = unit_number(u), U.list = unit_list(u);
             U.bypass = bypassed(u);
             U.kill = killing(u);
             U.edited = (m_->peek(base) & 0x04) != 0;
@@ -434,25 +564,67 @@ private:
         const double v = std::clamp(double(next_.value[u][s]), 0.0, 1.0);
         return S.lo + int(std::lround(v * double(S.hi - S.lo)));
     }
-    bool need_load() const { return have_next_ && next_.program != loaded_ && next_.program != failed_; }
-    bool need_offer() const { return have_next_ && next_.adopt != offered_for_ && next_.program == loaded_; }
+    // What the target selects: a configuration (with 1U presets), 1U presets alone (in 52), the program; or
+    // nothing, and what runs is held.
+    bool one_u() const { return next_.preset[0] >= 0 || next_.preset[1] >= 0; }
+    bool want_config() const { return next_.config >= 0; }
+    bool want_units() const { return !want_config() && next_.program < 0 && one_u(); }
+    bool want_program() const { return !want_config() && !want_units() && next_.program >= 0; }
+    // in a configuration whose units take 1U presets, each unit runs its 1U preset or its own
+    bool units_match() const {
+        for (int u = 0; u < 2; u++)
+            if (next_.preset[u] >= 0 ? !unit_runs(u, next_.preset[u]) : unit_list(u) == 0) return false;
+        return true;
+    }
+    int need_config() const {   // the configuration to load first, or -1
+        if (!have_next_) return -1;
+        int want = -1;
+        if (want_config()) want = !config_runs(next_.config) ? next_.config : -1;
+        else if (want_units()) want = !two_src() ? kSelect1U : -1;
+        else if (want_program()) want = two_src() && program_now() != next_.program ? one_src_cfg_ : -1;
+        // a unit whose 1U preset goes (-1 beside the other's, or both) gets the configuration's own back: the
+        // configuration again, then the other unit's preset
+        if (want < 0 && (want_config() || want_units()) && two_src())
+            for (int u = 0; u < 2; u++)
+                if (next_.preset[u] < 0 && unit_list(u) == 0) want = config_now();
+        return want != config_failed_ ? want : -1;
+    }
+    bool need_load() const {
+        return have_next_ && want_program() && !two_src() && program_now() != next_.program && next_.program != failed_;
+    }
+    int need_unit() const {   // the unit whose 1U preset is to load, or -1
+        if (!have_next_ || !(want_config() || want_units()) || !two_src()) return -1;
+        if (want_config() && !config_runs(next_.config)) return -1;
+        for (int u = 0; u < 2; u++)
+            if (next_.preset[u] >= 0 && !unit_runs(u, next_.preset[u]) && unit_failed_[u] != next_.preset[u]) return u;
+        return -1;
+    }
+    // The unit runs what the target selects (or holds what it has): its parameters, bypass and mode may go.
+    bool settled() const {
+        if (!have_next_) return false;
+        if (want_config()) return config_runs(next_.config) && (!two_src() || units_match());
+        if (want_units()) return two_src() && units_match();
+        if (want_program()) return program_now() == next_.program;
+        return true;
+    }
+    bool need_offer() const { return have_next_ && next_.adopt != offered_for_ && settled(); }
     // One 2U algorithm on both units: unit B has no entries of its own, and either unit's key bypasses
     // the pair (both bypass LEDs light), so B's bypass is A's.
     bool joined() const { return units_[0].used > 0 && units_[1].used == 0; }
     int need_bypass() const {   // the unit whose bypass is to change, or -1
-        if (!have_next_ || next_.program != loaded_) return -1;
+        if (!settled()) return -1;
         for (int u = 0; u < 2; u++)
             if (!(u == 1 && joined()) && next_.bypass[u] >= 0 && bypassed(u) != (next_.bypass[u] > 0) && bypass_refused_[u] != next_.bypass[u]) return u;
         return -1;
     }
     int need_mode() const {   // the unit whose bypass mode is to change, or -1
-        if (!have_next_ || next_.program != loaded_ || sysex_off()) return -1;
+        if (!settled() || sysex_off()) return -1;
         for (int u = 0; u < 2; u++)
             if (next_.kill[u] >= 0 && killing(u) != (next_.kill[u] > 0) && mode_refused_[u] != next_.kill[u]) return u;
         return -1;
     }
     int need_edit() const {   // unit * 100 + slot of a value to set, or -1
-        if (!have_next_ || next_.program != loaded_ || sysex_off()) return -1;
+        if (!settled() || sysex_off()) return -1;
         for (int u = 0; u < 2; u++)
             for (int s = 0; s < units_[u].used; s++) {
                 if (!next_.set[u][s] || units_[u].slot[s].ok < 2) continue;
@@ -463,7 +635,8 @@ private:
     }
     bool idle() const {
         if (job_ != Job::None) return false;
-        return !need_load() && !need_offer() && need_mode() < 0 && need_bypass() < 0 && need_edit() < 0;
+        return need_config() < 0 && !need_load() && need_unit() < 0 && !need_offer() && need_mode() < 0 && need_bypass() < 0 &&
+               need_edit() < 0;
     }
 
     void tick() {
@@ -487,7 +660,7 @@ private:
             keys_used_ = true;
             have_next_ = false;
             job_ = Job::None;
-            loaded_ = failed_ = -1;
+            failed_ = config_failed_ = unit_failed_[0] = unit_failed_[1] = failed_kind_ = failed_number_ = -1;
         }
         const bool quiet = !keyq_.any_held() && now - keyq_.last_at() >= kQuiet;
         if (keys_used_ && quiet && !halted() && now - last_write_ >= kSettle) adopt_panel();
@@ -506,9 +679,9 @@ private:
                     released_ = true;
                     released_at_ = now;
                 } else if (now - sent_at_ >= kGiveUp) {
-                    // a program change for the program already loaded may load nothing: done if the OS shows it
-                    if (m_->peek(0x5B25) == 1 && m_->peek(0x5B20) == loading_) finish_load();
-                    else job_ = Job::None, failed_ = loading_, loaded_ = -1;
+                    // a program change for what is loaded already may load nothing: done if the OS shows it
+                    if (shows_loading()) finish_load();
+                    else fail_load();
                 }
             } else if (halted()) {
                 released_ = false;   // a second load (a 2U pair loads its units in turn)
@@ -596,14 +769,45 @@ private:
         return !awaiting_ || link_at_ > step_at_ || now - step_at_ >= kNoAnswer;
     }
 
+    // A load: CC 32 (the bank) and a program change on the kind's channel (1 a program or unit A's 1U preset,
+    // 2 unit B's, 3 a configuration).
+    void start_load(LoadKind kind, int n, uint64_t now) {
+        load_kind_ = kind, loading_ = n;
+        const int ch = kind == LoadConfig ? 2 : kind == LoadUnitB ? 1 : 0;
+        const uint8_t msg[5] = {uint8_t(0xB0 | ch), 0x20, uint8_t(n >= 100 ? 1 : 0), uint8_t(0xC0 | ch), uint8_t(n % 100)};
+        m_->midi_in(msg, 5);
+        halt_seen_ = released_ = false;
+        sent_at_ = now;
+        job_ = Job::Load;
+    }
+    // The OS shows what is loading: the digits' list and number for a program or configuration ($5244 too),
+    // the unit's struct for a 1U preset.
+    bool shows_loading() const {
+        switch (load_kind_) {
+        case LoadProgram: return program_now() == loading_;
+        case LoadConfig: return m_->peek(0x5B25) == 2 && config_now() == loading_;
+        default: return unit_runs(load_kind_ == LoadUnitB ? 1 : 0, loading_);
+        }
+    }
+    void fail_load() {
+        job_ = Job::None;
+        failed_kind_ = load_kind_, failed_number_ = loading_;
+        if (load_kind_ == LoadProgram) failed_ = loading_;
+        else if (load_kind_ == LoadConfig) config_failed_ = loading_;
+        else unit_failed_[load_kind_ == LoadUnitB ? 1 : 0] = loading_;
+    }
+
     void pick(uint64_t now) {
+        if (const int c = need_config(); c >= 0) {
+            start_load(LoadConfig, c, now);
+            return;
+        }
         if (need_load()) {
-            loading_ = next_.program;
-            const uint8_t msg[2] = {0xC0, uint8_t(std::clamp(loading_, 0, 99))};
-            m_->midi_in(msg, 2);
-            halt_seen_ = released_ = false;
-            sent_at_ = now;
-            job_ = Job::Load;
+            start_load(LoadProgram, std::clamp(next_.program, 0, 199), now);
+            return;
+        }
+        if (const int u = need_unit(); u >= 0) {
+            start_load(u ? LoadUnitB : LoadUnitA, next_.preset[u], now);
             return;
         }
         if (need_offer()) {   // the host's program was loaded already: offer its values now
@@ -654,22 +858,21 @@ private:
     }
 
     void finish_load() {
-        loaded_ = loading_;
-        failed_ = refused_ = -1;
+        failed_ = config_failed_ = unit_failed_[0] = unit_failed_[1] = refused_ = failed_kind_ = failed_number_ = -1;
         bypass_refused_[0] = bypass_refused_[1] = mode_refused_[0] = mode_refused_[1] = -1;
         job_ = Job::None;
-        panel_list_ = false;
+        note_config();
         take_name();
         read_units();
         snapshot_battery();
         if (need_offer()) offer(false);
     }
-    // Offer what the OS holds to the host: after the panel was used (the program when the panel left a
-    // 2U preset, the parameters, the bypass), or once the host's own program is loaded (the parameters).
+    // Offer what the OS holds to the host: after the panel was used (the selection: the 2U preset, or the
+    // configuration and each unit's 1U preset; the parameters, the bypass), or once the host's own selection
+    // is loaded (the parameters).
     void offer(bool from_panel) {
         if (!from_panel) offered_for_ = next_.adopt;
         adopt_panel_ = from_panel;
-        adopt_program_ = from_panel && !panel_list_ ? loaded_ : -1;
         adopt_serial_++;
     }
 
@@ -693,10 +896,13 @@ private:
     }
     void adopt_panel() {
         keys_used_ = false;
-        const int number = m_->peek(0x5B20), list = m_->peek(0x5B25);
-        panel_list_ = list != 1;
-        take_name(list != 1);   // a configuration's too: the Program parameter is then not what the unit holds
-        if (list == 1 && number <= 99) loaded_ = number;
+        take_name(m_->peek(0x5B25) != 1);   // a configuration's too
+        note_config();
+        // the 2U preset the units run; else the configuration, with each unit's 1U preset when its units take
+        // them (-1: the configuration's own unit)
+        adopt_program_ = program_now();
+        adopt_config_ = adopt_program_ < 0 ? config_now() : -1;
+        for (int u = 0; u < 2; u++) adopt_preset_[u] = adopt_program_ < 0 && two_src() && unit_list(u) == 0 ? unit_number(u) : -1;
         read_units();
         snapshot_battery();
         offer(true);
@@ -716,24 +922,36 @@ private:
         p.valid = true;
         p.stopped = m_->cpu.stopped;
         p.busy = !idle();
-        p.loading = job_ == Job::Load || need_load();
+        p.loading = job_ == Job::Load || need_config() >= 0 || need_load() || need_unit() >= 0;
+        p.load_kind = job_ == Job::Load ? load_kind_ : -1;
+        p.loading_number = job_ == Job::Load ? loading_ : -1;
         p.setting = !p.loading && (job_ == Job::Edit || job_ == Job::Mode || job_ == Job::Bypass || need_edit() >= 0 ||
                                    need_mode() >= 0 || need_bypass() >= 0);
         p.sysex_off = sysex_off();
-        p.gave_up = failed_ >= 0;
-        p.failed = failed_;
+        p.gave_up = failed_number_ >= 0;
+        p.failed = failed_number_;
+        p.failed_kind = failed_kind_;
+        p.config = config_now();
+        p.two_src = two_src();
+        // GainChange: GPR $BF of each unit's ESP (unit struct +$26 holds the chip's base, $0800 or $0A00), read
+        // as the OS reads it for the meter ($C84A, through $C30B): the top 16 bits
+        for (int u = 0; u < 2; u++) {
+            const int chip = (peek16(kUnitBase[u] + 0x26u) >> 9) & 1;
+            p.meter[u] = uint16_t((uint32_t(m_->esp[chip].gpr_raw(0xBF)) >> 8) & 0xFFFF);
+        }
         p.refused = refused_;
-        p.panel_list = panel_list_;
         std::memcpy(p.lcd, m_->panel.lcd, 32);
         p.led_on = m_->panel.led_on;
         p.led_blink = m_->panel.led_blink;
         p.number = m_->peek(0x5B20);
         p.list = m_->peek(0x5B25);
-        p.loaded = loaded_;
+        p.loaded = program_now();
         std::memcpy(p.name, name_, sizeof name_);
         std::memcpy(p.unit, units_, sizeof units_);
         p.adopt_panel = adopt_panel_;
-        p.adopt_program = adopt_program_;
+        p.adopt_program = adopt_panel_ ? adopt_program_ : -1;
+        p.adopt_config = adopt_panel_ ? adopt_config_ : -1;
+        for (int u = 0; u < 2; u++) p.adopt_preset[u] = adopt_panel_ ? adopt_preset_[u] : -2;
         p.adopt_serial = adopt_serial_;
         uint32_t s = seq_.load(std::memory_order_relaxed);
         seq_.store(s + 1, std::memory_order_relaxed);
@@ -746,12 +964,21 @@ private:
     ensoniq::AnalogStage* analog_ = nullptr;
     int bridge_rate_ = 48000;
     std::atomic<float> gain_in_[2] = {1.0f, 1.0f}, gain_out_{1.0f};
+    mutable std::atomic<int> in_peak_[2] = {};   // the input converters' largest |code| since take_input_peak
+    std::atomic<uint32_t> in_blocks_{0};          // process() calls, so take_input_peak knows whether audio ran
+    mutable uint32_t peak_blocks_[2] = {0, 0};    // take_input_peak's (control thread)
+    mutable float last_peak_[2] = {0.0f, 0.0f};
     // the machine's thread
     Job job_ = Job::None;
     Target next_;
     bool booting_ = false, have_next_ = false, halt_seen_ = false, released_ = false, keys_used_ = false;
-    bool panel_list_ = false;
-    int loaded_ = -1, failed_ = -1, loading_ = -1;
+    bool restored_ = false;
+    int failed_ = -1, loading_ = -1;
+    LoadKind load_kind_ = LoadProgram;
+    int config_failed_ = -1, unit_failed_[2] = {-1, -1}, failed_kind_ = -1, failed_number_ = -1;
+    int one_src_cfg_ = kColdConfig;
+    int adopt_preset_[2] = {-1, -1};
+    int adopt_config_ = -1;
     int edit_ = -1, edit_value_ = 0, refused_ = -1, refused_value_ = 0;
     int bypass_unit_ = 0, bypass_presses_ = 0, bypass_refused_[2] = {-1, -1};
     int mode_unit_ = 0, mode_presses_ = 0, mode_before_ = 0, mode_refused_[2] = {-1, -1};

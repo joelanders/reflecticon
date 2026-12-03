@@ -7,10 +7,13 @@
 // (the guide's "BIG knob"), and four input and four output level knobs. Positions are schematic (drawn from
 // the manual's line drawing, not a photograph). No maker's name or logo is drawn.
 //
-// The four input-configuration LEDs over the manual's routing diagram (item 19: "1 source" .. "4 source") are
-// drawn undriven (id -1, dark): they would be LED numbers 7, 8, 14 and 15, the only ones OS 1.15 leaves unused,
-// and it lights none of them after any of the 52 configuration loads (check_machine section 9), so which is
-// which cannot be told.
+// Every LED drawn lights from its real source: the OS's LED commands (core/panel.h: the key LEDs, the units'
+// active and bypassed LEDs, the digits and the MIDI point) or, for the Signal/Peak LEDs, the gate array's
+// level outputs (core/SOURCE.md, "The Signal/Peak LEDs"). The DP/4+'s four input-configuration LEDs over the
+// routing diagram (item 19: "1 source" .. "4 source"; keypad sheet 4, 1SRC-4SRC on the AN1 row) are not drawn:
+// OS 1.15 sends no command for them (they would be LED numbers 7, 8, 14 and 15, which no call site or table in
+// it names, and none lights after any of the 52 configuration loads, check_machine section 9); on the classic
+// unit the keypad board's LEDs come over the panel link alone (core/SOURCE.md, "The panel LEDs").
 //
 // Left out: the DP/4+'s front Phones jack, Input 1 (inst/mic) jack and its Mic Gain and Mute Outputs buttons
 // (items 1-4: the classic unit's button test has neither button), and the power switch.
@@ -26,8 +29,8 @@
 //            jacks, not drawn); 9 and 14 are invalid codes.
 //   LEDs     the OS's LED numbers 0-31: 0 CONFIG, 1-4 unit D C B A active (yellow), 5 SYSTEM, 6 EDIT, 13 SELECT,
 //            9-12 unit D C B A bypassed (red), 16-23 the left digit, 24-31 the right (as digits);
-//            32-43 the Signal/Peak LEDs over input knobs 1-4, three each (green, yellow, red), from the input
-//            level before the converters (Dp4Machine::panel): analog on the unit, not the OS's
+//            32-43 the Signal/Peak LEDs over input knobs 1-4, three each (green, yellow, red), from the
+//            converters' codes as the gate array tests them (Engine::take_level_leds): its outputs, not the OS's
 //   digits   0 left, 1 right: the number of the configuration or preset shown
 //   alpha    the 2 x 16 LCD, line 1 then line 2
 //   pots     the input and output knobs, each its own channel's level: "input1".."input4" (before converters
@@ -48,9 +51,6 @@ enum Dp4Led {
     LedBypC = 10, LedBypB = 11, LedBypA = 12, LedSelect = 13,
     LedLevel = 32   // input k's Signal (green), middle (yellow), Peak (red): LedLevel + 3k + 0..2
 };
-// The Signal/Peak LEDs' thresholds, dB below the converter's clipping point (DP/4+ manual, Section 1, item 7:
-// Signal at -30 dB, the middle one at -12 dB, Peak at -6 dB).
-constexpr float kLevelLedDb[3] = {-30.0f, -12.0f, -6.0f};
 
 inline kit::PanelLayout dp4_layout() {
     using E = kit::PanelElement;
@@ -65,9 +65,9 @@ inline kit::PanelLayout dp4_layout() {
     L.notes = "Laid out after the DP/4+ Reference Manual's front-panel drawing (Section 1), with the classic DP/4's "
               "controls; positions are schematic. Each level knob is its own channel's: inputs 1-4 on the top row, "
               "outputs 1-4 below. The panel's own controller is not emulated; the display, digits and key LEDs are "
-              "what the OS sends it, the Signal/Peak LEDs follow the input levels. The input configuration LEDs stay "
-              "dark: OS 1.15 never lights them. Not drawn: the DP/4+'s front jacks, Mic Gain and Mute Outputs, the "
-              "power switch and the rear footswitch jacks.";
+              "what the OS sends it; the Signal/Peak LEDs light from the converters' levels, as the gate array lights "
+              "them. Not drawn: the DP/4+'s input configuration LEDs (OS 1.15 never lights them), front jacks, Mic "
+              "Gain and Mute Outputs, the power switch and the rear footswitch jacks.";
     auto add = [&](E e) { L.elements.push_back(std::move(e)); };
     auto text = [&](float x, float y, const char* s, float size = 1.6f, int just = E::Centre) {
         E e;
@@ -117,14 +117,6 @@ inline kit::PanelLayout dp4_layout() {
         text(x, 28.3f, kNum[k], 1.6f);
         pot(x, 36.0f, std::string("output") + kNum[k]);
     }
-    // the input configurations (item 19): one LED per source count over the routing diagram; undriven
-    text(108.0f, 9.5f, "CONFIGURATIONS", 1.2f);
-    for (int k = 0; k < 4; k++) {
-        led(99.0f + 6.0f * float(k), 14.5f, -1, kYellow);
-        text(99.0f + 6.0f * float(k), 19.2f, kNum[k], 1.4f);
-    }
-    text(108.0f, 23.5f, "SOURCE", 1.2f);
-
     // the displays (item 11): the two red digits, the configuration or preset number; the 2 x 16 LCD
     {
         E w;

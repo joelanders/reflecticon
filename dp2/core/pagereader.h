@@ -25,6 +25,16 @@
 // holds the two units' blocks as a load copies them: its name after the length byte, then A's block and B's
 // ($22 bytes each, byte 0 the algorithm) [M: private project round 8, all bytes alike after a load].
 //
+// GainChange (records $E122 and $E12D, type $49) is a meter: its record's bytes 2-3 are its printer ($A266),
+// bytes 4-5 a table of the dB texts, bytes 9-10 one of the bar on line 2. The printer clears $5E94 (the meter's
+// value) and the peak it holds ($5F51, over 8 updates counted in $5F50), then, in edit mode on that page,
+// draws $5E94 as a bar and the peak as dB. While the page is up the OS fills $5E94 every fourth pass of $C84A:
+// it reads GPR $BF of the unit's ESP through $C30B (24 bits, high byte first into $E3-$E5) and looks the top
+// bits up in a table in code bank $0A, then calls the printer again past its clears ($A26F) [V: private
+// project round 11, from the 1.02 code and a traced page draw]. A copy of the battery RAM never has the value,
+// so set_meter() gives the drawing one: meter_index() maps a GPR value as $C84A does, and the drawing puts it
+// in $5E94 after the printer's clears, so the page draws it as the unit's display would.
+//
 // What a page shows is split per entry (layout(), parts()): the heading over it, its own name, and its value
 // with the unit the page prints after it. The OS composes a page from its entries' name strings, so a name
 // string can carry a title ("Hall" over "Decay=2.15 sec"), text after the value (" sec") or the unit of the
@@ -195,6 +205,28 @@ public:
         return true;
     }
 
+    // Entry e's record in unit u's list, or 0.
+    uint16_t record(int u, int e) const {
+        const Unit un = unit(u);
+        if (!un.ok || e < 0 || e > un.last) return 0;
+        const uint16_t rec = rd16(uint16_t(un.list + 2 * e));
+        return rec >= 0x8000 ? rec : 0;
+    }
+    // The GainChange meter's value ($5E94) for a reading of GPR $BF (its top 16 bits, `hi16`), as $C84A makes
+    // it: record $E122 looks the top byte up at $2F03 in code bank $0A; the other meter halves it when it is 4
+    // or more (signed) and looks it up at $2F83, else looks the top 12 bits up at $2FC3. -1 for no meter record.
+    int meter_index(uint16_t rec, uint16_t hi16) const {
+        if (rec != 0xe122 && rec != 0xe12d) return -1;
+        const uint8_t b = uint8_t(hi16 >> 8);
+        const uint16_t at = rec == 0xe122 ? uint16_t(0x2f03 + b) : int8_t(b) >= 4 ? uint16_t(0x2f83 + (b >> 1)) : uint16_t(0x2fc3 + (hi16 >> 4));
+        return code_[0x0a * 0x2000 + (at - 0x2000)];
+    }
+    // The meter value the next drawing of a GainChange page shows (meter_index()); -1 the OS's own drawing (0).
+    void set_meter(int v) {
+        meter_ = v;
+        drawn_u_ = -1;
+    }
+
     // Entry e of unit u: its record and the OS's drawing of its page, split into its parts.
     bool field(int u, int e, Field* out) {
         *out = Field();
@@ -336,6 +368,7 @@ private:
             if (pc == kSentinel) return true;
             if (pc == 0xb07b) { put(cpu_.a); rts(); continue; }   // the byte sender, past its filter
             if (pc == 0x8124 || pc == 0x810c) { rts(); continue; } // kernel waits
+            if (pc == 0xa26f && meter_ >= 0) wr(0x5e94, uint8_t(meter_));   // the meter printer, past its clears
             if (pc == 0xa4de) {                                   // an entry: $5D8A = its place on the page
                 cur = rd(0x5d8a);
                 in_value = false;
@@ -525,6 +558,7 @@ private:
     Cell cells_[32];
     int group_[7] = {};                     // per place on the page: the first entry of the value it is part of
     int drawn_u_ = -1, drawn_first_ = -1;   // the page cells_ holds
+    int meter_ = -1;                        // set_meter()
 };
 
 }  // namespace dp2

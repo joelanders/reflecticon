@@ -4,11 +4,13 @@
 //   3. an impulse through the host at 48 kHz: the reverb is heard, at what level, for how long;
 //   4. the kit's checks every machine runs (shared/tests/host_checks.hpp run_standard_checks);
 //   5. live changes while audio runs: how long until the display shows them;
-//   6. the hardware panel: > and SELECT load the next configuration and it is adopted, a unit's preset
-//      from the panel, the battery RAM across a reboot, and the Signal/Peak LEDs at four input levels;
+//   6. the hardware panel: > and SELECT load the next configuration and it is adopted; a unit's preset and its
+//      bypass from the panel adopted, kept by a state() save and restore in a fresh instance (the unit runs it);
+//      the same for unit C of configuration 43 with the knob up, the host moving it after; the battery RAM across a reboot; the Signal/Peak LEDs' brightness at six input levels;
 //   7. the analog model's hook (off in the plugin): it runs, allocates nothing and adds its latency;
 //   8. the preset menu, the units' parameter slots (named and read per preset as the catalog and the OS's pages
-//      say, renamed at once on a program change, a change heard, adopted after a load),
+//      say, renamed at once on a program change, a change heard, adopted after a load, GainChange a meter row with
+//      the OS's text),
 //      bypass, the input and output levels, no allocation on the audio thread, and edits kept across a
 //      session save and restore.
 //   9. every algorithm's fields before its modulation pages against the slots shown when it is loaded (the
@@ -311,22 +313,251 @@ int main(int argc, char** argv) {
         run_audio(*host, 1.0);
         check(host->readouts().param[PConfig] == "15 Kik Snr Toms" && host->readouts().status.empty(),
               "and not loaded again: [" + host->readouts().param[PConfig] + "]");
-        // unit A, the data knob down two presets, SELECT: unit A's preset set on the panel
+        // the LCD's line 1 as the dropdowns name a preset: trailing spaces gone, runs of spaces one
+        auto lcd_name = [](const std::string& a) {
+            std::string o;
+            for (char ch : a.substr(0, 16))
+                if (ch != ' ' || (!o.empty() && o.back() != ' ')) o += ch;
+            while (!o.empty() && o.back() == ' ') o.pop_back();
+            return o;
+        };
+        auto list_name = [](const kit::Readouts& r, int prm, int v) {
+            const auto* c = r.choices && r.choices->size() > size_t(prm) ? &(*r.choices)[size_t(prm)] : nullptr;
+            return c && v + 1 >= 0 && v + 1 < int(c->names.size()) ? c->names[size_t(v + 1)] : std::string("?");
+        };
+        // unit A, the data knob down two presets, SELECT: another preset on unit A from the panel. Once the keys are
+        // quiet the unit's struct names it (Engine::adopt_panel): the host adopts it as Preset A, the readout and the
+        // dropdown name it, and nothing is loaded again
         press(*host, {dp4plug::KeyA});
         press(*host, {dp4plug::KeyKnobDown, dp4plug::KeyKnobDown});
         run_audio(*host, 0.5);
         const std::string pick = host->panel().alpha;
         press(*host, {dp4plug::KeySelect});
         run_audio(*host, 3.0);
-        check(pick.substr(16, 2) == "A:" && host->readouts().param[PPresetA] == "set on the panel" &&
-                  host->readouts().param[PConfig] == "15 Kik Snr Toms",
-              "A, knob down 2: [" + pick + "], SELECT: [" + host->panel().alpha + "], preset A: [" +
-                  host->readouts().param[PPresetA] + "]");
-        // the host's next setting loads over it: unit A back to the configuration's own
+        const std::string loaded = host->panel().alpha;
+        const bool took = adopt(*host, p);
+        const int pa = int(std::lround(p.v[PPresetA].load()));
+        host->sync();
+        run_audio(*host, 1.0);
+        const kit::Readouts ra = host->readouts();
+        const std::string want_a = list_name(ra, PPresetA, pa);
+        check(pick.substr(16, 2) == "A:" && took && pa >= 0 && ra.param[PPresetA] == want_a && want_a.size() > 3 &&
+                  want_a.substr(3) == lcd_name(loaded) && ra.param[PConfig] == "15 Kik Snr Toms" && ra.status.empty() &&
+                  host->panel().alpha == loaded,
+              "A, knob down 2: [" + pick + "], SELECT: [" + loaded + "]; adopted as Preset A " + std::to_string(pa) + ", readout [" +
+                  ra.param[PPresetA] + "] = its dropdown name [" + want_a + "] = the LCD's; configuration [" + ra.param[PConfig] +
+                  "]; not loaded again (status [" + ra.status + "], LCD [" + host->panel().alpha + "])");
+        // the rest the panel sets that has a host parameter: unit A's key again bypasses it, adopted as Bypass A
+        press(*host, {dp4plug::KeyA});
+        run_audio(*host, 1.5);
+        if (host->readouts().param[PBypassA] == " ") press(*host, {dp4plug::KeyA}), run_audio(*host, 1.5);
+        const bool byp_took = adopt(*host, p) && p.v[PBypassA].load() > 0.5f;
+        host->sync();
+        run_audio(*host, 1.0);
+        const kit::Readouts rb = host->readouts();
+        check(byp_took && rb.param[PBypassA] != " " && rb.param[PPresetA] == want_a && rb.status.empty(),
+              "A's key again: bypassed on the panel, adopted as Bypass A (readout [" + rb.param[PBypassA] + "]), Preset A still [" +
+                  rb.param[PPresetA] + "]");
+        // a session saved now and opened in a fresh instance: the host's values (configuration, Preset A and Bypass A
+        // all adopted from the panel) and the machine state. Nothing loads: the restored unit runs the preset chosen
+        // on the panel (its struct says so, and its parameters read as on an instance that loaded that preset from
+        // the host), still bypassed
+        {
+            run_audio(*host, 0.6);
+            const std::string saved = host->machine_state();
+            std::string err;
+            Params p2(t.info);
+            for (size_t i = 0; i < p.v.size(); i++) p2.v[i].store(p.v[i].load());
+            auto h2 = std::make_unique<kit::Host>(t, p2.ptrs());
+            h2->prepare(48000, 256);
+            h2->install(t.boot(roms, saved, &err));
+            run_audio(*h2, 0.1);
+            const std::string st0 = h2->readouts().status;
+            run_audio(*h2, 2.0);
+            const kit::Readouts r2 = h2->readouts();
+            Params pr(t.info);   // the reference: configuration 15 with that preset on A, from the host
+            pr.v[PConfig].store(15.0f);
+            pr.v[PPresetA].store(float(pa));
+            auto hr = std::make_unique<kit::Host>(t, pr.ptrs());
+            hr->prepare(48000, 256);
+            hr->install(t.boot(roms, "", &err));
+            run_audio(*hr, 2.0);
+            const kit::Readouts rr = hr->readouts();
+            auto unit_a = [&](const kit::Readouts& r) {
+                std::string o;
+                for (int k = 0; k < dp4::kSlots; k++) {
+                    const size_t i = size_t(param("slotA01") + k);
+                    o += r.label[i] + "=" + r.param[i] + ";";
+                }
+                return o;
+            };
+            // the OS's own record of what unit A runs, in the restored battery RAM: struct +$02 the preset, +$03 kind 0 (1U)
+            dp4::Engine e;
+            const bool booted = e.boot(roms.bytes(0), roms.bytes(1), saved);
+            std::vector<uint8_t> ram(static_cast<size_t>(dp4::Engine::kBattery));
+            dp4::Loaded l;
+            e.ram(ram.data(), &l);
+            const int s_num = ram[size_t(0x510f - 0x4000)], s_kind = ram[size_t(0x5110 - 0x4000)];
+            const bool same = unit_a(r2) == unit_a(rr) && !unit_a(rr).empty();
+            check(booted && st0.empty() && r2.status.empty() && r2.param[PPresetA] == want_a && r2.param[PConfig] == "15 Kik Snr Toms" &&
+                      r2.param[PBypassA] == rb.param[PBypassA] && s_num == pa && s_kind == 0 && l.config == 15 && l.preset[0] == pa && same,
+                  "state() saved, a fresh instance restored with the adopted values: configuration [" + r2.param[PConfig] + "], Preset A [" +
+                      r2.param[PPresetA] + "], Bypass A [" + r2.param[PBypassA] + "], status [" + st0 + "] then [" + r2.status +
+                      "] (nothing loaded); unit A's struct: preset " + std::to_string(s_num) + " kind " + std::to_string(s_kind) +
+                      ", the trailer: configuration " + std::to_string(l.config) + " Preset A " + std::to_string(l.preset[0]) +
+                      "; unit A's parameters " + (same ? "as" : "NOT as") + " on an instance that loaded it from the host (" +
+                      r2.param[size_t(param("slotA01"))] + ", " + rr.label[size_t(param("slotA03"))] + " " + r2.param[size_t(param("slotA03"))] + ")");
+        }
+        // the kit's own form of it on a fresh instance: configuration 14, whose unit A takes 2U presets
+        fails += run_panel_adopt_check(t, roms, {dp4plug::KeyA, dp4plug::KeyKnobDown, dp4plug::KeyKnobDown, dp4plug::KeySelect}, PPresetA, 3.0);
+        // the review's sequence (unit C, the knob up): configuration 43, unit C's key, the knob up three, SELECT. The
+        // host is offered Preset C as the panel's pick; a session saved then (the host's parameters, then the machine
+        // state, as Processor::setStateInformation reopens it) runs that preset on C; the host can still move it after
+        {
+            std::string err;
+            auto open = [&](Params& pp, const std::string& st) {
+                auto hh = std::make_unique<kit::Host>(t, pp.ptrs());
+                hh->prepare(48000, 512);
+                hh->install(t.boot(roms, st, &err));
+                hh->sync();
+                return hh;
+            };
+            Params pc(t.info);
+            pc.v[PConfig].store(43.0f);
+            auto hc = open(pc, "");
+            run_audio(*hc, 6.0);
+            adopt(*hc, pc);
+            run_audio(*hc, 1.0);
+            press(*hc, {dp4plug::KeyC});
+            press(*hc, {dp4plug::KeyKnobUp, dp4plug::KeyKnobUp, dp4plug::KeyKnobUp});
+            run_audio(*hc, 0.5);
+            const std::string pick_c = hc->panel().alpha;
+            press(*hc, {dp4plug::KeySelect});
+            run_audio(*hc, 3.0);
+            const std::string loaded_c = hc->panel().alpha;
+            const bool offered = adopt(*hc, pc);
+            run_audio(*hc, 1.0);
+            const int vc = int(std::lround(pc.v[PPresetC].load()));
+            const kit::Readouts rc = hc->readouts();
+            const std::string want_c = list_name(rc, PPresetC, vc);
+            check(pick_c.substr(16, 2) == "C:" && offered && vc >= 0 && rc.param[PPresetC] == want_c && want_c.size() > 3 &&
+                      want_c.substr(3) == lcd_name(loaded_c) && rc.param[PConfig] == "43 4 Mono Reverbs" && rc.status.empty(),
+                  "config 43, C, knob up 3: [" + pick_c + "], SELECT: [" + loaded_c + "]; offered as Preset C " + std::to_string(vc) +
+                      ", readout [" + rc.param[PPresetC] + "] = its dropdown name = the LCD's");
+            const std::string st = hc->machine_state();
+            Params qc(t.info);
+            for (size_t i = 0; i < qc.v.size(); i++) qc.v[i].store(pc.v[i].load());
+            auto gc = open(qc, st);
+            run_audio(*gc, 6.0);
+            adopt(*gc, qc);
+            run_audio(*gc, 1.0);
+            const kit::Readouts rg = gc->readouts();
+            // the reference: configuration 43 with that preset on C, from the host; unit C's slots must read the same
+            Params pr(t.info);
+            pr.v[PConfig].store(43.0f);
+            pr.v[PPresetC].store(float(vc));
+            auto hr = open(pr, "");
+            run_audio(*hr, 6.0);
+            const kit::Readouts rr = hr->readouts();
+            auto unit_c = [&](const kit::Readouts& r) {
+                std::string o;
+                for (int k = 0; k < dp4::kSlots; k++) {
+                    const size_t i = size_t(param("slotC01") + k);
+                    o += r.label[i] + "=" + r.param[i] + ";";
+                }
+                return o;
+            };
+            const bool same = unit_c(rg) == unit_c(rr) && !unit_c(rr).empty();
+            // unit C's struct in the saved battery RAM: $510D + 2*$3C, +$02 the preset, +$03 kind 0 (1U)
+            dp4::Engine e;
+            const bool booted = e.boot(roms.bytes(0), roms.bytes(1), st);
+            std::vector<uint8_t> ram(static_cast<size_t>(dp4::Engine::kBattery));
+            dp4::Loaded l;
+            e.ram(ram.data(), &l);
+            const int s_num = ram[size_t(0x5187 - 0x4000)], s_kind = ram[size_t(0x5188 - 0x4000)];
+            check(booted && rg.param[PPresetC] == want_c && std::lround(qc.v[PPresetC].load()) == vc && rg.param[PConfig] == rc.param[PConfig] &&
+                      gc->panel().alpha == loaded_c && rg.status.empty() && s_num == vc && s_kind == 0 && l.config == 43 && l.preset[2] == vc && same,
+                  "that session reopened: Preset C [" + rg.param[PPresetC] + "], LCD [" + gc->panel().alpha + "], unit C's struct: preset " +
+                      std::to_string(s_num) + " kind " + std::to_string(s_kind) + ", the trailer: configuration " + std::to_string(l.config) +
+                      " Preset C " + std::to_string(l.preset[2]) + "; unit C's parameters " + (same ? "as" : "NOT as") +
+                      " on an instance that loaded it from the host (" + rg.label[size_t(param("slotC01"))] + " " + rg.param[size_t(param("slotC01"))] + ")");
+            qc.v[PPresetC].store(10.0f);
+            gc->sync();
+            run_audio(*gc, 4.0);
+            const std::string r10 = gc->readouts().param[PPresetC];
+            check(r10 == list_name(gc->readouts(), PPresetC, 10) && r10.rfind("10 ", 0) == 0 && gc->panel().alpha.substr(0, 16) != loaded_c.substr(0, 16),
+                  "and the host sets Preset C 10 after it: [" + r10 + "], LCD [" + gc->panel().alpha + "]");
+        }
+        // a load the unit's own MIDI settings turn into another program: unit A's Program Change Map on (the SYSTEM
+        // pages' "Program Change Map": $49C4 + slot on, entry n at $49D3 + slot * $80 + n), entry 33 = preset 5, in a
+        // session's battery RAM. The host's Preset A 33 loads 5 there: Preset A comes back as 5 with its readout
+        // (Engine::check_records), the status names the map, asking for 33 again loads nothing, and a state() round
+        // trip keeps 5
+        {
+            std::string err;
+            auto open = [&](Params& pp, const std::string& st) {
+                auto hh = std::make_unique<kit::Host>(t, pp.ptrs());
+                hh->prepare(48000, 512);
+                hh->install(t.boot(roms, st, &err));
+                hh->sync();
+                return hh;
+            };
+            Params pm(t.info);
+            pm.v[PConfig].store(43.0f);
+            auto h0 = open(pm, "");
+            run_audio(*h0, 6.0);
+            std::string st = h0->machine_state();
+            st[size_t(0x49c4 - 0x4000)] = 1;
+            st[size_t(0x49d3 - 0x4000 + 33)] = 5;
+            auto hm = open(pm, st);
+            run_audio(*hm, 6.0);
+            const std::string st1 = hm->machine_state();
+            const bool map_on = st1[size_t(0x49c4 - 0x4000)] == 1 && st1[size_t(0x49d3 - 0x4000 + 33)] == 5;
+            pm.v[PPresetA].store(33.0f);
+            hm->sync();
+            run_audio(*hm, 5.0);
+            const bool took = adopt(*hm, pm);
+            run_audio(*hm, 1.0);
+            const kit::Readouts rm = hm->readouts();
+            const int va = int(std::lround(pm.v[PPresetA].load()));
+            const std::string want5 = list_name(rm, PPresetA, 5);
+            check(map_on && took && va == 5 && rm.param[PPresetA] == want5 && want5.rfind("05 ", 0) == 0 && want5.substr(3) == lcd_name(hm->panel().alpha) &&
+                      rm.status.find("Program Change Map") != std::string::npos && rm.status.find("05 for 33") != std::string::npos,
+                  "unit A's Program Change Map on in the battery RAM (" + std::string(map_on ? "kept by the boot" : "NOT kept by the boot") +
+                      "), entry 33 = 5; the host sets Preset A 33: adopted as Preset A " + std::to_string(va) + ", readout [" + rm.param[PPresetA] +
+                      "], LCD [" + hm->panel().alpha + "], status [" + rm.status + "]");
+            // the host asks for 33 again before anything else: offered 5 again, nothing loaded
+            pm.v[PPresetA].store(33.0f);
+            hm->sync();
+            run_audio(*hm, 0.3);
+            const std::string busy = hm->readouts().status;
+            run_audio(*hm, 1.0);
+            const bool took2 = adopt(*hm, pm);
+            run_audio(*hm, 0.5);
+            check(busy.find("loading") == std::string::npos && took2 && std::lround(pm.v[PPresetA].load()) == 5 &&
+                      hm->readouts().param[PPresetA] == want5,
+                  "Preset A 33 asked again: status [" + busy + "] (not loaded again), adopted as " + std::to_string(std::lround(pm.v[PPresetA].load())) +
+                      " [" + hm->readouts().param[PPresetA] + "]");
+            run_audio(*hm, 0.6);
+            const std::string st2 = hm->machine_state();
+            Params pr(t.info);
+            for (size_t i = 0; i < pr.v.size(); i++) pr.v[i].store(pm.v[i].load());
+            auto hr = open(pr, st2);
+            run_audio(*hr, 6.0);
+            const kit::Readouts rr = hr->readouts();
+            const int s_num = uint8_t(st2[size_t(0x510f - 0x4000)]), s_kind = uint8_t(st2[size_t(0x5110 - 0x4000)]);
+            const int trailer_a = int8_t(st2[size_t(dp4::Engine::kBattery + 6)]);
+            check(rr.param[PPresetA] == want5 && rr.status.empty() && s_num == 5 && s_kind == 0 && trailer_a == 5 &&
+                      hr->panel().alpha == hm->panel().alpha,
+                  "state() saved and reopened: Preset A [" + rr.param[PPresetA] + "], status [" + rr.status + "] (nothing loaded), unit A's struct: preset " +
+                      std::to_string(s_num) + " kind " + std::to_string(s_kind) + ", the trailer's Preset A " + std::to_string(trailer_a) + ", LCD [" +
+                      hr->panel().alpha + "]");
+        }
+        // the host's next setting loads what differs: preset B 4; unit A keeps the preset adopted from the panel
         p.v[PPresetB].store(4.0f);
         host->sync();
         run_audio(*host, 5.0);
-        check(host->readouts().param[PPresetA] == "the configuration's" && host->readouts().param[PPresetB] == "04 Slam Plate",
+        check(host->readouts().param[PPresetA] == want_a && host->readouts().param[PPresetB] == "04 Slam Plate",
               "the host sets preset B 4: A [" + host->readouts().param[PPresetA] + "], B [" + host->readouts().param[PPresetB] + "]");
         // the battery RAM as the session's machine state
         run_audio(*host, 0.6);
@@ -339,31 +570,47 @@ int main(int argc, char** argv) {
             m2->prepare(48000, 512);
             check(m2->readouts().panel.rfind("Kik Snr  Toms", 0) == 0 || m2->readouts().panel.rfind("Slam Plate", 0) == 0,
                   "after a reboot with that state: [" + m2->readouts().panel + "]");
-            // the Signal/Peak LEDs (manual item 7: -30, -12, -6 dB below clipping), read from the machine itself (a
-            // host's worker would take the peak in between): a sine on input 1 at four levels, input 2 silent. Inputs
-            // 3/4 are inputs 1/2 again (the default "Inputs 3/4": inputs 1/2), so input 3 lights as input 1
+            // the Signal/Peak LEDs, lit by the gate array from the converters' codes (Engine::take_level_leds), read from
+            // the machine itself (a host's worker would take them in between): a sine on input 1, input 2 silent. Inputs
+            // 3/4 are inputs 1/2 again (the default "Inputs 3/4": inputs 1/2), so input 3 lights as input 1. Green is lit
+            // while a code reaches -30 dB, so its brightness is the sine's share of samples over that (1 - 2/pi asin(th/A));
+            // yellow and red stay lit their RC hold (1.46 / 2.46 ms) after a code reaches -12 / -6 dB: at 382 Hz (half
+            // cycles of 1.3 ms) they never go out, at 50 Hz (10 ms) each half cycle adds the hold to the share over
+            auto share = [](double a, int j) {
+                const double th = double(dp4::Engine::kLevelCode[j]) / 32768.0;
+                return a > th ? 1.0 - 2.0 / M_PI * std::asin(th / a) : 0.0;
+            };
+            auto hold = [](int j) { return double(dp4::Engine::kLevelHold[j] - 1) / dp4::kFs; };
             std::string lv;
             bool lv_ok = true;
-            const struct { float amp; int lit; } steps[4] = {{0.0f, 0}, {0.1f, 1}, {0.35f, 2}, {0.7f, 3}};
-            std::vector<float> sl(256), zr(256, 0.0f), ol(256), orr(256);
+            const struct { double hz, amp; } steps[6] = {{382, 0.0}, {382, 0.1}, {382, 0.35}, {382, 0.7}, {50, 0.35}, {50, 0.7}};
+            std::vector<float> sl(240), zr(240, 0.0f), ol(240), orr(240);
             const float* io[2] = {sl.data(), zr.data()};
+            long n = 0;
             for (const auto& st : steps) {
-                (void)m2->panel();   // the peak so far taken
-                for (int b = 0; b < 20; b++) {
-                    for (int i = 0; i < 256; i++) sl[size_t(i)] = st.amp * std::sin(float(b * 256 + i) * 0.05f);
-                    m2->process(io, ol.data(), orr.data(), 256);
+                (void)m2->panel();   // what was lit so far taken
+                for (int b = 0; b < 40; b++, n += 240) {   // 0.2 s: 20 half cycles at 50 Hz
+                    for (int i = 0; i < 240; i++) sl[size_t(i)] = float(st.amp * std::sin(2.0 * M_PI * st.hz * double(n + i) / 48000.0));
+                    m2->process(io, ol.data(), orr.data(), 240);
                 }
                 const kit::PanelState ps = m2->panel();
-                auto on = [&](int j) { return ps.leds.size() > size_t(dp4plug::LedLevel + j) && ps.leds[size_t(dp4plug::LedLevel + j)]; };
-                int lit = 0, other = 0;
-                for (int j = 0; j < 3; j++) lit += on(j), other += on(j) != on(6 + j) || on(3 + j) || on(9 + j);
-                char b[64];
-                if (st.amp > 0) std::snprintf(b, sizeof b, "%.1f dB: %d lit", 20.0 * std::log10(st.amp), lit);
-                else std::snprintf(b, sizeof b, "silence: %d lit", lit);
-                lv += (lv.empty() ? "" : ", ") + std::string(b);
-                lv_ok = lv_ok && lit == st.lit && other == 0 && ps.leds.size() == size_t(dp4plug::kLeds);
+                auto at = [&](int j) { return ps.leds.size() > size_t(dp4plug::LedLevel + j) ? int(ps.leds[size_t(dp4plug::LedLevel + j)]) : -1; };
+                char b[160];
+                std::snprintf(b, sizeof b, "%g Hz %s: %d %d %d (want", st.hz,
+                              st.amp > 0 ? (std::to_string(int(std::lround(20.0 * std::log10(st.amp)))) + " dB").c_str() : "silence", at(0), at(1), at(2));
+                std::string w = b;
+                for (int j = 0; j < 3; j++) {
+                    // the share lit: over the threshold, plus the hold per half cycle where the gaps are longer than it
+                    const double half = 0.5 / st.hz, over = share(st.amp, j);
+                    const double lit = over <= 0 ? 0.0 : std::min(1.0, over + std::min(hold(j), half * (1.0 - over)) / half);
+                    const int want = int(std::lround(255.0 * lit));
+                    lv_ok = lv_ok && std::abs(at(j) - want) <= 6 && at(6 + j) == at(j) && at(3 + j) == 0 && at(9 + j) == 0;
+                    w += " " + std::to_string(want);
+                }
+                lv += (lv.empty() ? "" : "; ") + w + ")";
+                lv_ok = lv_ok && ps.leds.size() == size_t(dp4plug::kLeds);
             }
-            check(lv_ok, "input 1's Signal/Peak LEDs: " + lv + " (want 0, 1, 2, 3); input 3 the same, inputs 2 and 4 dark");
+            check(lv_ok, "input 1's Signal/Peak LEDs, brightness green yellow red: " + lv + "; within 6; input 3 the same, inputs 2 and 4 dark");
         }
     }
 
@@ -503,7 +750,7 @@ int main(int argc, char** argv) {
             for (int n : {50, 63, 77, 99}) cases.push_back({43, 3, n});
             for (int n = 50; n < 100; n += 7) cases.push_back({51, 0, n}), cases.push_back({51, 2, n + 3 < 100 ? n + 3 : 50});
             for (int n = 50; n < 100; n += 6) cases.push_back({50, 0, n});
-            int units = 0, named = 0, hidden = 0, bad = 0;
+            int units = 0, named = 0, hidden = 0, bad = 0, meters = 0;
             size_t longest_label = 0, longest_value = 0;
             std::string first_bad, ll, lv;
             // lists: a slot is one when the test's own drawing prints a word (not a number, with or without a
@@ -565,9 +812,11 @@ int main(int argc, char** argv) {
                         const size_t i = size_t(slot(u, k));
                         std::string want_label, want_value, why;
                         dp4::PageReader::Field f;
+                        bool want_meter = false;   // GainChange: the readout is the OS's dB text for the meter now
                         if (al && k + 1 <= un.last && k + 1 <= al->before_modulation() && pr.field(u, k + 1, &f)) {
                             want_label = al->field[k + 1].label;
-                            want_value = f.read_only ? "" : f.reading[0] ? f.reading : " ";
+                            want_meter = f.read_only && pr.is_meter(u, k + 1);
+                            want_value = want_meter ? "(a meter: [+-]NNdB)" : f.read_only ? "" : f.reading[0] ? f.reading : " ";
                             const std::string page = squash(f.lcd);
                             size_t a = 0;
                             while (a < want_label.size()) {
@@ -581,7 +830,7 @@ int main(int argc, char** argv) {
                             }
                             named++;
                             if (want_label.size() > longest_label) longest_label = want_label.size(), ll = want_label;
-                            if (want_value.size() > longest_value) longest_value = want_value.size(), lv = want_value;
+                            if (!want_meter && want_value.size() > longest_value) longest_value = want_value.size(), lv = want_value;
                         } else {
                             hidden++;
                         }
@@ -621,7 +870,13 @@ int main(int argc, char** argv) {
                         if (!list_why.empty() && !list_bad++)
                             first_list_bad = std::string(what) + ", unit " + char('A' + u) + " slot " + std::to_string(k + 1) + " [" + want_label + "]: " + list_why;
                         const std::string got_label = i < r.label.size() ? r.label[i] : "?";
-                        if (got_label != want_label || r.param[i] != want_value || !why.empty()) {
+                        const std::string& got = r.param[i];
+                        const size_t d = got.find_first_of("0123456789");
+                        const bool db_text = got.size() > 2 && got.compare(got.size() - 2, 2, "dB") == 0 && d != std::string::npos && d <= 1 &&
+                                             got.find_first_not_of("0123456789", d) == got.size() - 2 && (d == 0 || got[0] == '+' || got[0] == '-');
+                        const bool is_meter = ch && ch->meter;
+                        meters += is_meter;
+                        if (got_label != want_label || is_meter != want_meter || (want_meter ? !db_text : got != want_value) || !why.empty()) {
                             if (!bad++)
                                 first_bad = std::string(what) + ", unit " + char('A' + u) + " slot " + std::to_string(k + 1) + ": [" + got_label +
                                             "] [" + r.param[i] + "], the catalog and the page [" + want_label + "] [" + want_value + "]" + why;
@@ -662,7 +917,7 @@ int main(int argc, char** argv) {
                                             (io_bad ? "; " + std::to_string(io_bad) + " wrong, first " + first_io_bad : ""));
             check(built && bad == 0 && units > int(cases.size()) && named > 16 * int(cases.size()) / 2,
                   std::to_string(cases.size()) + " presets (50 1U on A, 4 on D, 2U, 4U): " + std::to_string(named) + " slots named as the catalog "
-                  "and read as the OS's pages, " + std::to_string(hidden) + " hidden; longest name " + std::to_string(longest_label) + " [" + ll +
+                  "and read as the OS's pages (" + std::to_string(meters) + " of them GainChange, a meter row with a dB text), " + std::to_string(hidden) + " hidden; longest name " + std::to_string(longest_label) + " [" + ll +
                   "], value " + std::to_string(longest_value) + " [" + lv + "]" + (bad ? "; " + std::to_string(bad) + " wrong, first " + first_bad : ""));
         }
 
@@ -960,6 +1215,56 @@ int main(int argc, char** argv) {
                           t.info.params[size_t(p)].help.find("front panel's") == std::string::npos;
             check(help_ok, "help: input1-4 and output1-4 each name their own pot; inputs34 and outputs keep their own");
         }
+
+        // GainChange: a meter row (Readouts::Choice::meter, its readout and no control) with the OS's own text. Config
+        // 43 with 1U 40 (Snare Compressor, EQ-Compressor) on unit A, whose parameter 6 is GainChange. A sine on input 1
+        // at two levels, then silence (the preset's gate closes): the readout is what the unit's GainChange page
+        // prints for the unit's GPR $BF (PageReader::meter); with that page brought up on the panel (EDIT, > to it)
+        // the OS's own LCD prints the same after its name. Only that slot is a meter
+        {
+            Params p(t.info);
+            p.v[PConfig].store(43);
+            p.v[PPresetA].store(40);
+            auto h = host_at(p);
+            h->sync();
+            const int gc = param("slotA06");
+            double ph = 0;
+            auto sine = [&](double amp, double seconds) {
+                std::vector<float> in(size_t(seconds * 48000));
+                for (auto& x : in) x = float(amp * std::sin(ph)), ph += 2.0 * M_PI * 440.0 / 48000.0;
+                audio(*h, seconds, &in);
+            };
+            sine(0.7, 1.0);
+            const kit::Readouts r = h->readouts();
+            int meters = 0;
+            if (r.choices)
+                for (const auto& c : *r.choices) meters += c.meter;
+            const bool is_meter = r.choices && r.choices->size() > size_t(gc) && (*r.choices)[size_t(gc)].meter;
+            const std::string first = r.param[size_t(gc)];
+            press(*h, {dp4plug::KeyEdit});
+            for (int i = 0; i < 30 && h->panel().alpha.rfind("GainChange", 0) != 0; i++) press(*h, {dp4plug::KeyRight});
+            auto shown = [&] {   // the OS's text after the name, where its meter routine prints it ($0B-$0F)
+                std::string o;
+                for (char ch : h->panel().alpha.substr(11, 5))
+                    if (ch != ' ') o += ch;
+                return o;
+            };
+            std::string got, loud;
+            bool same = true;
+            std::set<std::string> texts;
+            const struct { double amp, seconds; const char* what; } lv[3] = {{0.7, 5.0, "-3 dB"}, {0.1, 3.0, "-20 dB"}, {0.0, 3.0, "silence"}};
+            for (const auto& l : lv) {
+                sine(l.amp, l.seconds);   // the OS reads every fourth pass of its unit task, and prints every eighth read
+                const std::string mine = h->readouts().param[size_t(gc)], os = shown();
+                same = same && !mine.empty() && mine == os && h->panel().alpha.rfind("GainChange", 0) == 0;
+                texts.insert(mine);
+                if (loud.empty()) loud = mine;
+                got += std::string(got.empty() ? "" : ", ") + l.what + ": [" + mine + "] / LCD [" + h->panel().alpha.substr(0, 16) + "]";
+            }
+            check(r.label[size_t(gc)] == "GainChange" && is_meter && meters == 1 && first == loud && same && texts.size() == 3,
+                  "GainChange (config 43, 1U 40 on A, slotA06 [" + r.label[size_t(gc)] + "]): a meter row (" + std::to_string(meters) +
+                      " meter of all the slots), readout [" + first + "] before its page is up; with it up, readout / the OS's LCD: " + got);
+        }
     }
 
     std::printf("9. every algorithm's fields against the slots shown when it is loaded\n");
@@ -1024,9 +1329,9 @@ int main(int argc, char** argv) {
             m->set_params(v);
             return m->readouts();
         };
-        // per algorithm: the fields before the modulation pages, less the meters (GainChange: hidden), against
-        // the rows shown on the unit that runs it, each named as the catalog names it
-        std::string table = "algorithm\tname\tfields\tmodulation from\tbefore modulation\tmeters (hidden)\tslots expected\tloaded by\tslots shown\tresult\n";
+        // per algorithm: the fields before the modulation pages against the rows shown on the unit that runs it, each
+        // named as the catalog names it; the meters (GainChange) shown as meter rows (Readouts::Choice::meter), no other
+        std::string table = "algorithm\tname\tfields\tmodulation from\tbefore modulation\tmeters (meter rows)\tslots expected\tloaded by\tslots shown\tresult\n";
         std::printf("    %-3s %-16s %6s %8s %6s %6s %8s  %-18s %5s\n", "alg", "name", "fields", "mod from", "before", "meters", "expected", "loaded by", "shown");
         int loaded = 0, matched = 0, unloadable = 0, empty_unloadable = 0;
         std::string first_bad;
@@ -1036,7 +1341,7 @@ int main(int argc, char** argv) {
             const int before = al->before_modulation();
             int meters = 0;
             for (int f = 1; f <= before; f++) meters += al->field[f].read_only;
-            const int expect = before - meters;
+            const int expect = before;
             const Way& w = way[size_t(a)];
             std::string result, why;
             int shown = -1;
@@ -1055,8 +1360,11 @@ int main(int argc, char** argv) {
                     const size_t i = size_t(slot(w.unit, k));
                     const bool on = !r.param[i].empty();
                     shown += on;
-                    const bool want_on = k + 1 <= before && !al->field[k + 1].read_only;
+                    const bool want_on = k + 1 <= before;
+                    const bool meter_row = r.choices && i < r.choices->size() && (*r.choices)[i].meter;
                     if (on != want_on && why.empty()) why = "slot " + std::to_string(k + 1) + (on ? " shown" : " hidden");
+                    else if (meter_row != (want_on && al->field[k + 1].read_only) && why.empty())
+                        why = "slot " + std::to_string(k + 1) + (meter_row ? " a meter row" : " not a meter row");
                     else if (on && r.label[i] != al->field[k + 1].label && why.empty())
                         why = "slot " + std::to_string(k + 1) + " [" + r.label[i] + "], the catalog [" + al->field[k + 1].label + "]";
                 }
@@ -1081,8 +1389,8 @@ int main(int argc, char** argv) {
             }
         }
         check(built && loaded == matched && loaded + unloadable == 62 && loaded > 40,
-              std::to_string(loaded) + " algorithms loaded, the slots shown = their fields before the modulation pages less the meters, "
-              "named as the catalog: " + std::to_string(matched) + " of " + std::to_string(loaded) + "; " + std::to_string(unloadable) +
+              std::to_string(loaded) + " algorithms loaded, the slots shown = their fields before the modulation pages (the meters as meter "
+              "rows, no other), named as the catalog: " + std::to_string(matched) + " of " + std::to_string(loaded) + "; " + std::to_string(unloadable) +
               " not loadable from the plugin (" + std::to_string(empty_unloadable) + " of them with no fields; the panel's algorithm select "
               "picks 1U presets)" + (first_bad.empty() ? "" : "; first " + first_bad));
         // every configuration: a joined unit's rows all hidden (its box and page go), a separate unit's preset,
@@ -1127,8 +1435,8 @@ int main(int argc, char** argv) {
               std::to_string(cfg_ok) + " of " + std::to_string(cfg_n) + " configurations: a joined unit's preset, bypass, mode and slots all "
               "hidden; a separate unit's preset, bypass (on, dry or silent) and bypass mode shown, with slots" + (first_cfg_bad.empty() ? "" : "; first " + first_cfg_bad));
         // The DP/4+ manual's four input-configuration LEDs (Section 1, item 19) would be LED numbers 7, 8, 14 and
-        // 15, the only ones OS 1.15 leaves unused: none is lit after any of the 52 loads, so the panel draws them
-        // undriven (dp4_panel.hpp).
+        // 15, the only ones OS 1.15 leaves unused: none is lit after any of the 52 loads (no call site or table in
+        // the OS names them), so the panel does not draw them (dp4_panel.hpp).
         std::string lit;
         for (int i = 0; i < 16; i++)
             if (lit_any >> i & 1) lit += (lit.empty() ? "" : " ") + std::to_string(i);

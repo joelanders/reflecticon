@@ -68,6 +68,23 @@ std::string num2(int v) {
     std::snprintf(b, sizeof b, "%02d", v);
     return b;
 }
+// The status for a load of the host's that came out as another program (Engine::check_records, Shown::divert_*):
+// the unit runs what its own MIDI settings made of the program change, and the host has been offered that
+std::string divert_note(const dp4::Shown& p) {
+    const int w = p.divert_unit;
+    const std::string who = w == 4 ? "the configuration" : std::string("unit ") + char('A' + w);
+    auto prog = [](int v) {
+        return v >= 0 ? num2(v) : v == -1 ? std::string("the configuration's own") : std::string("a program the lists do not name");
+    };
+    switch (p.divert_cause) {
+    case 1: return who + "'s Program Change Map (SYSTEM pages) loaded " + prog(p.divert_got) + " for " + prog(p.divert_asked);
+    case 2:
+        return who + "'s MIDI channel is not " + std::to_string(w + 1) + " (SYSTEM pages): it runs " + prog(p.divert_got) + ", not " +
+               prog(p.divert_asked);
+    case 3: return who + " takes the program change's MIDI channel too (SYSTEM pages): it loaded " + prog(p.divert_got);
+    default: return who + " loaded " + prog(p.divert_got) + " for " + prog(p.divert_asked);
+    }
+}
 // which preset table a unit's presets come from, by the configuration's arrangement (Engine::units_of)
 bool preset_kind(int arrangement, int u, dp4::PresetKind* k) {
     switch (arrangement) {
@@ -240,11 +257,19 @@ public:
             for (int k = 0; k < kSlots; k++) {
                 const Slot& s = slot_[u][k];
                 if (!s.ok) continue;
-                o.param[size_t(slot_param(u, k))] = s.reading;   // "" for GainChange (fill_slots)
+                o.param[size_t(slot_param(u, k))] = s.reading;
                 o.label[size_t(slot_param(u, k))] = s.label;
+                // a meter (GainChange): what the unit's page prints for the gain its ESP applies now (GPR $BF,
+                // Engine's Shown::meter), run through the OS's own conversion and printer; while a load is on
+                // its way, in use (" ") until the unit runs it
+                char t[17];
+                if (s.meter && !slot_predicted_ && (snap_.units >> u & 1) && reader_->meter(u, k + 1, p.meter[u], t))
+                    o.param[size_t(slot_param(u, k))] = t;
             }
         o.choices = choices();
         if (p.busy) o.status = "loading...";
+        else if (p.divert_unit >= 0)
+            o.status = divert_note(p);
         else if (p.ignored >= 0)
             o.status = "the unit did not take program change " + std::to_string(p.ignored % 128) + " on channel " +
                        std::to_string(p.ignored / 128 + 1) + " (its MIDI settings, on the SYSTEM pages, may have changed)";
@@ -291,13 +316,11 @@ public:
         const uint32_t lit = (p.led_on & ~p.led_blink) | (blink_on ? p.led_blink : 0u);
         s.leds.assign(kLeds, 0);
         for (int i = 0; i < kOsLeds; i++) s.leds[size_t(i)] = (lit >> i & 1) ? 255 : 0;
-        // the Signal/Peak LEDs: the inputs' peaks before the converters since the last poll (about 30 a second),
-        // against the manual's thresholds; analog on the unit, so lit whatever the OS does
-        for (int k = 0; k < 4; k++) {
-            const float pk = engine_.take_input_peak(k);
-            const float db = pk > 0.0f ? 20.0f * std::log10(pk) : -200.0f;
-            for (int j = 0; j < 3; j++) s.leds[size_t(LedLevel + 3 * k + j)] = db >= kLevelLedDb[j] ? 255 : 0;
-        }
+        // the Signal/Peak LEDs: lit by the gate array from the converters' codes, not the OS (Engine::take_level_leds,
+        // core/SOURCE.md); each the share of the machine's samples since the last poll that it was lit
+        uint8_t level[kLevelLeds];
+        engine_.take_level_leds(level);
+        for (int i = 0; i < kLevelLeds; i++) s.leds[size_t(LedLevel + i)] = level[i];
         // the digits: LED 23 - k (left) and 31 - k (right) are segments a..g, 16 and 24 the points
         s.digits.assign(kDigits, 0);
         for (int d = 0; d < kDigits; d++) {
@@ -331,6 +354,7 @@ public:
 private:
     struct Slot {
         bool ok = false, settable = false, wide = false;
+        bool meter = false;   // GainChange: no value in RAM; its readout the OS's text for the meter now (readouts())
         int min = 0, max = 0, value = 0;
         std::string label, reading;   // the catalog's name for the field, its value with its unit
         float norm(int raw) const { return max > min ? float(raw - min) / float(max - min) : 0.0f; }
@@ -379,6 +403,7 @@ private:
             for (int k = 0; k < kSlots; k++) {
                 const Slot& s = slot_[u][k];
                 const dp4::Catalog::Field& f = al->field[k + 1];
+                if (s.ok && s.meter) (*v)[size_t(slot_param(u, k))].meter = true;   // its readout alone, no control
                 if (!s.ok || k + 1 > al->last || f.kind != dp4::Catalog::Kind::Choice || s.min != f.min || s.max != f.max) continue;
                 kit::Readouts::Choice& c = (*v)[size_t(slot_param(u, k))];
                 for (int n = 0; n < f.names; n++) {
@@ -437,9 +462,11 @@ private:
                 s.wide = f.wide;
                 s.min = f.min, s.max = f.max, s.value = f.value;
                 s.label = al->field[k + 1].label;
-                // the only read-only fields are the expanders' and gates' GainChange: a meter of the gain reduction
-                // now (DP/4+ manual, Section 2), which the RAM copy does not follow, so it is hidden ("")
-                s.reading = f.read_only ? std::string() : f.reading[0] ? std::string(f.reading) : std::string(" ");
+                // the only read-only fields are the expanders' and gates' GainChange: a meter of the gain change now
+                // (DP/4+ manual, Section 2), which the RAM does not hold; readouts() gives it the OS's text from the
+                // unit's ESP (PageReader::meter). Any other read-only field would be hidden ("")
+                s.meter = f.read_only && pr.is_meter(u, k + 1);
+                s.reading = s.meter ? std::string(" ") : f.read_only ? std::string() : f.reading[0] ? std::string(f.reading) : std::string(" ");
             }
         }
     }
@@ -502,12 +529,16 @@ private:
             hist_[i][hist_n_[i]++ % kHist] = x;
             any = true;
         };
-        if (p.adopt_serial != engine_adopt_seen_) {   // a configuration loaded on the panel: its own presets
+        // a configuration or preset loaded on the panel: the configuration and each unit's program as the OS
+        // holds them (Engine::adopt_panel); a unit whose program is not known (-2) keeps the host's value, and
+        // its readout says it was set on the panel until the host's target loads over it. After a load of the
+        // host's that came out as another program (Engine::check_records), only what differs (-1 and -3: not
+        // offered)
+        if (p.adopt_serial != engine_adopt_seen_) {
             engine_adopt_seen_ = p.adopt_serial;
-            if (p.adopt_config >= 0) {
-                put(Config, float(p.adopt_config));
-                for (int u = 0; u < 4; u++) put(PresetA + u, -1.0f);
-            }
+            if (p.adopt_config >= 0) put(Config, float(p.adopt_config));
+            for (int u = 0; u < 4; u++)
+                if (p.adopt_preset[u] >= -1) put(PresetA + u, float(p.adopt_preset[u]));
         }
         // what was offered for an earlier load is withdrawn as soon as another load starts (or has happened), so
         // the host cannot adopt one preset's values into the next; they are offered again from the new copy
@@ -832,10 +863,12 @@ kit::Info make_info() {
             p.help = std::string("A parameter of the algorithm unit ") + p.id[4] +
                      " runs now, in the order of its edit pages (Mix and Volume first), named as the unit's pages "
                      "name it and shown as its display prints the value. Sent as a MIDI SysEx parameter change, as "
-                     "an editor sends it, so the unit shows the page; after a load it takes the loaded value. Hidden "
-                     "where the algorithm has fewer parameters, on its modulation pages (their sources, MIDI "
-                     "controllers, the CV input and footswitch 1, do not move in the plugin), for GainChange (a "
-                     "meter not read yet), and where the unit does not run on its own.";
+                     "an editor sends it, so the unit shows the page; after a load it takes the loaded value. "
+                     "GainChange (the expanders, gates and compressors) is a meter, read only on the unit too: its "
+                     "readout is the gain change as the unit's page prints it, with no control. Hidden where the "
+                     "algorithm has fewer parameters, on its modulation pages (their sources, MIDI controllers, the "
+                     "CV input and footswitch 1, do not move in the plugin), and where the unit does not run on its "
+                     "own.";
     }
     i.roms = {
         {"OS EPROM", {32768}, {{"664c7c0f89ca9a4055bc5d19b84e5f561065dd44ee8dd3282f87ac2e1d7c2465", "1.15"}}, {"os"}},

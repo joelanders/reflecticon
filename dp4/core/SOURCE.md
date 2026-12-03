@@ -5,8 +5,8 @@ Copied on 2026-12-01 from the private Ensoniq project (`~/code/00-next-verilog-s
 
 | Here | There | Changes |
 |---|---|---|
-| `core/dp4.h`, `core/dp4.cpp`, `core/panel.h` | `emu/dp4.h`, `emu/dp4.cpp`, `emu/panel.h` | the include paths only (`../../ensoniq/` for the shared cores, `common/` there) |
-| `core/pagereader.h` | `emu/pagereader.h` (2026-12-02) | the include path only. A unit's edit pages as the OS draws them, run on a side 6303 over a copy of the RAM; checked there against the real OS on every settable field of the 50 ROM 1U presets and six 2U/4U presets, and on the configuration's own fields of seven configurations (`check.py pages`) |
+| `core/dp4.h`, `core/dp4.cpp`, `core/panel.h` | `emu/dp4.h`, `emu/dp4.cpp`, `emu/panel.h` (panel.h 2026-12-03, round 11: a comment corrected) | the include paths only (`../../ensoniq/` for the shared cores, `common/` there) |
+| `core/pagereader.h` | `emu/pagereader.h` (2026-12-03, round 11: `meter()`) | the include path only. A unit's edit pages as the OS draws them, run on a side 6303 over a copy of the RAM; checked there against the real OS on every settable field of the 50 ROM 1U presets and six 2U/4U presets, and on the configuration's own fields of seven configurations (`check.py pages`). `meter()` (GainChange, below) checked against the OS's own LCD at eight input levels |
 | `core/catalog.h` | `emu/catalog.h` (2026-12-02, round 10) | none. Every algorithm's fields named from the OS's tables at boot, their lists, where the modulation pages start, and what a load will put in the units; checked there against the real OS's loads (`check.py pages`: 4033 fields, 131 lists, 55 algorithms with modulation pages) |
 | `core/analog.h`, `core/analog.cpp`, `core/analog_data.h` | the same in `emu/` | none. `analog_data.h` is generated there by `tools/gen_analog.py` from the DP/4+ analog board schematic (401025101 Rev D): filter taps and coupling poles, no ROM bytes |
 | `core/analog_stage.hpp` | — | new: the analog model as an `ensoniq::AnalogStage` (`../../ensoniq/analog.hpp`) |
@@ -32,6 +32,10 @@ RAM addresses the wrapper reads, found by RAM diffs in both projects (not traced
 `$51FF` (= `$520B`) the configuration loaded, `$49A5` the number on the digits (the configuration, or
 the preset last loaded), `$4979` the configuration's unit arrangement; the name tables in
 `core/pagereader.h` (configurations and the user's presets in RAM, the ROM presets in the data EPROM).
+Round 11: in each unit's struct (`$510D + u*$3C`), `+$02` the number of the program last loaded into the unit
+and `+$03` its kind, 0, 1 or 2 a 1U, 2U or 4U preset and 3 the configuration's own (the number then the
+configuration's); `+$0E`/`+$0F` repeat them. Seen after configuration loads, MIDI preset loads and presets
+chosen on the panel, in configurations 14 (2U on A and C), 41 (1U, 1U, 2U), 43 (1U each) and 50 (4U).
 
 Traced in the OS code (2026-12-02): the SysEx parser (`$BBE0`; parameter change through `$B5F8`, virtual
 keys), the unit structs at `$510D + u*$3C` (field list, values, bypass bit), the field records and the
@@ -41,6 +45,77 @@ are fields 07-10 in 1 and 2 Source configurations, 05-08 in 3 Source and 03-06 i
 Reference Manual (OS 2.0, Section 3) lists them. On a bypass the OS fades the unit's dry and effect levels
 (ESP GPRs `$7D`, `$7C` in config 43's routing code): to unity and 0 in b, both to 0 in k. It applies a
 change of the flag to a unit that is bypassed already.
+
+**The panel's settings and the host (round 11).** In hardware mode a key stops the driver. Once the keys have
+been quiet for `kQuiet`, if the OS loaded something since them, the engine publishes what the OS holds
+(`Engine::adopt_panel`): the configuration (`$51FF`) and, per separate unit, the program its struct names
+(`+$02`, `+$03` above). The machine offers them to the host as Configuration and Preset A-D
+(`PanelState::adopt`), so the host's target becomes what the OS holds and nothing is loaded over it, and
+`battery()`'s trailer names it, so a saved session restores it: the battery RAM brings the unit back running
+the program, edits and all, and the restored target matches the trailer. A unit whose struct names a kind its
+arrangement does not take (not seen) is marked as set on the panel (preset −2), as before round 11, until the
+host's target loads over it. The panel's other settings with a host parameter already came back through the
+RAM copy: a unit's bypass (its byte 0 bit 7), its bypass mode (`$497E + u`) and its parameters (the slots).
+`check_machine` section 6 checks a preset chosen on the panel (unit A, the knob, SELECT) and the bypass from
+unit A's key: both adopted, then a `state()` save restored in a fresh instance, which loads nothing and whose
+unit A runs that preset (its struct, the trailer, and its parameters against an instance that loaded the
+preset from the host).
+
+**The panel LEDs (round 11).** Every LED the plugin draws lights from its real source:
+- From the OS's LED commands (`$8D` on, `$8E` off, `$8F` blink, `core/panel.h`): CONFIG 0, the units' active
+  LEDs 1-4, SYSTEM 5, EDIT 6, the units' bypassed LEDs 9-12, SELECT 13, the digits 16-31 (the right digit's
+  point, 24, is the MIDI LED). Every call site in OS 1.15 sends an immediate number (0, 4, 5, 6, 13), a number
+  from a table (`$CE00` the units' active LEDs, `$CDFC` their bypassed LEDs, `$CDEC` the configurations' masks
+  shown on the active LEDs) or a digit segment (the loop at `$B580`, 16-23 and 24-31). None sends 7, 8, 14
+  or 15.
+- The DP/4+ manual's four input-configuration LEDs (item 19, "1 source" .. "4 source"; keypad-display board
+  401024101 Rev D, sheet 4: 1SRC-4SRC, green L5-L8, on the matrix's AN1 row beside the bypass LEDs) are the
+  matrix's other cells, so they would be four of 7, 8, 14 and 15. OS 1.15 never lights them (above, and none
+  lit after any of the 52 configuration loads, `check_machine` section 9). On the classic unit the keypad
+  board's digital ribbon carries only the display supply, KNOB, DISPIN and DISPOUT (DP/4 Diagnostics and
+  Troubleshooting Guide, 1993, Figure 10), so nothing but the panel link could light them. They are not drawn.
+- The Signal/Peak LEDs are not the OS's: the gate array lights them (below).
+
+**The Signal/Peak LEDs (round 11).** Three per input, from the converter's codes, through the DP/4+ schematics:
+- Digital board 401024201 Rev C, sheet 3: the gate array (U45) has three outputs per channel, CHn_30DB,
+  CHn_12DB and CHn_6DB (pins 76, 37, 49 / 75, 50, 60 / 74, 72, 77 / 73, 86, 1 for channels 1-4).
+  - CHn_30DB goes to the keypad board as it is.
+  - CHn_12DB goes through a 1N914 (CR200-CR203) onto 0.1 uF (C200-C204) with 27k across it (R201-R204): CHn12DBH.
+  - CHn_6DB goes through a 1N914 (CR3-CR6) onto 0.1 uF (C1, C2, C3, C32) and through 27k (R1-R4) into the base
+    of a 2N3904 (Q16-Q19), whose collector is CHn_6DB/.
+- Keypad-display board 401024101 Rev D, sheet 2: green L19/L22/L25/L28 on CHn_30DB and yellow L18/L21/L24/L27 on
+  CHn12DBH, each through a 74HC04 (U13, U14); red L17/L20/L23/L26 from +5 V through 560R (R12, R15, R18, R21)
+  into CHn_6DB/.
+- The engine (`Engine::take_level_leds`) tests each converter code against the nets' levels, −30, −12 and
+  −6 dB below full scale (`kLevelCode`: 1036, 8231, 16423 of 32768). Green is lit for a sample whose code
+  reaches −30 dB. Yellow and red are lit from a code reaching −12 / −6 dB until their hold runs out
+  (`kLevelHold`). An LED's brightness is the share of machine samples it was lit since the last poll.
+
+| What | Value | Guards | Source |
+|---|---|---|---|
+| a gate-array output is high for a sample whose code reaches its level | — | what lights at all, and green's brightness (the share of samples over −30 dB) | **assumed**: the gate array's logic is not known. The nets' names give the levels. A gate array testing the code's top bits would give −30.1, −12.04 and −6.02 dB, within 0.1 dB of them |
+| yellow's hold | 1.46 ms | how long the yellow LED stays lit after a peak | derived: the capacitor charges to about 4.3 V (5 V less the 1N914's **assumed** 0.7 V) and decays through 27k x 0.1 uF = 2.7 ms to the 74HC04's switching point, **assumed** 2.5 V (half its supply): 2.7 ms x ln(4.3 / 2.5) |
+| red's hold | 2.47 ms | how long the red LED stays lit after a peak | derived: the 2N3904 stays saturated while its base current carries the LED's (5 V − 1.9 V − 0.1 V) / 560R = 5.4 mA at a gain of 100, so down to 0.65 V + 54 uA x 27k = 2.11 V: 2.7 ms x ln((4.3 − 0.65) / (2.11 − 0.65)). **Assumed**: the LED's 1.9 V, Vce(sat) 0.1 V, Vbe 0.65 V, the gain of 100. After that the LED dims as the transistor leaves saturation; it is drawn off |
+
+`check_machine` section 6 checks the brightness at six levels and two frequencies against the share these give.
+
+**GainChange (round 11).** The read-only field of the expanders, gates and compressors (algorithms 17, 19, 20,
+41, 42, 50, 58) is a type-9 field: its record (`$E8C3` or `$E8CE`) holds a routine, `$A618`, and no value in
+RAM. While its page is up the OS's unit task (`$CA0E`) calls `$CB37` once a pass. Every fourth pass, it does
+a host read of GPR `$BF` from the ESP the unit's struct names (`+$24`, at `$C65A`), and the microcode keeps
+the gain it applies in that register. It turns the register's top two bytes into a step through a data-ROM
+table (bank 10: `$2FD7` for `$E8C3`; `$3057` or `$3097` for `$E8CE`, `$CB58-$CB82`) into `$5039`, and calls
+`$A621`. `$A621` prints a bar of the step on line 2 and, after the name, the most steps since its last print,
+in dB. It prints every eighth read (`$509E` counts down, `$509F` holds the most).
+
+The plugin's row is a meter (`Readouts::Choice::meter`: its readout, no control). The engine publishes GPR
+`$BF` of each unit's ESP (`Shown::meter`). The machine's readouts run `PageReader::meter()` on it, which is
+the OS's own `$CB58-$CB82` and `$A621` on the side 6303, so the text is the OS's ("−20dB", "+24dB" on an
+expander, "−42dB" with the gate shut). One difference: the plugin's text is the register's value at each
+refresh (20 a second), where the OS holds the most over its eight reads. In the private project, with the
+page up and steady sines at eight levels on 1U 40 (EQ-Compressor), `meter()` on the register printed what the
+OS's LCD printed at every level. `check_machine` section 8 checks it through the plugin against the LCD at
+three levels.
 
 **The modulation pages are not slots.** 55 of the 62 algorithms end in two modulation routings, their last
 8 fields: Mod1/Mod2 Src, Destination Parameter, Param Range Min and Max (`core/catalog.h`, `modulation`: the
@@ -70,6 +145,40 @@ of them held on every load the checks and shots make: the 52 configurations, the
 | `kEditGiveUp` | 1 s | a SysEx parameter change the RAM does not show this long after it went was not taken: the status says so | assumed |
 | `ed_min_` | 0.32 ms a byte + 3 ms | the least gap before the next SysEx message | the bytes at MIDI's 31,250 baud (10 bits a byte, 0.32 ms: derived) and 3 ms more (assumed) |
 | `kGlide` | 5 ms | level changes glide, no zipper noise | assumed |
+
+**What a program change loads: the unit's MIDI settings (round 11 follow-up).** The driver sends plain program
+changes on channels 1-5 and assumes the SYSTEM pages' cold-start MIDI settings. Read from OS 1.15 (the receive
+loop at `$B96B`; status `$Bn` and `$Cn` through the table at `$BAA2`) and checked on the emulated board (scratch
+probe `r11/midi/pcmap.cpp`):
+- **No bank state.** The controller handler `$B9C8` keeps two things. CC 7 goes to a volume byte per channel,
+  `$4F44 + n`. On the modulation channel (the sixth slot, `$49BB`, channel 7 after a cold start), every
+  controller's value goes to the modulation sources' table, `$4F54 + 9 + cc`. Nothing in the program-change
+  path reads either, so CC 0 / CC 32 change nothing: after CC 0 = 1 and CC 32 = 1 (and 127), program changes
+  31 and 32 on channel 1 loaded unit A's programs 31 and 32 (struct +$02). The DP/2's per-channel bank bit has
+  no counterpart here, and the driver sends no CC 32.
+- **The program-change map.** `$BA49` hands the raw program byte to `$B7B4`. It matches the channel against the
+  slots at `$49B1` (A-D, configuration, modulation: channel and enable; cold start 1-5 and 7, all on). When
+  the slot's map is on (`$49C4 + slot` non-zero), it loads entry `$49D3 + slot × $80 + n` in place of `n`
+  (entries 100-102 are specials for the unit's bypass: 100 and 102 write its (b)ypass (k)ill mode, `$497E + u`,
+  as 0 and 1, `$B85B`-`$B8C5`; 101 goes to `$B83F`). Otherwise 0-99 load as sent, and
+  anything above 99 becomes 103, which does nothing (`$B80D`). The map is the SYSTEM pages'
+  "Program Change Map" (data ROM strings at `$E39F`/`$E3CF`), kept in the battery RAM. After a cold start every
+  map is off and the table is the identity for 0-99. With unit A's map on and entry 33 set to 5, program change
+  33 loaded preset 5.
+- The unit does what its settings say, and the plugin follows it (`Engine::check_records`). Once a load the
+  driver made has settled, the configuration (`$51FF`) and every separate unit's record (`+$02`, `+$03`) are
+  compared with what the driver asked for and holds. What differs is taken from the records and offered to the
+  host through the same path as a preset chosen on the panel, with only the values that differ. The status
+  names the cause: the slot's map on ("unit A's Program Change Map (SYSTEM pages) loaded 05 for 33"), the
+  slot's channel or enable not the cold start's ("unit A's MIDI channel is not 1 ..."), or another unit on the
+  same channel. Checking every unit's record also catches a program change landing on another unit, without
+  the driver reading the channels. Until the host asks for something else, its asked value counts as the one
+  the load came out as, so asking again loads nothing. The note stays until the next load or panel key.
+- A program change the OS ignores (no HALT within `kGiveUp`; the receive switch `$4C53`, "MIDI Prog Change
+  MasterSwitch", off, or no slot on the channel) keeps its own status. The driver takes the step as done.
+- `check_machine` section 6: unit A's map on in a session's battery RAM, entry 33 = 5. The host's Preset A 33
+  comes back as 5, readout "05 Multi Plate", the status names the map, asking for 33 again loads nothing, and a
+  `state()` round trip keeps 5 (struct, trailer, nothing loaded).
 
 **The latency the host is told (`Engine::latency`)** is the rate bridge, plus the dry path through the ESPs (1.5
 machine samples), plus the analog model when it is on. The dry path was measured on the emulated board with config
@@ -128,7 +237,8 @@ DP/2's 100 programs at 48 kHz, old against new): 87 bit-identical; 13 differ wit
 of the −60 dB point, except program 58 (2.61 -> 3.12 s). `dil_alu_sign_extend` and `dram_words` change none of
 them; `spr_readback_low_ones` alone accounts for 5 (through the OS's retry timing), and `delay_addr` with the
 read-back the other 8. So the DP/2 gives no evidence for or against masked addressing either: it stays
-assumed. `ES5510Options::dp2()` has no user left in the repository (the private DP/2 emu keeps its own copy).
+assumed. `ES5510Options::dp2()` was removed from this repository (2026-12-03); the private DP/2 emu keeps its
+own copy.
 
 **OS 1.15 against the DP/4+ manual (OS 2.0).** No classic DP/4 musician's manual was found, so the DP/4+
 Reference Manual is the reference, and these differences are known:

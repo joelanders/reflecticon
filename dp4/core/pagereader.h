@@ -211,6 +211,43 @@ public:
 		return true;
 	}
 
+	// Meters: the expanders' and gates' GainChange, a type-9 field (read only, no value in RAM) whose record +2
+	// is the OS's meter routine $A618 [V]. While its page is up the OS reads GPR $BF from the unit's ESP every
+	// fourth pass of its unit task ($CB37: the host read at $C65A leaves the register's top two bytes in
+	// $E5/$E6), works out a step from them through a data-ROM table ($CB58-$CB82, bank 10, one table for the
+	// records at $E8C3 and two for $E8CE) into $5039, and prints it ($A621): a bar of the step on line 2, and on
+	// line 1, after the name, the most steps since its last print, as dB, printed every eighth read [V $A618-
+	// $A656; seen on the machine: "GainChange -20dB" with GPR $BF = $0DC056]. meter() runs those two pieces of
+	// the OS on gpr, a value of that register: the field's page as the drawer leaves it, the step, then the
+	// routine with nothing held, so the dB it prints is the value's own. out: that text ("-20dB"), spaces
+	// collapsed. False if field f of unit u is not a meter.
+	static constexpr uint16_t kMeterRoutine = 0xa618;
+	bool is_meter(int u, int f) const { return meter_record(u, f) != 0; }
+	bool meter(int u, int f, int32_t gpr, char out[17]) {
+		out[0] = 0;
+		const uint16_t rec = meter_record(u, f);
+		if (!rec || !draw(u, f)) return false;
+		// $CB58: the table's bank, B and $E5/$E6 the register's top two bytes, X the record (pulled at $CB60, as
+		// $CB4D pushed it); stops once the step is in $5039
+		zp_[0xe5] = uint8_t(uint32_t(gpr) >> 16);
+		zp_[0xe6] = uint8_t(uint32_t(gpr) >> 8);
+		cpu_.sp = 0x00ff;
+		push16(rec);
+		if (!call(0xcb58, 0xcb85)) return false;
+		// $A621: nothing held ($509E = 0: print now; $509F = 0: no most yet), the field being edited ($4F08, which
+		// $A661 checks) the meter's
+		wr(0x509e, 0), wr(0x509f, 0);
+		wr16(0x4f08, rec);
+		cpu_.sp = 0x00ff;
+		push16(kSentinel);
+		if (!call(0xa621, kSentinel)) return false;
+		int n = 0;
+		for (int i = 11; i < 16; i++)   // line 1 from $0B, where $A621 prints it
+			if (panel_.lcd[i] != ' ') out[n++] = panel_.lcd[i];
+		out[n] = 0;
+		return n > 0;
+	}
+
 #ifdef PAGEREADER_DEBUG
 	// after field(): each LCD cell as owner digit (name) / letter a-g (value) / '.' none
 	void debug_owners(char out[33]) const {
@@ -317,6 +354,27 @@ private:
 			if (pc == 0xfffa || cpu_.stopped) return false;
 			cpu_.step();
 			if (cpu_.pc == rd16(0xfffa)) return false;   // SWI: the OS's own error trap
+		}
+		return false;
+	}
+	// the record of field f of unit u if it is a meter (is_meter), else 0
+	uint16_t meter_record(int u, int f) const {
+		const Unit un = unit(u);
+		if (!un.ok || f < 1 || f > un.last) return 0;
+		const uint16_t rec = rd16(uint16_t(rd16(uint16_t(ustruct(u) + 0x09)) + 2 * f));
+		return rec >= 0x8000 && (rd(uint16_t(rec + 1)) & 0xbf) == 0x09 && rd16(uint16_t(rec + 2)) == kMeterRoutine ? rec : 0;
+	}
+	// Run the OS from pc until it reaches `stop`, its output going to the panel as in draw(). False if it did not.
+	bool call(uint16_t pc, uint16_t stop) {
+		cpu_.pc = pc;
+		for (long i = 0; i < kMaxSteps; i++) {
+			const uint16_t p = cpu_.pc;
+			if (p == stop) return true;
+			if (p == 0xb41d) { put(cpu_.a); rts(); continue; }
+			if (p == 0xcbbd || p == 0x8117 || p == 0x80ff) { rts(); continue; }
+			if (p == 0xfffa || cpu_.stopped) return false;
+			cpu_.step();
+			if (cpu_.pc == rd16(0xfffa)) return false;
 		}
 		return false;
 	}

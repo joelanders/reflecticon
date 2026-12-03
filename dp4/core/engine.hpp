@@ -33,11 +33,37 @@
 //
 // Hardware mode: panel_key() queues a raw key (0-15) or a data-knob detent. A key stops the driver: it
 // forgets its target and waits for the keys to be quiet and a new target to arrive. Once quiet, if the
-// OS loaded something since the keys: a new configuration ($51FF [M]: the one loaded, which a preset
-// load or the cursor in the configuration list leave alone; $520B holds it too) is published as adopt,
-// its units on their own presets; the same configuration means a unit's preset changed on the panel,
-// and each unit is then marked as set on the panel (preset -2) until the host sends a target, which
-// the driver loads over it.
+// OS loaded something since the keys, what it holds is published as adopt: the configuration ($51FF [M]:
+// the one loaded, which a preset load or the cursor in the configuration list leave alone; $520B holds it
+// too) and each separate unit's program, from the unit's struct ($510D + u*$3C: +$02 the number of the
+// program last loaded into the unit, +$03 its kind, 0-2 a 1U/2U/4U preset, 3 the configuration's own, the
+// number then the configuration's [M: round-11 probe, configuration and preset loads by MIDI and on the
+// panel, configurations 14, 41, 43 and 50]). The host writes them into its Configuration and Preset A-D, so
+// its target is what the OS holds, and battery()'s trailer names it for the session. A unit whose struct
+// names no preset of the kind its arrangement takes is marked as set on the panel (preset -2) until the
+// host sends a target, which the driver loads over it.
+//
+// The same records after each load the driver makes (check_records): the unit does what its own MIDI
+// settings say, so a Program Change Map turned on in its SYSTEM pages ($49C4 + slot, the table at $49D3 +
+// slot*$80), or a unit given another channel ($49B1), can load another program than the one sent, or load it
+// on another unit (core/SOURCE.md, "What a program change loads"). Once a load settles, the configuration and
+// every separate unit's record are compared with what the driver asked for. What differs is taken from the
+// records, offered to the host as the panel's settings are (adopt, with only what differs), and the status
+// names the cause (Shown::divert_*). The host's asked value for that unit counts as the one it came out as
+// until the host asks for something else, so the same request is not loaded again. A program change the OS
+// ignores keeps its kGiveUp status (Shown::ignored).
+//
+// Meters (Shown::meter): the expanders' and gates' GainChange page shows the gain the unit's program
+// applies, which its microcode keeps in GPR $BF. While that page is up the OS reads the register from the
+// unit's ESP (the unit's struct +$24 names its host registers) every fourth pass of its unit task ($CB37:
+// $C65A, a host GPR read), turns the top two bytes into a step through a data-ROM table (bank 10, $CB58-
+// $CB82) and prints it ($A621). The engine publishes the register for every unit; core/pagereader.h
+// meter() runs the OS's own conversion and printer on it.
+//
+// The Signal/Peak LEDs (take_level_leds): per input, three LEDs the gate array lights from the converter's
+// codes, not the OS (core/SOURCE.md, "The Signal/Peak LEDs"): green while a code reaches -30 dB, yellow and
+// red held by RC networks after a code reaches -12 / -6 dB. Counted per machine sample here, the LED's
+// brightness the share of samples it is lit.
 //
 // Edits (set_edits): per unit, the first kSlots fields of its algorithm's edit pages, and its bypass. The
 // driver sends them, between loads and while the panel keys are quiet, the way a MIDI editor does: a SysEx
@@ -129,9 +155,18 @@ struct Shown {
     char name[17] = {};                 // the configuration's name, from the LCD after its load
     char unit_name[4][17] = {};         // each unit's preset name, from the LCD after its load
     int ignored = -1;                   // the last program change the OS did not act on: channel (0-4) * 128 + program
-    int adopt_config = -1;
+    // A load the driver made that came out other than asked (check_records), until the next load or panel key:
+    // the unit (0-3, 4 the configuration; -1 none), the program asked for, the one its record names (-1 the
+    // configuration's own, -2 not known), and the cause: 1 the slot's Program Change Map is on ($49C4 + slot),
+    // 2 the slot's MIDI channel or enable is not the cold start's ($49B1 + 2 * slot), 3 another unit takes the
+    // channel the program change went on, 0 none of these
+    int divert_unit = -1, divert_asked = -1, divert_got = -1, divert_cause = 0;
+    int adopt_config = -1;              // what the OS holds, for the host: after the panel keys (adopt_panel), or
+                                        // after a load that came out other than asked (check_records); -1 not offered
+    int adopt_preset[4] = {-1, -1, -1, -1};   // per unit as preset[]; -2 not known, -3 not offered (the host's value stays)
     uint32_t adopt_serial = 0;
     uint32_t load_gen = 0;
+    int32_t meter[4] = {};              // per unit: GPR $BF of the unit's ESP (24 bits), the GainChange meter's source
     bool editing = false;               // edits not yet taken by the OS
     int edit_note = 0;                  // 1: SysEx is off on the unit's SYSTEM pages; 2: an edit was not taken
     uint32_t target_taken = 0, edits_taken = 0;   // the last target and edits the driver took (their post numbers)
@@ -303,7 +338,7 @@ public:
         float gi[4], go[4];
         for (int k = 0; k < 4; k++) gi[k] = in_gain_[k].load(std::memory_order_relaxed), go[k] = out_gain_[k].load(std::memory_order_relaxed);
         const float* ins[2] = {in[0], in[1] ? in[1] : in[0]};
-        float pk[4] = {0, 0, 0, 0};
+        uint32_t lit[4][3] = {}, frames = 0;
         bridge_.process(ins, out_l, out_r, n, [&](const float* const* x, float* l, float* r, int count) {
             for (int i = 0; i < count; i++) {
                 for (int k = 0; k < 4; k++) {
@@ -313,11 +348,22 @@ public:
                 // the host's pair on jacks 1/2, and on 3/4 too when it feeds them; each through its own pot
                 const float s[4] = {x[0][i] * gin_[0], x[1][i] * gin_[1], in34 ? x[0][i] * gin_[2] : 0.0f,
                                     in34 ? x[1][i] * gin_[3] : 0.0f};
-                for (int k = 0; k < 4; k++) pk[k] = std::max(pk[k], std::fabs(s[k]));
                 int16_t c[4], o[4] = {0, 0, 0, 0};
                 float y[4];
                 if (analog_) analog_->adc(s, c);
                 else for (int k = 0; k < 4; k++) c[k] = ensoniq::adc_plain(s[k]);
+                // the Signal/Peak LEDs from the codes the gate array sees: green while a code reaches -30 dB,
+                // yellow and red from a code reaching -12 / -6 dB until their RC hold runs out
+                for (int k = 0; k < 4; k++) {
+                    const int a = std::abs(int(c[k]));
+                    for (int j = 0; j < 3; j++) {
+                        int& h = level_hold_[k][j];
+                        if (a >= kLevelCode[j]) h = kLevelHold[j];
+                        else if (h > 0) h--;
+                        lit[k][j] += h > 0;
+                    }
+                }
+                frames++;
                 step(c, o);
                 if (analog_) analog_->dac(o, y);
                 else for (int k = 0; k < 4; k++) y[k] = ensoniq::dac_plain(o[k]);
@@ -327,14 +373,34 @@ public:
                 else l[i] = y[0] + y[2], r[i] = y[1] + y[3];   // the board's sum (4U: outputs 3/4 are 0)
             }
         });
-        for (int k = 0; k < 4; k++) {
-            float cur = in_peak_[k].load(std::memory_order_relaxed);
-            while (pk[k] > cur && !in_peak_[k].compare_exchange_weak(cur, pk[k], std::memory_order_relaxed)) {}
-        }
+        for (int k = 0; k < 4; k++)
+            for (int j = 0; j < 3; j++) level_lit_[k][j].fetch_add(lit[k][j], std::memory_order_relaxed);
+        level_frames_.fetch_add(frames, std::memory_order_release);
         publish();
     }
-    // Control thread: input k's peak before the converter (1 = its clipping point) since the last call.
-    float take_input_peak(int k) const { return k >= 0 && k < 4 ? in_peak_[k].exchange(0.0f, std::memory_order_relaxed) : 0.0f; }
+    // Control thread: the twelve Signal/Peak LEDs since the last call, input k's green, yellow, red at
+    // out[3k + 0..2], each the share of machine samples it was lit (0-255). All 0 before audio has run.
+    void take_level_leds(uint8_t out[12]) const {
+        const uint32_t frames = level_frames_.exchange(0, std::memory_order_acquire);
+        for (int k = 0; k < 4; k++)
+            for (int j = 0; j < 3; j++) {
+                const uint32_t n = level_lit_[k][j].exchange(0, std::memory_order_relaxed);
+                out[3 * k + j] = frames ? uint8_t(std::min<uint64_t>(255, (uint64_t(n) * 255 + frames / 2) / frames)) : 0;
+            }
+    }
+    // The LEDs' thresholds as converter codes (full scale 32768) and holds in machine samples, from the
+    // DP/4+ schematics (core/SOURCE.md, "The Signal/Peak LEDs", which lists what is assumed):
+    //   thresholds: the gate array's outputs CHn_30DB, CHn_12DB, CHn_6DB (digital board sheet 3), -30, -12, -6 dB
+    //   green: CHn_30DB straight to its 74HC04 (keypad sheet 2): lit only while the line is
+    //   yellow: CHn_12DB through a 1N914 onto 0.1 uF with 27k across it (R201-204 / C200-204), into the HC04:
+    //     from about 4.3 V (5 V less the diode) down to the HC04's switching point, about 2.5 V:
+    //     27k x 0.1 uF x ln(4.3 / 2.5) = 1.46 ms
+    //   red: CHn_6DB through a 1N914 onto 0.1 uF (C1-C3, C32) and 27k (R1-R4) into a 2N3904's base, the LED
+    //     from +5 V through 560R: saturated while the base current carries the LED's (5 - 1.9 - 0.1) / 560 R
+    //     = 5.4 mA at a gain of 100, so down to 0.65 V + 54 uA x 27k = 2.11 V: 27k x 0.1 uF x
+    //     ln((4.3 - 0.65) / (2.11 - 0.65)) = 2.47 ms
+    static constexpr int kLevelCode[3] = {1036, 8231, 16423};   // 32768 x 10^(dB/20), dB = -30, -12, -6
+    static constexpr int kLevelHold[3] = {1, 1 + int(1.46e-3 * kFs + 0.5), 1 + int(2.47e-3 * kFs + 0.5)};
 
 private:
     enum class State { Idle, Sent, Released };
@@ -354,7 +420,23 @@ private:
 
     void take_target() {
         Posted t;
-        if (mailbox_.take(t)) next_ = t.target, target_taken_ = t.post, have_next_ = true, ignored_ = -1;
+        if (!mailbox_.take(t)) return;
+        target_taken_ = t.post, have_next_ = true, ignored_ = -1;
+        // a value whose load came out as another (check_records) stands for what it came out as while the host
+        // still asks for it (it has not adopted the record yet): offered again, not loaded again
+        Target x = t.target;
+        bool again = false;
+        if (divert_from_[4] != kNoDivert) {
+            if (x.config == divert_from_[4]) x.config = divert_to_[4], again = true;
+            else divert_from_[4] = kNoDivert;
+        }
+        for (int u = 0; u < 4; u++) {
+            if (divert_from_[u] == kNoDivert) continue;
+            if (x.preset[u] == divert_from_[u]) x.preset[u] = divert_to_[u], again = true;
+            else divert_from_[u] = kNoDivert;
+        }
+        if (again) adopt_serial_++;
+        next_ = x;
     }
     void take_edits() {
         if (!edits_mb_.take(wants_)) return;
@@ -560,6 +642,7 @@ private:
             have_next_ = false;
             state_ = State::Idle;
             new_load();   // and any edit worked out before the keys
+            clear_divert();
         }
         if (keys_used_ && halted()) loaded_since_keys_ = true;
         const bool quiet = !keyq_.any_held() && now - keyq_.last_at() >= kQuiet;
@@ -573,6 +656,7 @@ private:
             } else if (have_next_ && may && next_step(&s, &p)) {
                 const uint8_t msg[2] = {s, p};
                 m_->midi_in(msg, 2);
+                divert_unit_ = -1;   // the last load's note goes with the next load
                 step_status_ = s, step_program_ = p;
                 sent_at_ = now;
                 state_ = State::Sent;
@@ -611,7 +695,81 @@ private:
             if (loaded) take_line(unit_name_[u]);
             else unit_name_[u][0] = 0;
         }
+        if (loaded) check_records();
         snapshot_battery();
+    }
+    // After a load the driver made (the header comment): the configuration and every separate unit's record
+    // against what the driver asked for and holds; what differs is taken from the records and offered to the
+    // host, and the status says why.
+    void check_records() {
+        const int cfg = m_->peek(kConfigAddr);
+        if (cfg > 51) return;
+        const int arrangement = m_->peek(kArrangeAddr);
+        const int units = units_of(arrangement);
+        int rec[4];
+        bool differ[5] = {cfg != loaded_config_, false, false, false, false};   // [4] the configuration, [u] unit u
+        bool any = differ[0] || units != units_;
+        for (int u = 0; u < 4; u++) {
+            rec[u] = units >> u & 1 ? record(arrangement, u) : -1;
+            differ[u + 1] = (units >> u & 1) && rec[u] != loaded_preset_[u];
+            any = any || differ[u + 1];
+        }
+        if (!any) return;
+        // the note: the slot the program change went to if that is what came out differently, else the first
+        // other unit that did
+        const int ch = step_status_ & 0x0F;   // 0-3 units A-D, 4 the configuration
+        int who = -1;
+        if (ch == 4 ? differ[0] : differ[ch + 1]) who = ch;
+        for (int u = 0; u < 4 && who < 0; u++)
+            if (differ[u + 1]) who = u;
+        if (who < 0 && differ[0]) who = 4;
+        if (who >= 0) {
+            const uint16_t slot = uint16_t(0x49b1 + 2 * who);
+            divert_unit_ = who;
+            divert_asked_ = who == 4 ? loaded_config_ : loaded_preset_[who];
+            divert_got_ = who == 4 ? cfg : rec[who];
+            if (m_->peek(uint16_t(0x49c4 + who)) != 0) divert_cause_ = 1;
+            else if (who == ch && (m_->peek(slot) != ch || m_->peek(uint16_t(slot + 1)) == 0)) divert_cause_ = 2;
+            else if (who != ch && m_->peek(slot) == ch && m_->peek(uint16_t(slot + 1)) != 0) divert_cause_ = 3;
+            else divert_cause_ = 0;
+        }
+        // take the records. Where the host still asks for what the driver had taken as loaded, the record is
+        // offered to it and its asked value stands for the record (take_target) until it asks for another; where
+        // it has asked for something else since, the driver loads that next and nothing is offered
+        adopt_config_ = -1;
+        if (differ[0]) {
+            if (next_.config == loaded_config_) {
+                divert_from_[4] = loaded_config_, divert_to_[4] = cfg;
+                next_.config = cfg;
+                adopt_config_ = cfg;
+            }
+            loaded_config_ = cfg;
+        }
+        units_ = units;
+        for (int u = 0; u < 4; u++) {
+            adopt_preset_[u] = kNoOffer;
+            if (!differ[u + 1]) continue;
+            if (next_.preset[u] == loaded_preset_[u]) {
+                divert_from_[u] = loaded_preset_[u], divert_to_[u] = rec[u];
+                next_.preset[u] = rec[u];
+                adopt_preset_[u] = rec[u];
+            }
+            loaded_preset_[u] = rec[u];
+            unit_name_[u][0] = 0;   // the LCD's line may be another unit's
+        }
+        adopt_serial_++;
+    }
+    void clear_divert() {
+        divert_unit_ = -1;
+        std::fill(divert_from_, divert_from_ + 5, kNoDivert);
+    }
+    // A separate unit's program as its struct names it: 0-99, -1 the configuration's own, -2 a kind its
+    // arrangement does not take
+    int record(int arrangement, int u) const {
+        const uint16_t s = uint16_t(0x510d + u * 0x3c);
+        const int number = m_->peek(uint16_t(s + 2)), kind = m_->peek(uint16_t(s + 3));
+        if (kind == 3) return -1;
+        return kind == unit_kind(arrangement, u) && number <= 99 ? number : -2;
     }
     void take_line(char* to) const {
         int n = 16;
@@ -624,18 +782,33 @@ private:
         if (!loaded_since_keys_) return;   // the keys moved about without loading anything
         const int cfg = m_->peek(kConfigAddr);
         if (cfg > 51) return;
-        if (cfg == loaded_config_) {   // a preset from the panel: not known which
-            for (int u = 0; u < 4; u++)
-                if (units_ >> u & 1) loaded_preset_[u] = -2, unit_name_[u][0] = 0;
-            return;
+        const int arrangement = m_->peek(kArrangeAddr);
+        if (cfg != loaded_config_) {
+            loaded_config_ = cfg;
+            units_ = units_of(arrangement);
+            take_line(name_);
         }
-        loaded_config_ = cfg;
-        for (int u = 0; u < 4; u++) loaded_preset_[u] = -1, unit_name_[u][0] = 0;
-        units_ = units_of(m_->peek(kArrangeAddr));
-        take_line(name_);
+        // each separate unit's program, as its struct names it (the header comment)
+        for (int u = 0; u < 4; u++) {
+            const int p = units_ >> u & 1 ? record(arrangement, u) : -1;
+            if (p != loaded_preset_[u] || p < 0) unit_name_[u][0] = 0;
+            loaded_preset_[u] = p;
+            adopt_preset_[u] = p;
+        }
         adopt_config_ = cfg;
         adopt_serial_++;
         snapshot_battery();
+    }
+    // The preset table a separate unit loads from, as the struct's kind byte names it (0 1U, 1 2U, 2 4U), by
+    // the configuration's arrangement (units_of); -1 for a joined unit.
+    static int unit_kind(int arrangement, int u) {
+        switch (arrangement) {
+        case 0: case 5: return u == 0 ? 2 : -1;
+        case 1: case 4: return u == 0 || u == 2 ? 1 : -1;
+        case 2: return u < 2 ? 0 : u == 2 ? 1 : -1;
+        case 3: return 0;
+        default: return -1;
+        }
     }
 
     void snapshot_battery() {
@@ -668,9 +841,16 @@ private:
         std::memcpy(p.name, name_, sizeof name_);
         std::memcpy(p.unit_name, unit_name_, sizeof unit_name_);
         p.ignored = ignored_;
+        p.divert_unit = divert_unit_, p.divert_asked = divert_asked_, p.divert_got = divert_got_, p.divert_cause = divert_cause_;
         p.adopt_config = adopt_config_;
+        std::copy(adopt_preset_, adopt_preset_ + 4, p.adopt_preset);
         p.adopt_serial = adopt_serial_;
         p.load_gen = load_gen_;
+        // the meters' register, from the ESP each unit's struct names (+$24: its host registers, $0800-$0E00)
+        for (int u = 0; u < 4; u++) {
+            const uint16_t base = word(uint16_t(0x510d + u * 0x3c + 0x24));
+            p.meter[u] = base >= 0x0800 && base <= 0x0e00 && !(base & 0x1ff) ? m_->esp((base - 0x0800) >> 9).gpr_raw(0xbf) : 0;
+        }
         p.editing = edits_pending();
         p.edit_note = edit_note_;
         p.target_taken = target_taken_;
@@ -699,7 +879,11 @@ private:
     bool have_next_ = false, keys_used_ = false, loaded_since_keys_ = false;
     int loaded_config_ = -1, loaded_preset_[4] = {-2, -2, -2, -2}, units_ = 0;
     uint8_t step_status_ = 0, step_program_ = 0;
-    int ignored_ = -1, adopt_config_ = -1;
+    int ignored_ = -1, adopt_config_ = -1, adopt_preset_[4] = {-1, -1, -1, -1};
+    static constexpr int kNoOffer = -3, kNoDivert = -9;
+    int divert_unit_ = -1, divert_asked_ = -1, divert_got_ = -1, divert_cause_ = 0;
+    int divert_from_[5] = {kNoDivert, kNoDivert, kNoDivert, kNoDivert, kNoDivert};   // check_records: per unit, [4] the
+    int divert_to_[5] = {};                                                           // configuration: asked, came out as
     uint32_t adopt_serial_ = 0;
     uint64_t sent_at_ = 0, released_at_ = 0, bat_at_ = 0;
     char name_[17] = {};
@@ -713,7 +897,10 @@ private:
     uint32_t target_taken_ = 0;
     kit::Mailbox<Edits> edits_mb_;
     std::atomic<float> in_gain_[4] = {1.0f, 1.0f, 1.0f, 1.0f}, out_gain_[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-    mutable std::atomic<float> in_peak_[4] = {};   // the inputs' peaks since take_input_peak (the Signal/Peak LEDs)
+    // the Signal/Peak LEDs: audio thread holds; lit samples and frames since take_level_leds
+    int level_hold_[4][3] = {};
+    mutable std::atomic<uint32_t> level_lit_[4][3] = {};
+    mutable std::atomic<uint32_t> level_frames_{0};
     kit::PanelKeyQueue<64> keyq_;
     kit::RateBridgeT<32> bridge_;
     std::atomic<bool> in34_{true};
