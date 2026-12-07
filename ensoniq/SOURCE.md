@@ -56,6 +56,10 @@ Neither machine could have been done without what other people published and kep
 - **The Internet Archive** has the DP/4+ Reference Manual v2.0 and the DP/2 User's Guide v1.0, which settled
   the bypass modes, the output switching and the levels; the 1993 DP/4 diagnostics guide came from
   zaptechnic.free.fr.
+- **Owners' repair threads** on GroupDIY (78087, 85147) and the Music Electronics Forum (35340) first gave the
+  clock crystals: 8 MHz by the 6803 and 73.728 MHz by the converters, which set the DP/4's 35,720.9 Hz. The
+  DP/4+ schematics bear them out: an 8 MHz CPU crystal, and 75.4426 MHz (73.728 x 88/86), the same rate for
+  its 88-step programs.
 
 Other people were working on these machines before this code existed: David Löwenfels reported two ES5510
 faults to MAME on 2026-11-03 (issue #16704), found while running the DP/4 1.15 firmware in a standalone
