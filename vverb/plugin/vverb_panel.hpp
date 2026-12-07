@@ -42,10 +42,11 @@ enum Led {
 // with their key or mode], the even bits the meters, 16-30 left and 0-14 right, bottom step first
 // [E: a 1 kHz tone on one input lights 1 step from -38 dB, 2 from -28, 3 from -22, 4 from -16, 5
 // from -10, 6 from -5, 7 from -2 and all 8 when it clips: the unit's -40 / -30 / -24 / -18 / -12 /
-// -6 / -3 / CLIP]. MIDI IN is 21 [E: lit on a byte] and 96 kHz is 29 [E: lit at the power-on
-// clock]. The other four status LEDs are placed by the same rule, down the unit's column from
-// bit 31: LIMITER 31, 96 kHz 29, 48 kHz 27, 44.1 kHz 25, EXTERNAL 23, MIDI IN 21 [I: none of the
-// four has been seen lit].
+// -6 / -3 / CLIP; CLIP needs a peak at full scale, 0 dBFS at the plugin's input]. MIDI IN is 21
+// [E: lit on a byte], 96 kHz is 29 [E: lit at the power-on clock] and LIMITER is 31 [E: lit by a
+// tone 12 dB over full scale, dark at 3.5 dB over]. The status LEDs run down the unit's column
+// from bit 31: LIMITER 31, 96 kHz 29, 48 kHz 27, 44.1 kHz 25, EXTERNAL 23, MIDI IN 21; 48 kHz,
+// 44.1 kHz and EXTERNAL are placed by that order [I: none of the three has been seen lit].
 constexpr int kLedBit[NumLeds] = {
     15, 11, 3, 13, 9, 1, 7, 19, 5, 17,
     21, 25, 27, 29, 23, 31,
@@ -64,8 +65,8 @@ inline kit::PanelLayout vverb_layout() {
     L.leds = NumLeds;
     L.pixel_w = 128;
     L.pixel_h = 64;
-    L.notes = "Keys, encoders, LCD and LEDs go through the firmware's own panel chain. Not driven: POWER. The LIMITER, "
-              "48 kHz, 44.1 kHz and EXTERNAL LEDs' bits are inferred from the order of the others. Drag or scroll a knob "
+    L.notes = "Keys, encoders, LCD and LEDs go through the firmware's own panel chain. Not driven: POWER. The 48 kHz, "
+              "44.1 kHz and EXTERNAL LEDs' bits are inferred from the order of the others. CLIP lights at full scale. Drag or scroll a knob "
               "to turn it; click EDIT A-D to push.";
     const uint32_t kLight = 0xffd8d8d4, kAmber = 0xffffb020, kGreen = 0xff40e040, kBlack = 0xff0c0d0c;
     auto add = [&](E e) { L.elements.push_back(std::move(e)); };

@@ -153,8 +153,9 @@ Tags: [S] from the firmware's code, [D] datasheet, [E] measured, [I] inferred, [
 - Panel [E]: each key found by pressing its bit where it does something; encoders are quadrature
   pairs at bits 22-31 [S]; LED bits from what lights with each key and mode, the meters with the
   input: eight steps a side, lit from -38, -28, -22, -16, -10, -5 and -2 dB and on clipping (a 1 kHz
-  tone), the unit's -40 to -3 and CLIP. MIDI IN and 96 kHz are seen lit [E]; LIMITER, 48 kHz, 44.1 kHz
-  and EXTERNAL take the bits between and around them in the order of the unit's column [I]. The unit
+  tone), the unit's -40 to -3 and CLIP; CLIP needs a peak at full scale. MIDI IN, 96 kHz and LIMITER
+  (a tone 12 dB over full scale) are seen lit [E]; 48 kHz, 44.1 kHz and EXTERNAL take the bits
+  between them in the order of the unit's column [I]. The unit
   has no 88.2 kHz LED (the firmware has that rate).
 - The panel's drawing (`plugin/vverb_panel.hpp`) is scaled from front-on photographs of the unit: a
   1U silver face, the black window (meter, LCD, status LEDs), EDIT A-D, three rows of four keys, the
