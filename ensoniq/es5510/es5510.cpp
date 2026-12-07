@@ -206,7 +206,8 @@ void ES5510::host_w(uint8_t offset, uint8_t data) {
 	case 0x0e: dol_latch = (dol_latch & 0xffff00) | (data << 0); break;
 	case 0x0f:
 		// MAME: writing the DADR high byte performs the RAM access (the DP/4 OS writes $11 once,
-		// then $10 and $0F per word, which fits). DADR maps through MEMSIZ like a program access.
+		// then $10 and $0F per word, which fits). DADR maps through MEMSIZ like a program access
+		// (David Löwenfels' fix, MAME PR #16705).
 		dadr_latch = (dadr_latch & 0x00ffff) | (data << 16);
 		if (ram_sel) dil_latch = int32_t(dram_r(dram_addr_from_dadr())) * 256;
 		else dram_w(dram_addr_from_dadr(), int16_t(dol_latch >> 8));

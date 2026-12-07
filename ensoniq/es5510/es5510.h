@@ -30,7 +30,8 @@ struct ES5510Options {
 	enum class DelayAddr { Mame, Masked };
 	DelayAddr delay_addr = DelayAddr::Masked;
 
-	// 24 -> 16-bit conversion into the DOL FIFO. Mame: floor (truncate toward -inf).
+	// 24 -> 16-bit conversion into the DOL FIFO. Mame: floor (truncate toward -inf). A real ES5510
+	// (rev 6) floors too: Giulio Zausa's measurement, MAME PR #15527 (comment of 2026-06-15).
 	enum class DolRound { Floor, TowardZero };
 	DolRound dol_round = DolRound::Floor;
 
@@ -70,7 +71,8 @@ struct ES5510Options {
 	// Spec 3.3.3: CCR bits "will be active for the conditional execution of both the ALU and
 	// Multiplier phases of the subsequent microinstruction cycle", and 4.2.1 has a block of
 	// skippable steps share the condition set just before it. DP/2 and DP/4 programs set CMR with
-	// MOV directly before the skippable step; under MAME's order they fall silent.
+	// MOV directly before the skippable step; under MAME's order they fall silent. Reported first by
+	// David Löwenfels (MAME issue #16704, 2026-11-03); found again by the DP/2 session (2026-12-01).
 	bool skip_after_alu_write = true;
 
 	static ES5510Options dp4() { return ES5510Options(); }

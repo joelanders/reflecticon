@@ -4,7 +4,7 @@ Two emulator cores used by both `dp4/` and `dp2/`. No machine-specific code is h
 
 | Here | What | Licence |
 |---|---|---|
-| `es5510/es5510.h`, `es5510/es5510.cpp` | the ES5510 (ESP) DSP, ported from MAME's `src/devices/cpu/es5510/` | BSD-3 (Christian Brunschen), `es5510/LICENSE-mame-es5510` |
+| `es5510/es5510.h`, `es5510/es5510.cpp` | the ES5510 (ESP) DSP, ported from MAME's `src/devices/cpu/es5510/`, which includes David Löwenfels' host DRAM fix (MAME PR #16705); its DOL rounding is Giulio Zausa's measurement of a real chip, and David Löwenfels reported the skip timing first (credits in `es5510/README.md`) | BSD-3 (Christian Brunschen), `es5510/LICENSE-mame-es5510` |
 | `cpu6303/hd6303.hpp` | the HD6303 / MC6801-6803 host CPU, written after MAME's `src/devices/cpu/m6800/` | BSD-3 (Aaron Giles), `cpu6303/LICENSE-mame-cpu6303` |
 | `analog.hpp` | new: the hook for an analog model around the converters (`dp4/core/analog_stage.hpp` plugs the DP/4's in); none set means the converters alone | the repository's |
 
