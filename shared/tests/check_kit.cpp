@@ -83,9 +83,9 @@ int main(int argc, char** argv) {
     {
         // The plugin adopts a panel setting by writing the parameters through the host
         // (setValueNotifyingHost, change gestures), and a host may call straight back into the
-        // plugin from there: REAPER takes the plugin's state for an undo point, which reaches
-        // Host::machine_state(). That must not wait for adopt() itself (it hung the plugin for good
-        // with the hardware panel open). Nor may the worker take a half-written set meanwhile.
+        // plugin from there, e.g. for its state (REAPER is reported to take it on parameter changes,
+        // for its undo), which reaches Host::machine_state(). That must not wait for adopt() itself
+        // (it hung for good on the old code). Nor may the worker take a half-written set meanwhile.
         kit_test::Params p(t.info);
         kit::Host* hp = nullptr;
         kit_test::render(t, roms, p, 48000, 0.2, [](int) { return 256; }, &hp);

@@ -49,27 +49,10 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
             for (size_t i = 0; i < prm.choices.size(); i++) r->combo->addItem(prm.choices[i], int(i) + 1);
             r->ca = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(proc_.params, prm.id, *r->combo);
         } else if (prm.kind == Param::Bool && prm.momentary) {
-            // on while held, and for at least half a second (a click still does the job)
             r->push = std::make_unique<juce::TextButton>(prm.button.empty() ? prm.name : prm.button);
-            auto* param = proc_.params.getParameter(prm.id);
-            auto pressedAt = std::make_shared<juce::uint32>(0);
-            r->push->onStateChange = [b = r->push.get(), param, pressedAt] {
-                const bool down = b->isDown();
-                if (down && param->getValue() < 0.5f) {
-                    *pressedAt = juce::Time::getMillisecondCounter();
-                    param->beginChangeGesture();
-                    param->setValueNotifyingHost(1.0f);
-                } else if (!down && param->getValue() > 0.5f && *pressedAt) {
-                    const auto held = juce::Time::getMillisecondCounter() - *pressedAt;
-                    *pressedAt = 0;
-                    auto release = [param] {
-                        param->setValueNotifyingHost(0.0f);
-                        param->endChangeGesture();
-                    };
-                    if (held >= 500) release();
-                    else juce::Timer::callAfterDelay(int(500 - held), release);
-                }
-            };
+            r->momentary = std::make_unique<Momentary>();
+            r->momentary->param = proc_.params.getParameter(prm.id);
+            r->push->onStateChange = [b = r->push.get(), m = r->momentary.get()] { b->isDown() ? m->down() : m->up(); };
         } else if (prm.kind == Param::Bool) {
             r->toggle = std::make_unique<juce::ToggleButton>();
             r->ba = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(proc_.params, prm.id, *r->toggle);

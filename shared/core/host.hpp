@@ -152,8 +152,9 @@ public:
     // written becomes the applied set. A machine that takes panel settings through its parameters
     // (Machine::adopt_through_params) gets them now.
     // control_ is not held across write(): a plugin's write calls the host (setValueNotifyingHost,
-    // change gestures), and a host may call straight back into the plugin from there (REAPER takes
-    // the state for an undo point: machine_state()). Holding it hung the plugin for good.
+    // change gestures), and a host may call straight back into the plugin from there, e.g. for the
+    // state (machine_state()); REAPER is reported to take it on parameter changes for its undo.
+    // Holding it then would hang the plugin for good.
     template <class F>
     void adopt(F&& write) {
         {
