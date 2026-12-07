@@ -1,8 +1,8 @@
 # Where the V-Verb core comes from
 
 Copied on 2026-11-30 from the private V-Verb research project (`00-v-verb/`, branch `arm-interp`,
-commit `0b1a5b7`): files only, no history. Only code written for that project and the two vendored
-libraries below came over; its Ghidra translation of the ARM firmware and its reference models
+commit `0b1a5b7`): files only, no history. Only code written for that project, the two vendored
+libraries below and one table from MAME (below the list) came over; its Ghidra translation of the ARM firmware and its reference models
 built from the firmware's contents stay there.
 
 | Here | There | Changes |
@@ -14,6 +14,11 @@ built from the firmware's contents stay there.
 | `sharc/vendor/` | `model/sharc/third_party/` | none: AsmJit 1.21.0 (zlib licence), core and AArch64 only (its `README.md`) |
 | `../tests/float_check.cpp` | `model/sharc/test/` | none; in `ctest`, and run by the Windows CI job under MSVC |
 | `vverb_unit.cpp/.hpp` | `model/arm7/test/unit_sharc.cpp` | the coupled unit of the research project's stage-4 check, without its audit code; the front panel, new |
+
+The SHARC core's semantics come from ADI's ADSP-2116x/2136x manuals, with one exception: RECIPS
+(`sharc/sharc_arith.hpp`, its 128-entry seed table and exponent range test) is MAME's, from
+`adsp21062_device` in `src/devices/cpu/sharc/compute.hxx` (copyright Ville Linde, BSD 3-Clause,
+`sharc/LICENSE-mame-sharc`). The manuals do not give the table.
 
 Checked there against the reference models before the copy: interpreter and translator bit-exact
 on 414 runs (all 200 memories on both engines, four rates); the ARM system bit-exact for every

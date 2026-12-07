@@ -531,6 +531,10 @@ SH_AI FR falu_value(const PE& p, int op, int rx, int ry)
         return r;
     }
     case 0xC4: {                                            // RECIPS
+        // The seed mantissa table and the exponent range test are MAME's: adsp21062_device's
+        // recips_mantissa_lookup and RECIPS in src/devices/cpu/sharc/compute.hxx, copyright
+        // Ville Linde, BSD 3-Clause (LICENSE-mame-sharc in this directory). ADI's manuals do not
+        // give the table.
         int c = fcls(bx);
         uint32_t fl = (bx >> 31) ? AN : 0, stk = 0, r;
         static const uint32_t TAB[128] = {
