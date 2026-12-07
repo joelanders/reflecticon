@@ -80,6 +80,7 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> syncA;
         int group = -1;   // index in groups_, or -1: the shared controls under the boxes
         int pos = 0;      // order in its box (Param::group_pos)
+        bool nameDim = false, controlDim = false;   // drawn dimmed: unused by the program, or tempo-synced
         juce::Component* control() const {
             return slider ? (juce::Component*)slider.get()
                    : combo ? (juce::Component*)combo.get()
