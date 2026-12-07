@@ -34,6 +34,26 @@ The plugin:
 
 <img width="560" alt="The plugin" src="https://github.com/user-attachments/assets/230c2c7c-5f06-43e8-8b63-90de70f8466e" />
 
+The other machines:
+
+<img width="750" alt="AMS RMX16" src="docs/screenshots/rmx16.png" />
+
+<img width="750" alt="AMS DMX 15-80" src="docs/screenshots/dmx1580.png" />
+
+<img width="750" alt="Klark Teknik DN780" src="docs/screenshots/dn780.png" />
+
+<img width="750" alt="Ursa Major StarGate 323" src="docs/screenshots/sg323.png" />
+
+<img width="750" alt="Quantec QRS" src="docs/screenshots/qrs.png" />
+
+<img width="750" alt="Ursa Major Space Station SST-282" src="docs/screenshots/sst282.png" />
+
+<img width="750" alt="Eventide SP2016" src="docs/screenshots/sp2016.png" />
+
+<img width="750" alt="Behringer V-Verb Pro" src="docs/screenshots/vverb.png" />
+
+<img width="750" alt="V-Verb Pro, easy controls" src="docs/screenshots/vverb-easy.png" />
+
 ## Layout
 
 ```
