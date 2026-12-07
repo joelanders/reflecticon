@@ -3,7 +3,7 @@
 namespace kit {
 
 namespace {
-const juce::Colour kBg{0xff1d1f22}, kText{0xffe6e6e6}, kDim{0xff7a7d82},
+const juce::Colour kBg{0xff1d1f22}, kBox{0xff25282c}, kText{0xffe6e6e6}, kDim{0xff7a7d82},
     kAccent{0xffd9a441};
 constexpr int kW = 560, kRowH = 30, kPad = 16, kNameW = 150, kReadW = 130;
 // grouped controls: boxes kBoxW wide, kGap apart; the shared controls in columns as wide below
@@ -15,6 +15,27 @@ constexpr int kPagesH = 30, kPageW = 120;   // the page buttons (Info::pages)
 // 982) shows 947 below the menu bar, and a plugin window's title bar takes about 28 of that; 900
 // leaves the rest for the Dock's edge. Three columns of kBoxW3 fit its 1512 width.
 constexpr int kMaxEditorH = 900, kBoxW3 = 482;
+
+// Dims a control a program does not use, by its colours. Not Component::setAlpha: that paints the
+// component through a transparency layer of its own, and the SP2016's 80 unused rows made one full
+// repaint of the window take seconds.
+constexpr float kDimAlpha = 0.4f;
+void dimControl(juce::Component& c, bool dim) {
+    static const int ids[] = {
+        juce::Slider::thumbColourId,        juce::Slider::trackColourId,        juce::Slider::backgroundColourId,
+        juce::ComboBox::backgroundColourId, juce::ComboBox::textColourId,       juce::ComboBox::outlineColourId,
+        juce::ComboBox::arrowColourId,      juce::TextButton::buttonColourId,   juce::TextButton::textColourOffId,
+        juce::ToggleButton::textColourId,   juce::ToggleButton::tickColourId,   juce::ToggleButton::tickDisabledColourId,
+    };
+    auto& lf = c.getLookAndFeel();
+    for (int id : ids) {
+        if (!lf.isColourSpecified(id)) continue;
+        if (!dim) c.removeColour(id);
+        else if (id == juce::Slider::thumbColourId)   // opaque, or the track shows through the thumb
+            c.setColour(id, lf.findColour(id).interpolatedWith(kBox, 1.0f - kDimAlpha));
+        else c.setColour(id, lf.findColour(id).withMultipliedAlpha(kDimAlpha));
+    }
+}
 }  // namespace
 
 Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
@@ -58,27 +79,10 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
             for (size_t i = 0; i < prm.choices.size(); i++) r->combo->addItem(prm.choices[i], int(i) + 1);
             r->ca = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(proc_.params, prm.id, *r->combo);
         } else if (prm.kind == Param::Bool && prm.momentary) {
-            // on while held, and for at least half a second (a click still does the job)
             r->push = std::make_unique<juce::TextButton>(prm.button.empty() ? prm.name : prm.button);
-            auto* param = proc_.params.getParameter(prm.id);
-            auto pressedAt = std::make_shared<juce::uint32>(0);
-            r->push->onStateChange = [b = r->push.get(), param, pressedAt] {
-                const bool down = b->isDown();
-                if (down && param->getValue() < 0.5f) {
-                    *pressedAt = juce::Time::getMillisecondCounter();
-                    param->beginChangeGesture();
-                    param->setValueNotifyingHost(1.0f);
-                } else if (!down && param->getValue() > 0.5f && *pressedAt) {
-                    const auto held = juce::Time::getMillisecondCounter() - *pressedAt;
-                    *pressedAt = 0;
-                    auto release = [param] {
-                        param->setValueNotifyingHost(0.0f);
-                        param->endChangeGesture();
-                    };
-                    if (held >= 500) release();
-                    else juce::Timer::callAfterDelay(int(500 - held), release);
-                }
-            };
+            r->momentary = std::make_unique<Momentary>();
+            r->momentary->param = proc_.params.getParameter(prm.id);
+            r->push->onStateChange = [b = r->push.get(), m = r->momentary.get()] { b->isDown() ? m->down() : m->up(); };
         } else if (prm.kind == Param::Bool) {
             r->toggle = std::make_unique<juce::ToggleButton>();
             r->ba = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(proc_.params, prm.id, *r->toggle);
@@ -488,7 +492,7 @@ void Editor::paint(juce::Graphics& g) {
     g.addTransform(juce::AffineTransform::scale(float(getWidth()) / float(nativeW_)));   // as the children
     for (auto& [rect, grp] : boxes_) {
         auto box = rect.toFloat();
-        g.setColour(juce::Colour(0xff25282c));
+        g.setColour(kBox);
         g.fillRoundedRectangle(box, 6.0f);
         g.setColour(juce::Colour(0xff3a3e43));
         g.drawRoundedRectangle(box.reduced(0.5f), 6.0f, 1.0f);
@@ -719,8 +723,17 @@ void Editor::timerCallback() {
         auto* list = row.useNamed ? row.named.get() : row.combo.get();
         if (used && list && list->getText().isNotEmpty() && text.endsWith(list->getText())) text = {};
         row.readout.setText(used ? text : juce::String(juce::CharPointer_UTF8("\xe2\x80\x94")), juce::dontSendNotification);
-        row.name.setAlpha(used ? 1.0f : 0.4f);
-        row.control()->setAlpha(used && sc == 0 ? 1.0f : 0.4f);   // the tempo sets it
+        const bool nameDim = !used;
+        if (nameDim != row.nameDim) {
+            row.nameDim = nameDim;
+            row.name.setColour(juce::Label::textColourId, kText.withMultipliedAlpha(nameDim ? kDimAlpha : 1.0f));
+        }
+        juce::Component* dim = !used || sc != 0 ? row.control() : nullptr;   // synced: the tempo sets it
+        if (dim != row.dimmed) {
+            if (row.dimmed) dimControl(*row.dimmed, false);
+            if (dim) dimControl(*dim, true);
+            row.dimmed = dim;
+        }
         // with no machine nothing says what is used: the paged boxes (one engine's, one
         // algorithm's...) go, the rest stays, so the window is the ROM button and a few controls
         const bool paged = row.group >= 0 && row.group < int(groupPage_.size()) && groupPage_[size_t(row.group)] >= 0;
