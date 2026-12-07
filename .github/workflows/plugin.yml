@@ -85,6 +85,7 @@ jobs:
           name="Reflecticon224-$version-macOS"
           built=224/juce-plugin/build/Reflecticon224_artefacts/Release
           mkdir -p "package/$name"
+          shared/package_licences.sh "package/$name" 224
           ditto "$built/AU/Reflecticon224.component" "package/$name/Reflecticon224.component"
           ditto "$built/VST3/Reflecticon224.vst3" "package/$name/Reflecticon224.vst3"
           ditto "$built/Standalone/Reflecticon224.app" "package/$name/Reflecticon224.app"
@@ -95,6 +96,8 @@ jobs:
             name="$product-$version-macOS"
             built="build-machines/$id/${id}_artefacts/Release"
             mkdir -p "package/$name"
+            ensoniq=""; case "$id" in dp4|dp2) ensoniq=ensoniq ;; esac
+            shared/package_licences.sh "package/$name" "$id" $ensoniq
             ditto "$built/AU/$product.component" "package/$name/$product.component"
             ditto "$built/VST3/$product.vst3" "package/$name/$product.vst3"
             ditto "$built/Standalone/$product.app" "package/$name/$product.app"
@@ -172,6 +175,7 @@ jobs:
           name="Reflecticon224-$version-Windows-x64"
           built=224/juce-plugin/build/Reflecticon224_artefacts/Release
           mkdir -p "package/$name"
+          shared/package_licences.sh "package/$name" 224
           cp -R "$built/VST3/Reflecticon224.vst3" "package/$name/"
           cp "$built/Standalone/Reflecticon224.exe" "package/$name/"
           (cd package && 7z a -tzip -mx=9 "$name.zip" "$name" > /dev/null && sha256sum "$name.zip" > "$name.zip.sha256")
@@ -180,6 +184,8 @@ jobs:
             name="$product-$version-Windows-x64"
             built="build-machines/$id/${id}_artefacts/Release"
             mkdir -p "package/$name"
+            ensoniq=""; case "$id" in dp4|dp2) ensoniq=ensoniq ;; esac
+            shared/package_licences.sh "package/$name" "$id" $ensoniq
             cp -R "$built/VST3/$product.vst3" "package/$name/"
             cp "$built/Standalone/$product.exe" "package/$name/"
             (cd package && 7z a -tzip -mx=9 "$name.zip" "$name" > /dev/null && sha256sum "$name.zip" > "$name.zip.sha256")
@@ -297,6 +303,7 @@ jobs:
           name="Reflecticon224-$version-Linux-x86_64"
           built=224/juce-plugin/build/Reflecticon224_artefacts/Release
           mkdir -p "package/$name"
+          shared/package_licences.sh "package/$name" 224
           cp -R "$built/VST3/Reflecticon224.vst3" "package/$name/"
           cp "$built/Standalone/Reflecticon224" "package/$name/"
           (cd package && tar czf "$name.tar.gz" "$name" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
@@ -305,6 +312,8 @@ jobs:
             name="$product-$version-Linux-x86_64"
             built="build-machines/$id/${id}_artefacts/Release"
             mkdir -p "package/$name"
+            ensoniq=""; case "$id" in dp4|dp2) ensoniq=ensoniq ;; esac
+            shared/package_licences.sh "package/$name" "$id" $ensoniq
             cp -R "$built/VST3/$product.vst3" "package/$name/"
             cp "$built/Standalone/$product" "package/$name/"
             (cd package && tar czf "$name.tar.gz" "$name" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
