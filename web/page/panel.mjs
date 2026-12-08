@@ -411,6 +411,8 @@ export class Panel {
     }
     const held = new Set(st.held || []);
     for (const [id, g] of this.keys) g.classList.toggle('driver', held.has(id));
+    const locked = new Set(st.locked || []);
+    for (const [id, g] of this.keys) g.classList.toggle('locked', locked.has(id));
   }
 }
 

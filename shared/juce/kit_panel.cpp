@@ -111,7 +111,7 @@ public:
     void unlatch() { latched_ = mouse_ = false; }
     void paint(juce::Graphics& g) override {
         const float s = v_.pxPerMm();
-        const bool down = v_.holds(e_.id), driver = v_.driverHolds(e_.id);
+        const bool down = v_.holds(e_.id) || v_.lockedIn(e_.id), driver = v_.driverHolds(e_.id);
         const bool printed = e_.style == E::Printed;   // a flat membrane key over the layout's artwork
         auto r = getLocalBounds().toFloat().reduced(printed ? 0.0f : 0.25f * s);
         if ((down || driver) && !printed) r = r.translated(0.0f, 0.35f * s);
@@ -573,6 +573,10 @@ void PanelView::releaseAll() {
 
 bool PanelView::holds(int keyId) const { return std::find(down_.begin(), down_.end(), keyId) != down_.end(); }
 
+bool PanelView::lockedIn(int keyId) const {
+    return std::find(state_.locked.begin(), state_.locked.end(), keyId) != state_.locked.end();
+}
+
 bool PanelView::driverHolds(int keyId) const {
     return std::find(state_.held.begin(), state_.held.end(), keyId) != state_.held.end();
 }
@@ -585,7 +589,7 @@ uint8_t PanelView::ledLevel(int ledId) const {
 void PanelView::refresh() {
     PanelState s = proc_.host().panel();
     const bool same = s.valid == state_.valid && s.digits == state_.digits && s.leds == state_.leds && s.alpha == state_.alpha &&
-                      s.held == state_.held && s.pixels == state_.pixels;
+                      s.held == state_.held && s.locked == state_.locked && s.pixels == state_.pixels;
     state_ = std::move(s);
     if (!same) repaint();
 }

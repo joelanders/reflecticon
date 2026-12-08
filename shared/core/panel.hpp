@@ -118,6 +118,8 @@ struct PanelState {
     std::string alpha;                // alphanumeric display text
     std::vector<uint8_t> pixels;      // a Pixels display, row by row from the top-left: 0 clear, 1 dark
     std::vector<int> held;            // keys the machine's own driver (easy mode) is holding now
+    std::vector<int> locked;          // keys drawn locked in: a push-on / push-off button that is on, or the
+                                      // pressed one of an interlocked row (the machine knows which)
     // Settings the panel has put the machine in, as plain values for the first adopt.size()
     // parameters (NaN = leave that one); the host adopts them when adopt_serial changes.
     std::vector<float> adopt;
