@@ -2,7 +2,7 @@
 
 This started as an emulation of one reverb machine from the service manual schematics: the 1978 Lexicon 224 (and 224x and 224xl).
 
-I've since added nine more early reverbs and delay units:
+I've since added ten more early reverbs and delay units:
 * AMS RMX16
 * AMS DMX 15-80s
 * Klark Teknik DN780
@@ -10,6 +10,7 @@ I've since added nine more early reverbs and delay units:
 * Quantec QRS
 * Ursa Major Space Station SST-282
 * Eventide SP2016
+* Behringer REV2496 V-Verb
 * Ensoniq DP/4
 * Ensoniq DP/2
 
@@ -50,7 +51,7 @@ The plugin:
   isa-level-cpp        The fast version
   schematics
   web-demo
-rmx16/  dmx1580/  dn780/  sg323/  qrs/  sst282/  sp2016/  dp4/  dp2/
+rmx16/  dmx1580/  dn780/  sg323/  qrs/  sst282/  sp2016/  vverb/  dp4/  dp2/
   core/         the emulator
   plugin/       the plugin's machine definition and front panel
   tests/        check_machine: the machine against its ROMs

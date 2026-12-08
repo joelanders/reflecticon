@@ -5,6 +5,10 @@
 // apart, with audio running, then lets 1.5 s pass and adopts what the panel set. `wait=3` plays 3 s more first; `bpm=120` plays as
 // a host at that tempo (for the Sync menus, e.g. delayASync=6). `preset=3` applies the machine's third preset
 // (1-based, after the other settings) and lists them all. `page=1` shows the editor's second page.
+// `level=1` plays the test tone (left input) at full scale instead of 0.1, for the meters.
+// `callback` acts as a host that takes the
+// state from inside every parameter change (CallsBack). `momentary` clicks each push button in the
+// easy controls and closes the editor at once: the parameter must be off again by then.
 // Before the shot it adopts what the unit holds, as the plugin's timer does, so sliders show it.
 //
 // <target>_editor_shot fit[=1512x900] [presets[=N]] [sweep=PARAM:FROM:TO] [wait=1] [param=value ...]: no
@@ -19,6 +23,23 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
+
+// `callback`: a host that takes the plugin's state on every parameter change and gesture end, from
+// inside the plugin's own call (as REAPER is reported to for its undo). The panel's adopt writes
+// parameters this way; on the old kit it hung here for good.
+struct CallsBack : juce::AudioProcessorListener {
+    juce::AudioProcessor& p;
+    int calls = 0;
+    explicit CallsBack(juce::AudioProcessor& a) : p(a) {}
+    void take() {
+        juce::MemoryBlock st;
+        p.getStateInformation(st);
+        calls++;
+    }
+    void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override { take(); }
+    void audioProcessorParameterChangeGestureEnd(juce::AudioProcessor*, int) override { take(); }
+    void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails&) override {}
+};
 
 struct FixedTempo : juce::AudioPlayHead {
     double bpm = 0;
@@ -43,7 +64,10 @@ int main(int argc, char** argv) {
     juce::String sweepId;     // `sweep=config:0:51`
     int sweepFrom = 0, sweepTo = -1;
     bool waitGiven = false;
+    float level = 0.1f;       // `level=1`: the test tone's peak
     proc->setPlayHead(&tempo);
+    std::unique_ptr<CallsBack> callsBack;
+    bool momentary = false;
     // the first argument is the shot's file, or `fit`
     for (int i = argc > 1 && juce::String(argv[1]).startsWith("fit") ? 1 : 2; i < argc; i++) {
         juce::String a(argv[i]);
@@ -53,6 +77,19 @@ int main(int argc, char** argv) {
         }
         if (a.startsWith("page=")) {   // the editor's page (Info::pages), 0-based
             proc->editorPage = a.fromFirstOccurrenceOf("=", false, false).getIntValue();
+            continue;
+        }
+        if (a == "momentary") {
+            momentary = true;
+            continue;
+        }
+        if (a == "callback") {
+            callsBack = std::make_unique<CallsBack>(*proc);
+            proc->addListener(callsBack.get());
+            continue;
+        }
+        if (a.startsWith("level=")) {   // the test tone's peak (1 = full scale; left input only)
+            level = a.fromFirstOccurrenceOf("=", false, false).getFloatValue();
             continue;
         }
         if (a.startsWith("wait=")) {
@@ -97,7 +134,7 @@ int main(int argc, char** argv) {
     juce::MidiBuffer midi;
     auto run = [&](double seconds) {
         for (int k = 0; k < int(seconds * 48000 / 512) + 1; k++) {
-            for (int i = 0; i < 512; i++) buf.setSample(0, i, 0.1f * std::sin(float(i) * 0.05f)), buf.setSample(1, i, 0.f);
+            for (int i = 0; i < 512; i++) buf.setSample(0, i, level * std::sin(float(i) * 0.05f)), buf.setSample(1, i, 0.f);
             proc->processBlock(buf, midi);
         }
     };
@@ -236,7 +273,40 @@ int main(int argc, char** argv) {
             std::printf(" %s=%s", prm.id.c_str(), proc->params.getParameter(prm.id)->getCurrentValueAsText().toRawUTF8());
         std::printf("\n");
     }
+    if (callsBack) {
+        std::printf("  the host took the state %d times from inside parameter changes\n", callsBack->calls);
+        proc->removeListener(callsBack.get());
+    }
     ed.reset();
+    bool momentaryOk = true;
+    if (momentary) {   // each push button clicked, then the editor closed at once: the release is not left for later
+        for (auto& prm : proc->info().params) {
+            if (!prm.momentary) continue;
+            const bool hw = proc->hardwareMode();
+            proc->setHardwareMode(false);
+            std::unique_ptr<juce::AudioProcessorEditor> e2(proc->createEditor());
+            juce::TextButton* b = nullptr;
+            for (auto* c : e2->getChildren())
+                if (auto* t = dynamic_cast<juce::TextButton*>(c); t && t->getButtonText() == juce::String(prm.button.empty() ? prm.name : prm.button)) b = t;
+            auto* param = proc->params.getParameter(prm.id);
+            if (!b) {
+                std::printf("  momentary %s: no button found\n", prm.id.c_str());
+                momentaryOk = false;
+                continue;
+            }
+            b->setState(juce::Button::buttonDown);
+            const float held = param->getValue();
+            b->setState(juce::Button::buttonNormal);
+            const float clicked = param->getValue();   // on for half a second
+            e2.reset();
+            const float closed = param->getValue();
+            const bool ok = held > 0.5f && clicked > 0.5f && closed < 0.5f;
+            std::printf("  momentary %s: held %.0f, released %.0f, editor closed %.0f: %s\n", prm.id.c_str(), double(held), double(clicked),
+                        double(closed), ok ? "ok" : "FAIL");
+            momentaryOk = momentaryOk && ok;
+            proc->setHardwareMode(hw);
+        }
+    }
 
     juce::MemoryBlock st;
     proc->getStateInformation(st);
@@ -253,5 +323,5 @@ int main(int argc, char** argv) {
                 std::printf("  %s: [%s] -> [%s]\n", proc->info().params[i].id.c_str(), before.param[i].c_str(), after.param[i].c_str());
     p2.reset();
     proc.reset();
-    return same ? 0 : 1;
+    return same && momentaryOk ? 0 : 1;
 }
