@@ -14,8 +14,13 @@
 // Mono in, stereo out: OUT-1 left, OUT-2 right, the DAC words negated (a real unit is non-inverting
 // overall, while v.02's microcode inverts every path; core/SOURCE.md).
 //
-// Not yet: the remote's READ / WRITE memories, the LOW CUT / HIGH CUT keys (analog filters, not
-// modelled), the BUZZER, a hardware panel view; the v.01 firmware.
+// The hardware panel is the remote (dre2000_panel.hpp): its keys go into the firmware as the remote
+// sends them, so WRITE / READ, the memories, typed values and the cut keys work as on the unit; what
+// they set comes back to the host (PanelState::adopt). The battery RAM (memories, stored power-up
+// values) is kept with the session.
+//
+// Not yet: the LOW CUT / HIGH CUT filters (analog; their keys only light), the HEADROOM meter, the
+// buzzer's sound; the v.01 firmware.
 #pragma once
 #include "../../shared/core/machine.hpp"
 

@@ -299,9 +299,19 @@ public:
     // LEDs, 08-09 the REVERB TIME digits, 0A the LEVEL digit, 0B-0D the DELAY TIME digits, 03-06 the
     // other keys' LEDs; segment bits a..g = bits 0..6, the point bit 7).
     uint8_t remote(int addr) const { return M_.remote[addr & 15]; }
-    // The battery RAM worth keeping across sessions: the panel values and the ten memories.
-    static constexpr uint16_t kUserRam = 0x381E, kUserRamEnd = 0x3A00;
-    std::vector<uint8_t> user_ram() const { return std::vector<uint8_t>(M_.mem + kUserRam, M_.mem + kUserRamEnd); }
+    // The battery-backed RAM, 3917-39FF (the boot clears only 3800-3916): per program a pointer at
+    // 3917 + 2n to its stored power-up values at 3927 + 12n (WRITE then '.' stores them; WRITE then
+    // a program key puts the factory values back), and the ten memories at 3987 + 12n (WRITE or READ
+    // then a digit). Read from the v.02 code at 00E2, 02B3-0328, 0487, 07B8 and 0CC6, and driven.
+    static constexpr uint16_t kBattery = 0x3917, kBatteryEnd = 0x3A00;
+    std::vector<uint8_t> battery() const { return std::vector<uint8_t>(M_.mem + kBattery, M_.mem + kBatteryEnd); }
+    void set_battery(const std::vector<uint8_t>& b) {
+        std::memcpy(M_.mem + kBattery, b.data(), std::min(b.size(), size_t(kBatteryEnd - kBattery)));
+    }
+    // How many times the firmware has stopped the DSP to load a program (port 08 = 2).
+    uint32_t loads() const { return M_.loads; }
+    // The BUZZER ON/OFF key's flag (380E, toggled by keys 01-0F; 1 after the boot). HYPOTHESIS: 1 = on.
+    bool buzzer() const { return M_.mem[0x380E] != 0; }
 
 private:
     struct Machine {
@@ -318,6 +328,7 @@ private:
         std::vector<UWord> bank[4];
         uint8_t remote[16] = {};
         int tx_addr = -1;
+        uint32_t loads = 0;
         bool banks_loaded() const { return !bank[0].empty() && !bank[1].empty() && !bank[2].empty() && !bank[3].empty(); }
     };
     bool idle() const { return M_.cpu.pc >= 0x015D && M_.cpu.pc <= 0x016C; }   // the main loop waiting for a key
@@ -342,6 +353,7 @@ private:
         switch (port) {
         case 0x0B: M_.widx = v; break;
         case 0x0C: M_.wbank = v; break;
+        case 0x08: if (v == 2) M_.loads++; break;   // 2: the DSP stopped for a load, 1: running
         case 0x0F: M_.reg_sel = v; break;
         case 0x12: M_.mid = v; break;
         case 0x10: {
@@ -476,6 +488,51 @@ public:
     const Settings& settings() const { return cur_; }
     const Firmware& firmware() const { return fw_; }
 
+    // A key from the remote (the hardware panel), the byte the remote sends. Control thread. The
+    // firmware takes it as the unit does. A key that makes it load a program (a program key, READ
+    // then a digit) gives the datapath a new settled state as load() does, from the booted
+    // register file and that load's writes; any other key's writes go to the running datapath.
+    // Keys a program does not take keep their values in settings(). False if the firmware
+    // stopped answering.
+    bool press(uint8_t code) {
+        if (!loaded_) return false;
+        fw_.take_writes();
+        const uint32_t loads = fw_.loads();
+        if (!fw_.key(code)) return false;
+        auto w = fw_.take_writes();
+        Settings got = read_back();
+        const Uses u = uses(got.mode);
+        if (!u.rt) got.rt = cur_.rt;
+        if (!u.level1) got.level1 = cur_.level1;
+        if (!u.level2) got.level2 = cur_.level2;
+        if (!u.delay2) got.delay2 = cur_.delay2;
+        if (!u.delay3) got.delay3 = cur_.delay3;
+        if (!u.filters) got.rt_low = cur_.rt_low, got.rt_high = cur_.rt_high;
+        cur_ = got;
+        if (fw_.loads() == loads) {
+            post(w);
+            return true;
+        }
+        Dsp& d = settle_dsp_;
+        if (!d.load(fw_.bank(bank_of(got.mode)), nullptr)) return false;
+        for (int r = 0; r < 256; r++) d.rf[r] = booted_.reg(r);
+        for (auto& x : w) d.rf[x.reg] = x.value;
+        d.clear();
+        for (auto& c : pulses(w)) run_pulses(d, c.first, c.second);
+        Program p;
+        p.bank = bank_of(got.mode);
+        p.gen = ++gen_;
+        std::memcpy(p.rf, d.rf, sizeof p.rf);
+        programs_.post(p);
+        return true;
+    }
+    // The battery RAM, for a session (Firmware::battery). set_battery() before the first apply().
+    std::vector<uint8_t> battery() const { return fw_.battery(); }
+    void set_battery(const std::vector<uint8_t>& b) {
+        booted_.set_battery(b);
+        fw_.set_battery(b);
+    }
+
     // The four DAC words' scale: the 16-bit converter's full scale is 32768 LSB (the ADC word sits in
     // bits 15..0 of the datapath, reverb-80 notes 2026-12-08 0235 section 5; the DAC is taken from the
     // same bits, HYPOTHESIS, unclipped).
@@ -531,7 +588,11 @@ private:
     // From the booted unit: select the program, type every setting it takes, and post the
     // datapath for it, settled.
     bool load(const Settings& s) {
-        fw_ = booted_;   // a fresh unit (the battery RAM's memories are not kept across loads yet)
+        // a fresh unit, so the datapath's register file is the same whatever came before; the
+        // battery RAM (memories, stored power-up values) goes with it, as on the unit
+        const auto bat = fw_.battery();
+        fw_ = booted_;
+        fw_.set_battery(bat);
         fw_.take_writes();
         if (!fw_.key(uint8_t(Firmware::KeyProgram + s.mode))) return false;
         cur_ = read_back();

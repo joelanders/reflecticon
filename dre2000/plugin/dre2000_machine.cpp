@@ -1,6 +1,7 @@
 #define DRE2000_IMPLEMENTATION
 #include "dre2000_machine.hpp"
 #include "../core/dre2000.hpp"
+#include "dre2000_panel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -25,7 +26,7 @@ std::string fmt(const char* f, double v) {
 
 class DreMachine final : public kit::Machine {
 public:
-    bool boot(const kit::RomSet& roms, std::string* err) {
+    bool boot(const kit::RomSet& roms, const std::string& state, std::string* err) {
         const uint8_t* chips[dre2000::NumChips];
         for (int c = 0; c < dre2000::NumChips; c++) {
             if (roms.bytes(size_t(c)).size() != dre2000::kChipSize) {
@@ -35,6 +36,8 @@ public:
             chips[c] = roms.bytes(size_t(c)).data();
         }
         if (!engine_.boot(chips, err)) return false;
+        if (state.size() == size_t(dre2000::Firmware::kBatteryEnd - dre2000::Firmware::kBattery))
+            engine_.set_battery(std::vector<uint8_t>(state.begin(), state.end()));
         // each program's power-up values, from the firmware: the presets
         dre2000::Firmware fw0;
         fw0.boot(chips);
@@ -58,7 +61,17 @@ public:
     void prepare(int host_rate, int max_block) override { engine_.prepare(host_rate, max_block); }
     long latency() const override { return engine_.latency(); }
 
-    void set_params(const std::vector<float>& v) override {
+    void set_params(const std::vector<float>& host) override {
+        // Only what the host itself moved since it last sent (or adopted) its values is typed; the
+        // rest stays as the unit holds it, so a panel edit the host has not adopted yet survives.
+        std::vector<float> v = host;
+        if (last_host_.size() == host.size() && booted_once_) {
+            const auto unit = unit_values();
+            for (size_t i = 0; i < v.size(); i++)
+                if (v[i] == last_host_[i] && !std::isnan(unit[i])) v[i] = unit[i];
+        }
+        last_host_ = host;
+        booted_once_ = true;
         auto at = [&](int i) { return i < int(v.size()) ? int(std::lround(v[size_t(i)])) : 0; };
         dre2000::Settings s;
         s.mode = std::clamp(at(Program), 0, 7);
@@ -74,7 +87,24 @@ public:
         }
         if (!engine_.apply(s)) status_ = "the firmware stopped answering";
         else status_.clear();
+        if (!adopt_.empty()) adopt_ = unit_values();   // what the panel offered gives way to the host's values
     }
+    void adopted(const std::vector<float>& v) override { last_host_ = v; }
+    bool live_readouts() const override { return true; }
+
+    // ---- the remote as the hardware panel (dre2000_panel.hpp) ----
+    void panel_key(int id, bool down) override {
+        if (!down || id < 0) return;   // the remote sends one byte per press
+        const int code = id & 0xFF;     // a two-colour key's lower half is id 0x100 + its byte
+        if (code == 0 || code > 0x71) return;
+        if (!engine_.press(uint8_t(code))) {
+            status_ = "the firmware stopped answering";
+            return;
+        }
+        adopt_ = unit_values();
+        adopt_serial_++;
+    }
+    kit::PanelState panel() const override { return dre2000_panel_state(engine_.firmware(), adopt_, adopt_serial_); }
 
     kit::Readouts readouts() const override {
         kit::Readouts o;
@@ -160,23 +190,49 @@ public:
         return out;
     }
 
+    // The battery RAM: the ten memories and the programs' stored power-up values (WRITE on the remote).
+    std::string state() const override {
+        const auto b = engine_.battery();
+        return std::string(b.begin(), b.end());
+    }
+
     void process(const float* const* in, float* out_l, float* out_r, int n) override { engine_.process(in[0], out_l, out_r, n); }
 
     static std::vector<float> defaults();
 
 private:
+    // The unit's settings as host values: the running program's keys, NaN for the keys it does not take.
+    std::vector<float> unit_values() const {
+        std::vector<float> o(NumParams, NAN);
+        const auto& s = engine_.settings();
+        const auto u = dre2000::uses(s.mode);
+        o[Program] = float(s.mode);
+        if (u.rt) o[ReverbTime] = float(s.rt);
+        if (u.filters) o[RtLow] = float(s.rt_low), o[RtHigh] = float(s.rt_high);
+        const bool rev = dre2000::is_reverb(s.mode);
+        if (u.level1) o[rev ? ErflLevel : K1] = float(s.level1);
+        if (u.level2) o[rev ? SubLevel : K2] = float(s.level2);
+        if (u.delay1) o[rev ? ErflDelay : T1] = float(s.delay1);
+        if (u.delay2) o[rev ? PreDelay : T2] = float(s.delay2);
+        if (u.delay3) o[SubDelay] = float(s.delay3);
+        return o;
+    }
+
     dre2000::Engine engine_;
     dre2000::Settings power_up_[8];
     std::string status_;
+    std::vector<float> last_host_, adopt_;
+    uint32_t adopt_serial_ = 0;
+    bool booted_once_ = false;
 };
 
-std::unique_ptr<kit::Machine> boot(const kit::RomSet& roms, const std::string&, std::string* err) {
+std::unique_ptr<kit::Machine> boot(const kit::RomSet& roms, const std::string& state, std::string* err) {
     if (!roms.complete()) {
         *err = "the six EPROM images are needed";
         return nullptr;
     }
     auto m = std::make_unique<DreMachine>();
-    if (!m->boot(roms, err)) return nullptr;
+    if (!m->boot(roms, state, err)) return nullptr;
     return m;
 }
 
@@ -212,6 +268,7 @@ kit::Info make_info() {
     kit::group(i.params, "Level", {{"erflLevel", "E.RFL"}, {"subRevLevel", "SUB REV"}, {"k1", "K1"}, {"k2", "K2"}});
     kit::group(i.params, "Delay Time", {{"erflDelay", "E.RFL"}, {"preDelay", "PRE DLY"}, {"subRevDelay", "SUB REV"}, {"t1", "T1"}, {"t2", "T2"}});
     i.groups = {"Program", "Reverb Time", "Level", "Delay Time"};
+    i.panel = dre2000_layout();
     i.mix_group = "Program";
     i.hide_unused = true;   // each program shows only the keys it takes
     kit::describe(i.params, {

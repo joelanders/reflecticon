@@ -50,8 +50,18 @@ the plugin.
   datapath one write per frame. The unit's real Z80 clock and interrupt rate are not known, so how
   fast a slew runs in real time is HYPOTHESIS. A program change fades over 10 ms, a choice of ours;
   the unit stops its DSP while it loads.
-- **Not modelled:** the analog LOW CUT / HIGH CUT filters, the remote's READ / WRITE memories and its
-  BUZZER, the remote as a hardware panel, and the v.01 firmware.
+- **The remote** (the hardware panel, `plugin/dre2000_panel.hpp`). Each key sends the firmware the
+  byte the remote sends, and the displays and LEDs show what the firmware sent back. These were found
+  by driving the v.02 firmware with every byte and reading its key dispatch at 019A (CONFIRMED for
+  what each byte does). The power-up state matches a photo of a lit remote: 3.0 / 0.5 / 45, and
+  the LEDs. Two things are HYPOTHESIS. Which byte ENTER sends: v.02 has no byte that only ends a
+  typed entry, so ENTER sends 3F, which commits a typed value as READ does. And that bit 7 of the
+  LEVEL byte lights the leading "0." (the photo agrees). The battery RAM (3917-39FF: the memories and
+  the programs' stored power-up values; the boot clears only 3800-3916) is kept across program
+  changes and with the session.
+- **Not modelled:** the analog LOW CUT / HIGH CUT filters (their keys only light), the HEADROOM meter,
+  the buzzer's sound, and the v.01 firmware. The panel drawing's proportions are the photos'; its
+  overall size is assumed.
 
 ## Documents, dumps and thanks
 

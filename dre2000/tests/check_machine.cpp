@@ -7,10 +7,14 @@
 //      PRE DLY), through the host, and the output's polarity (non-inverting overall);
 //   4. a live delay change slews to the new time; the readouts follow; unused keys read "";
 //   5. what is heard: the E.RFL and SUB REV levels and an echo's K change the sound;
-//   6. the kit's checks every machine runs (shared/tests/host_checks.hpp run_standard_checks).
+//   6. the remote (the hardware panel): its power-up state against a photo of a lit remote, a
+//      program key, a typed value, WRITE / READ of a memory, the memories kept by a session and
+//      across a host's program change, each heard and adopted;
+//   7. the kit's checks every machine runs (shared/tests/host_checks.hpp run_standard_checks).
 #define KIT_COUNT_ALLOCATIONS
 #include "../plugin/dre2000_machine.hpp"
 #include "../core/dre2000.hpp"
+#include "../plugin/dre2000_panel.hpp"
 #include "../../shared/tests/host_checks.hpp"
 #include <algorithm>
 #include <cmath>
@@ -324,7 +328,107 @@ int main(int argc, char** argv) {
         check(db(energy(one, 0.4, 1.5), energy(one, 0, 0.4)) < -60.0 && db(energy(train, 0.4, 1.5), energy(train, 0, 0.4)) > -20.0, msg);
     }
 
-    std::printf("6. the kit's checks\n");
+    std::printf("6. the remote (the hardware panel)\n");
+    {
+        using namespace dre2000plug;
+        auto make = [&](kit_test::Params& p, const std::string& state) {
+            auto h = std::make_unique<kit::Host>(t, p.ptrs());
+            std::string err;
+            h->prepare(kRate, 256);
+            h->install(t.boot(roms, state, &err));
+            kit_test::run_audio(*h, 0.2);
+            return h;
+        };
+        // an impulse through a running host: the sample (after the latency) its loudest output comes at
+        auto repeat_ms = [&](kit::Host& h) {
+            std::vector<float> in(256, 0.0f), l(256), r(256), all;
+            for (int b = 0; b < int(0.6 * kRate / 256); b++) {
+                std::fill(in.begin(), in.end(), 0.0f);
+                if (b == 0) in[10] = 0.5f;
+                const float* ins[2] = {in.data(), in.data()};
+                h.process(ins, l.data(), r.data(), 256);
+                all.insert(all.end(), l.begin(), l.end());
+            }
+            return (double(peak_at(all, 0, all.size())) - 10 - double(h.latency())) * 1000.0 / kRate;
+        };
+        auto frames_ms = [](int n) { return (32.0 * n + 1) * 1000.0 / dre2000::kFs; };
+        kit_test::Params p(t.info);
+        auto h = make(p, "");
+        auto ps = h->panel();
+        // the photo of a lit remote at the power-up values: 3.0 / 0.5 / 45; lit: 100 Hz, 10k, x1.5,
+        // x0.33, REVERB TIME, the E.RFL level and delay keys, A REVERB, BUZZER
+        const std::vector<uint8_t> want_digits = {0xCF, 0x3F, 0xBF, 0x6D, 0x00, 0x66, 0x6D};
+        std::vector<int> lit, want_lit = {LedLowCut + 2, LedHighCut + 2, LedRtLow + 2, LedRtHigh + 1, LedBlue, LedBlue + 1, LedBlue + 3,
+                                          LedProgram, LedBuzzer};
+        for (size_t i = 0; i < ps.leds.size(); i++)
+            if (ps.leds[i]) lit.push_back(int(i));
+        std::string ls;
+        for (int i : lit) ls += std::to_string(i) + " ";
+        check(ps.valid && ps.digits == want_digits && lit == want_lit, "power-up: displays 3.0 / 0.5 / 45 and the LEDs a photo of a lit remote shows (lit: " + ls + ")");
+        // ECHO-1 on its key
+        kit_test::press(*h, {0x44});
+        bool got = kit_test::adopt(*h, p);
+        h->sync();
+        kit_test::run_audio(*h, 0.3);
+        char msg[240];
+        double ms = repeat_ms(*h);
+        std::snprintf(msg, sizeof msg, "ECHO-1 key: adopted program %g, K1 %g, T1 %g; the first repeat %.2f ms after the input (%.2f)",
+                      double(p.v[Program].load()), double(p.v[K1].load()), double(p.v[T1].load()), ms, frames_ms(150));
+        check(got && p.v[Program].load() == 4 && p.v[K1].load() == 7 && p.v[T1].load() == 150 && std::fabs(ms - frames_ms(150)) < 0.5, msg);
+        // T1 typed: T1, 2 0 0, ENTER
+        kit_test::press(*h, {0x33, 0x52, 0x50, 0x50, 0x3F});
+        got = kit_test::adopt(*h, p);
+        h->sync();
+        kit_test::run_audio(*h, 1.0);   // the slew: 50 ms of change at two frames a sample
+        ms = repeat_ms(*h);
+        const auto ro = h->readouts();
+        std::snprintf(msg, sizeof msg, "T1 typed (T1 2 0 0 ENTER): adopted T1 %g, readout \"%s\", the repeat %.2f ms (%.2f)", double(p.v[T1].load()),
+                      ro.param[T1].c_str(), ms, frames_ms(200));
+        check(got && p.v[T1].load() == 200 && ro.param[T1] == "200 ms" && std::fabs(ms - frames_ms(200)) < 0.5, msg);
+        // a memory: A REVERB, REVERB TIME 5.0 typed, WRITE 3; B REVERB; READ 3
+        kit_test::press(*h, {0x40, 0x30, 0x55, 0x5A, 0x50, 0x3F, 0x36, 0x53, 0x41});
+        kit_test::adopt(*h, p);
+        h->sync();
+        const float rt_b = p.v[ReverbTime].load(), prog_b = p.v[Program].load();
+        kit_test::press(*h, {0x37, 0x53});
+        got = kit_test::adopt(*h, p);
+        h->sync();
+        kit_test::run_audio(*h, 0.3);
+        std::snprintf(msg, sizeof msg, "WRITE 3 on A at RT 5.0, B (program %g, RT %g), READ 3: program %g, RT %g, readout \"%s\"", double(prog_b),
+                      double(rt_b), double(p.v[Program].load()), double(p.v[ReverbTime].load()), h->readouts().param[ReverbTime].c_str());
+        check(got && prog_b == 1 && p.v[Program].load() == 0 && p.v[ReverbTime].load() == 50 && h->readouts().param[ReverbTime] == "5.0 s", msg);
+        // the memory survives a program the host chooses, and a session
+        p.v[Program].store(2);
+        h->sync();
+        kit_test::run_audio(*h, 0.3);
+        kit_test::press(*h, {0x37, 0x53});
+        kit_test::adopt(*h, p);
+        h->sync();
+        std::snprintf(msg, sizeof msg, "the host chooses C, then READ 3: program %g, RT %g", double(p.v[Program].load()), double(p.v[ReverbTime].load()));
+        check(p.v[Program].load() == 0 && p.v[ReverbTime].load() == 50, msg);
+        const std::string st = h->machine_state();
+        kit_test::Params q(t.info);
+        auto g = make(q, st);
+        kit_test::press(*g, {0x37, 0x53});
+        kit_test::adopt(*g, q);
+        g->sync();
+        std::snprintf(msg, sizeof msg, "a session (state %zu bytes) opened afresh, READ 3: program %g, RT %g", st.size(), double(q.v[Program].load()),
+                      double(q.v[ReverbTime].load()));
+        check(st.size() == size_t(dre2000::Firmware::kBatteryEnd - dre2000::Firmware::kBattery) && q.v[Program].load() == 0 &&
+                  q.v[ReverbTime].load() == 50,
+              msg);
+        // a key the host has not adopted yet is not undone by the host moving something else
+        kit_test::press(*g, {0x30, 0x70});
+        q.v[ErflLevel].store(8);
+        g->sync();
+        kit_test::run_audio(*g, 0.3);
+        const auto ro2 = g->readouts();
+        std::snprintf(msg, sizeof msg, "REVERB TIME UP on the remote, then the host moves E.RFL level to 0.8: RT \"%s\", E.RFL \"%s\"",
+                      ro2.param[ReverbTime].c_str(), ro2.param[ErflLevel].c_str());
+        check(ro2.param[ReverbTime] == "5.1 s" && ro2.param[ErflLevel] == "0.8", msg);
+    }
+
+    std::printf("7. the kit's checks\n");
     {
         kit_test::Spec spec;
         spec.change_param = ReverbTime, spec.change_to = 50;
@@ -338,6 +442,8 @@ int main(int argc, char** argv) {
         spec.tail_settings.push_back({"ECHO-1, longest", {4, 30, 5, 0, 9, 5, 45, 67, 0, 999, 218, 2, 1}});
         spec.tail_settings.push_back({"ECHO-2, longest", {5, 30, 5, 0, 9, 9, 45, 67, 0, 999, 499, 2, 1}});
         spec.tail_settle = 0.5;
+        spec.panel_key = kit_test::Spec::Key{{0x30, 0x70}, ReverbTime, 0.0};                  // REVERB TIME, UP
+        spec.panel_override = kit_test::Spec::Override{{0x30, 0x70}, ReverbTime, 50.0f, 0.0};
         spec.skip["latency"] = "no setting passes the input straight through: even DELAY-1 at T1 0 holds it 1 frame "
                                "(32 N + 1); the kit's Mix adds the dry, delayed by the same latency";
         fails += kit_test::run_standard_checks(t, roms, spec);
