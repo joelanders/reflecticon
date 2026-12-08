@@ -21,8 +21,9 @@ LINK="-sMODULARIZE=1 -sEXPORT_ES6=1 -sSINGLE_FILE=1 -sENVIRONMENT=web,worker,wor
 build() {   # id namespace [extra C or C++ sources]; DIR = the machine's folder (default $ROOT/<id>), XFLAGS = extra em++ flags
     id=$1 ns=$2; shift 2
     dir=${DIR:-$ROOT/$id}
+    # the shim is in build/, so its include goes up one level to reach $dir (relative to web/)
     printf '#include "%s"\nconst kit::MachineType& kw_machine_type() { return %s::machine_type(); }\n' \
-        "../../$dir/plugin/${id}_machine.hpp" "$ns" > build/shim_$id.cpp
+        "../$dir/plugin/${id}_machine.hpp" "$ns" > build/shim_$id.cpp
     objs=""
     for c in "$@"; do
         case "$c" in
