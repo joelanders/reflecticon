@@ -255,7 +255,7 @@ int main(int argc, char** argv) {
         check(wrong.empty(), std::to_string(settings) + " settings over 14 algorithms (" + std::to_string(seen.size()) + " NRPN numbers), " +
                                  std::to_string(lists) + " of them mostly words: every one of those is a list (a few stepped numbers, Xover's slopes, are lists too)" + why);
     };
-    // 2d, also alone with --overrun: the chorus (memories 77, 80, 182) reads past its delay line at
+    // 2d, also alone with --overrun: the chorus (77 and 182 most often) reads past its delay line at
     // its LFO's peak, at addresses the manual leaves undefined (core/SOURCE.md A7). Here memory 77
     // does so 68 s after it is chosen (before A7 the DSP stopped there, silent from then on). 75 s
     // of noise on A translated and on B interpreted: the DSP keeps running and the output is not silent.
