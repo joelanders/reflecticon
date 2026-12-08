@@ -34,7 +34,7 @@
 #ifdef DRE2000_IMPLEMENTATION
 #define CHIPS_IMPL
 #endif
-#include "third_party/z80.h"
+#include "../../shared/chips/z80/z80.h"
 #include "../../shared/core/mailbox.hpp"
 #include "../../shared/core/rate_bridge.hpp"
 

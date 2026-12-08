@@ -8,7 +8,7 @@ project (`~/code/reverb-80/tools/sony/`, not under version control there yet):
 | `dre2000::Firmware` | `dre_emu.py` (the Z80, the v.02 memory map, the INT board's ports as stubs) | floooh's z80.h for the CPU; the panel keys sent through the serial link as the remote sends them; the remote's display bytes kept |
 | `dre2000::Dsp` | `dre_dp.py`, class `DP` with its compiled semantics (the corrected ring rule: a ring has TL - BL cells) | none in arithmetic: the same operations in the same order, on doubles |
 | `dre2000::Engine` | `dre_dp.py`'s helpers that run the firmware and the datapath together | streaming: the firmware on the control thread, its register writes handed to the datapath one per frame |
-| `core/third_party/z80.h` | `dn780/core/third_party/z80.h` (this repository) | none (floooh, zlib licence; the notice is in the file and in `LICENSE-floooh-chips` beside it) |
+| `shared/chips/z80/z80.h` | the DN780's copy (this repository) | none (floooh, zlib licence; the notice is in the file and in `LICENSE-floooh-chips` beside it). One copy, shared with the DN780 |
 
 The evidence for what the model does, and how it compares with a real unit, stays in the reverb-80
 notes (`notes/opus-5.5/2026-11-11-*-sony-dre2000*.md` and `2026-12-08-*-sony-dre2000*.md`).
@@ -76,6 +76,6 @@ the plugin.
 - **Amazona.de**, "Zeitmaschine: Sony DRE-2000", for the unit's history, controls and ranges.
 - **Sony's patents**: US4511966A (a microprogrammed DSP with host-written coefficients) and JPS58-75314
   (the delay ring's addressing, which the real-unit check matches) are background only.
-- **floooh** (Andre Weissflog) for `z80.h`, zlib licence (`third_party/LICENSE-floooh-chips`).
+- **floooh** (Andre Weissflog) for `z80.h`, zlib licence (`shared/chips/z80/LICENSE-floooh-chips`).
 - The real-unit comparison used the audio of a public comparison video ("AMS RMX 16 vs SONY DRE 2000A
   vs LEXICON 224", foleytronics). No audio from it is here.

@@ -8,6 +8,8 @@ add_machine_plugin(dre2000
     MANUFACTURER_CODE Rflx
     PLUGIN_CODE Dr20
     VST3_CATEGORIES Fx Reverb
+    RELEASE_ROMS "Sony DRE-2000 v.02: the six 2 KB EPROM images E05, E06, E08, E09, E11, E12"
+    WEB
     SOURCES
         ${CMAKE_CURRENT_SOURCE_DIR}/plugin/dre2000_plugin.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/plugin/dre2000_machine.cpp)
