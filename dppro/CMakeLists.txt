@@ -36,6 +36,7 @@ add_machine_plugin(dppro
     MANUFACTURER_CODE Rflx
     PLUGIN_CODE Dppr
     VST3_CATEGORIES Fx Reverb
+    RELEASE_ROMS "Ensoniq DP/Pro v1.10: the high and low EPROMs (27C040, 512 KB each)"
     SOURCES
         ${CMAKE_CURRENT_SOURCE_DIR}/plugin/dppro_plugin.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/plugin/dppro_machine.cpp
