@@ -8,6 +8,9 @@ add_machine_plugin(dp4
     MANUFACTURER_CODE Rflx
     PLUGIN_CODE Dp04
     VST3_CATEGORIES Fx Reverb
+    RELEASE_ROMS "Ensoniq DP/4 v1.15: the OS EPROM (32 KB) and the data EPROM (128 KB)"
+    # the DP/4 and DP/2 share the ES5510 core in ensoniq/
+    WEB_SOURCES core/dp4.cpp core/analog.cpp ../ensoniq/es5510/es5510.cpp
     SOURCES
         ${CMAKE_CURRENT_SOURCE_DIR}/plugin/dp4_plugin.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/plugin/dp4_machine.cpp

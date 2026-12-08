@@ -8,6 +8,9 @@ add_machine_plugin(dp2
     MANUFACTURER_CODE Rflx
     PLUGIN_CODE Dp02
     VST3_CATEGORIES Fx Reverb
+    RELEASE_ROMS "Ensoniq DP/2 v1.02: the OS EPROM U28 (32 KB) and the code EPROM U27 (256 KB)"
+    # the DP/4 and DP/2 share the ES5510 core in ensoniq/
+    WEB_SOURCES ../ensoniq/es5510/es5510.cpp
     SOURCES
         ${CMAKE_CURRENT_SOURCE_DIR}/plugin/dp2_plugin.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/plugin/dp2_machine.cpp

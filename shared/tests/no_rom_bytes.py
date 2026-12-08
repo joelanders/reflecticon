@@ -19,7 +19,7 @@ import sys
 # claim someone has to be able to check.
 ALLOW = {
     "dn780/core/ic44_hypothesis.bin": "our own inferred table for the undumped IC44 (dn780/core/SOURCE.md), not a dump",
-    "dn780/core/third_party/z80.h": "the vendored Z80 core's flag lookup table (floooh, zlib licence)",
+    "shared/chips/z80/z80.h": "the vendored Z80 core's flag lookup table (floooh, zlib licence)",
     "ensoniq/cpu6303/hd6303.hpp": "the 6303 core's cycles per opcode, from MAME's m6801 core (BSD-3)",
 }
 
