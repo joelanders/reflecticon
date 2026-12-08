@@ -60,8 +60,12 @@ the plugin.
   the programs' stored power-up values; the boot clears only 3800-3916) is kept across program
   changes and with the session.
 - **Not modelled:** the analog LOW CUT / HIGH CUT filters (their keys only light), the HEADROOM meter,
-  the buzzer's sound, and the v.01 firmware. The panel drawing's proportions are the photos'; its
-  overall size is assumed.
+  the buzzer's sound, and the v.01 firmware.
+- **The panel drawing** is a vector drawing from two reference photos of a remote, kept locally (nothing
+  of them is shipped): the positions across from one taken at an angle, rectified with the four
+  corners of its key field; the height against the width from one taken nearly straight on (the keys
+  are about square; LEDs and digits there are round and of normal proportions, so that frame is not
+  squashed). The width (170 mm) is assumed. The maker's name is left off the logo strip.
 
 ## Documents, dumps and thanks
 
