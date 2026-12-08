@@ -5,7 +5,7 @@ AudioWorklet as wasm, the same C++ as the plugins. Not the V-Verb: built for was
 and `SH_SOFT_FLOAT`, since wasm cannot set the float rounding mode the SHARC's results need) it runs
 at 0.74-0.83 x real time on the default memories and 0.61-0.70 x with V-Verb on both engines (Node,
 48 kHz; the RMX16 runs 21-24 x in the same harness), 92 % of the time in the SHARC interpreter, and
-takes 6.7-8.2 s to boot. Bring your own ROMs: drop the image files on the
+takes 6.7-8.2 s to boot. Not the DVP-1 yet: the page sends no MIDI, and the vocoder needs notes. Bring your own ROMs: drop the image files on the
 page; they are kept in that browser's IndexedDB and never uploaded. Nothing here holds ROM bytes.
 
 ```

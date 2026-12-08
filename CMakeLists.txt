@@ -1,4 +1,4 @@
-# JUCE plugins for rmx16/, dmx1580/, dn780/, sg323/, qrs/, sst282/, sp2016/ and vverb/, built on the code they share
+# JUCE plugins for rmx16/, dmx1580/, dn780/, sg323/, qrs/, sst282/, sp2016/, vverb/ and dvp1/, built on the code they share
 # (shared/). See shared/README.md. The 224 plugin builds on its own from 224/juce-plugin/.
 #
 #   cmake -S . -B build -G Ninja -DFETCHCONTENT_SOURCE_DIR_JUCE=/path/to/JUCE
@@ -49,7 +49,7 @@ if(KIT_CHECKS_ONLY)
     # No JUCE: a machine's add_machine_plugin(...) gives a plain library of its JUCE-free sources
     # (everything but <name>_plugin.cpp), so the machine folders' CMake files work unchanged.
     function(add_machine_plugin target)
-        cmake_parse_arguments(A "" "PRODUCT_NAME;PLUGIN_NAME;COMPANY_NAME;BUNDLE_ID;MANUFACTURER_CODE;PLUGIN_CODE"
+        cmake_parse_arguments(A "MIDI_INPUT" "PRODUCT_NAME;PLUGIN_NAME;COMPANY_NAME;BUNDLE_ID;MANUFACTURER_CODE;PLUGIN_CODE"
                               "VST3_CATEGORIES;SOURCES;INCLUDE_DIRS;LINK" ${ARGN})
         list(FILTER A_SOURCES EXCLUDE REGEX "_plugin\\.cpp$")
         add_library(${target} STATIC ${A_SOURCES})
@@ -78,3 +78,4 @@ add_subdirectory(qrs)
 add_subdirectory(sst282)
 add_subdirectory(sp2016)
 add_subdirectory(vverb)
+add_subdirectory(dvp1)
