@@ -20,6 +20,7 @@ import sys
 ALLOW = {
     "dn780/core/ic44_hypothesis.bin": "our own inferred table for the undumped IC44 (dn780/core/SOURCE.md), not a dump",
     "dn780/core/third_party/z80.h": "the vendored Z80 core's flag lookup table (floooh, zlib licence)",
+    "dre2000/core/third_party/z80.h": "the same vendored Z80 core, copied from dn780 (floooh, zlib licence)",
 }
 
 LONG_HEX = re.compile(r"[0-9a-fA-F]{65,}")

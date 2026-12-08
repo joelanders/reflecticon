@@ -1,6 +1,6 @@
 # The kit machines in the browser
 
-One page for every machine on the kit (DN780, RMX16, DMX 15-80, StarGate 323, QRS, SST-282, SP2016). Each runs live in an
+One page for every machine on the kit (DN780, RMX16, DMX 15-80, StarGate 323, QRS, SST-282, SP2016, DRE-2000). Each runs live in an
 AudioWorklet as wasm, the same C++ as the plugins. Not the V-Verb: built for wasm (interpreter only,
 and `SH_SOFT_FLOAT`, since wasm cannot set the float rounding mode the SHARC's results need) it runs
 at 0.74-0.83 x real time on the default memories and 0.61-0.70 x with V-Verb on both engines (Node,

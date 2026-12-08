@@ -13,6 +13,7 @@ const MACHINES = [
   { id: 'qrs', label: 'QRS' },
   { id: 'sst282', label: 'SST-282' },
   { id: 'sp2016', label: 'SP2016' },
+  { id: 'dre2000', label: 'DRE-2000' },
 ];
 
 const $ = (id) => document.getElementById(id);
