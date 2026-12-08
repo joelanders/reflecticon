@@ -18,6 +18,7 @@ add_machine_plugin(dvp1
     MANUFACTURER_CODE Rflx
     PLUGIN_CODE Dvp1
     VST3_CATEGORIES Fx "Pitch Shift"
+    RELEASE_ROMS "Korg DVP-1: the 32 KB program EPROM (IC6, label 850803)"
     SOURCES
         ${CMAKE_CURRENT_SOURCE_DIR}/plugin/dvp1_plugin.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/plugin/dvp1_machine.cpp
