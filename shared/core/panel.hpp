@@ -37,7 +37,9 @@ struct PanelElement {
         Key,      // a momentary key: `id` = key id for Machine::panel_key, `text` = legend on the cap
                   // (`size` = its cap height in mm, 0 = 35 % of the key's height)
                   // (`colour` = its colour, 0 = dark ink; for ColourSquare, the cap's colour),
-                  // `style` = KeyStyle, `hotkey` = computer keys that press it
+                  // `style` = KeyStyle, `hotkey` = computer keys that press it. A Printed key is a
+                  // flat membrane key: the layout's own artwork under it (Frame plates, Text) is its
+                  // face, and the key draws only its press (and its legend, if `text`, in `colour`)
         Led,      // an indicator: `id` = index into PanelState::leds, `colour` = its lit colour.
                   // An LED the emulation does not drive has id -1 and is drawn dark.
                   // `style` = LedStyle: round, or a bar filling w x h
@@ -65,8 +67,8 @@ struct PanelElement {
                   // pushing it is key `id` + 2 (EncoderStyle bits). `colour` = a coloured cap (0 = black), `text` = its legend
     };
     enum Justify { Centre = 0, Left = 1, Right = 2 };
-    enum KeyStyle { DarkSquare = 0, KeypadCream = 1, LightSquare = 2, ColourSquare = 3,
-                    DarkRound = 4 };   // DarkRound: a glossy dark cap with round ends (the DP Pro)
+    enum KeyStyle { DarkSquare = 0, KeypadCream = 1, LightSquare = 2, ColourSquare = 3, Printed = 4,
+                    DarkRound = 5 };   // DarkRound: a glossy dark cap with round ends (the DP Pro)
     enum EncoderStyle { EncoderPush = 1,     // it can be pushed
                         EncoderDimple = 2 };  // a smooth dome with a finger dimple, no pointer (the DP Pro's Value knob)
     enum LedStyle { LedRound = 0, LedBar = 1 };
