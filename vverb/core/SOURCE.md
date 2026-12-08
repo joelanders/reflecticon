@@ -10,7 +10,7 @@ built from the firmware's contents stay there.
 | `arm7/arm7_core.c/.h` | `model/arm7/` | the core's state and i-cycle count readable, for skipping (below) |
 | `arm7/vv_system.cpp/.hpp` | `model/arm7/` | fixed-size UART queues (nothing allocates while running); the LCD's two KS0108-style controllers and the LED word on the panel chain, new; skipping pure loops, new |
 | `arm7/vendor/skyemu/` | `model/arm7/vendor/skyemu/` | none: SkyEmu's `arm7.h` and `sb_types.h` (MIT), with its `LICENSE` (as `LICENSE-skyemu`), `README.md` (source, commit) and `SHA256SUMS` |
-| `sharc/sharc*.cpp/.hpp` | `model/sharc/` | fixed audio and SPI buffers; no snapshot or poke loaders; the translator can be switched off while running and falls back to the interpreter without executable memory; decoding allocates nothing once running; A6 below; `sharc_port.hpp` (new): portable fallbacks for MSVC |
+| `sharc/sharc*.cpp/.hpp` | `model/sharc/` | fixed audio and SPI buffers; no snapshot or poke loaders; the translator can be switched off while running and falls back to the interpreter without executable memory; decoding allocates nothing once running; A6 and A7 below; `sharc_port.hpp` (new): portable fallbacks for MSVC |
 | `sharc/vendor/` | `model/sharc/third_party/` | none: AsmJit 1.21.0 (zlib licence), core and AArch64 only (its `README.md`) |
 | `../tests/float_check.cpp` | `model/sharc/test/` | none; in `ctest`, and run by the Windows CI job under MSVC |
 | `vverb_unit.cpp/.hpp` | `model/arm7/test/unit_sharc.cpp` | the coupled unit of the research project's stage-4 check, without its audit code; the front panel, new |
@@ -145,6 +145,14 @@ Tags: [S] from the firmware's code, [D] datasheet, [E] measured, [I] inferred, [
   (base + offset) AND 0x040FFFFF; once a line has gone round, 0x03FFFFF0 gives 0x000FFFF0, outside
   the SDRAM [S, E]. The model keeps the SDRAM's 20 address bits (0x040FFFF0, the line's last word).
   The research models stopped there.
+- A7 the chorus (memories 77, 80, 182) reads each voice from a 4096-word delay line in internal
+  memory, through a circular DAG register. Within a few dozen steps of its LFO's peak, the position's
+  fixed-point add wraps negative, a logical shift turns that into an offset near 0x20000 words, and
+  the DAG wraps once only, so the read lands at about 0x6D000-0x72000 [S, E]. The ADSP-21161 manual
+  documents only 0x40000-0x43FFF and 0x50000-0x53FFF of the normal-word space, not what a read
+  between or past them returns [?]. Reads from 0x44000-0x4FFFF and 0x54000-0x7FFFF give 0 here
+  (one voice loses one sample's value), so the DSP keeps running; until 2026-12-08 it stopped
+  there and the machine went silent (`check_machine` 2d: memory 77 got there 68 s after it was chosen).
 - Inputs keep their top 24 bits (the unit's converters are 24-bit). Firmware RAM read: `c02004d8`
   rate, `c020079c/7a0/7a4` MIDI channels, `c0200680/684` current memories, `c020081c` routing,
   `c0200814/818` each engine's algorithm, `c0213d3c` their setting values (30 per engine), and each algorithm's table of
