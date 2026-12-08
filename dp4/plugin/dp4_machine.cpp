@@ -27,13 +27,13 @@ enum P {
     BypassA, BypassB, BypassC, BypassD,
     ModeA, ModeB, ModeC, ModeD,         // what a bypass does: the configuration's (b)ypass (k)ill field per unit
     Slot0,                              // unit u's slot k (field k + 1) is Slot0 + u * kSlots + k
-    NumParams = Slot0 + 4 * kSlots
+    AnalogOn = Slot0 + 4 * kSlots,      // the analog model switch (core/analog_stage.hpp)
+    NumParams
 };
 constexpr int slot_param(int u, int k) { return Slot0 + u * kSlots + k; }
 
-// The analog model around the converters (core/analog_stage.hpp, from the DP/4+ analog board): off
-// until the user decides; the converters alone run instead.
-constexpr bool kAnalog = false;
+// The analog model around the converters (core/analog_stage.hpp, from the DP/4+ analog board) always runs; the
+// "Analog model" switch picks it or the converters alone (the default), at the same latency.
 
 // The front-panel INPUT and OUTPUT pots (DP/4+ keypad-display board 401024101 Rev D, sheet 3): a 50k pot in
 // an inverting stage, the wiper splitting it into Ra, in series with the stage's input resistor, and Rb, in
@@ -99,10 +99,9 @@ bool preset_kind(int arrangement, int u, dp4::PresetKind* k) {
 class Dp4Machine final : public kit::Machine {
 public:
     bool boot(const kit::RomSet& roms, const std::string& state, std::string* err) {
-        if (kAnalog) {
-            analog_ = std::make_unique<dp4::AnalogModel>();
-            engine_.set_analog(analog_.get());
-        }
+        analog_ = std::make_unique<dp4::AnalogModel>();
+        analog_->set_on(analog_on_);
+        engine_.set_analog(analog_.get());
         os_ = roms.bytes(0);
         data_ = roms.bytes(1);
         if (!engine_.boot(os_, data_, state)) {
@@ -178,6 +177,8 @@ public:
             gi[k] = level_gain(in_db_[k]), go[k] = level_gain(out_db_[k]);
         }
         engine_.set_gains(gi, go);
+        analog_on_ = v[AnalogOn] > 0.5f;
+        if (analog_) analog_->set_on(analog_on_);
         take_edits(v, reload);
         // before audio starts, load it here so the first block hears it (a session load, an offline
         // render); once audio runs, the audio thread's driver loads it
@@ -241,6 +242,7 @@ public:
         // feeds them; outputs 1/2 and 3/4 where the host hears that pair, 3/4 never in a 4U configuration
         // (arrangements 0 and 5), where the board mutes them
         o.param[Outputs] = " ";
+        o.param[AnalogOn] = " ";
         if (select_ == 2) o.param[Inputs34] = " ";
         const bool in34_heard = select_ == 2 && in34_;
         const bool out12_heard = outs_ != int(dp4::Outs::Out34);
@@ -688,6 +690,7 @@ private:
     static constexpr int kNone = std::numeric_limits<int>::min();
     dp4::Engine engine_;
     std::unique_ptr<dp4::AnalogModel> analog_;
+    bool analog_on_ = false;                  // the host's Analog model switch
     std::vector<uint8_t> os_, data_;
     std::atomic<int> owner_{0};   // 0 free, 1 control (loading before audio), 2 audio
     std::atomic<bool> audio_started_{false};
@@ -790,11 +793,12 @@ kit::Info make_info() {
             std::snprintf(name, sizeof name, "Unit %c parameter %d", kUnit[u], k + 1);
             i.params.push_back({id, name, K::Float, 0, 1, 0, {}, ""});
         }
+    i.params.push_back({"analog", "Analog model", K::Bool, 0, 1, 0, {}, ""});
     // one box as wide as two over every page: the configuration, then "Inputs" (what feeds inputs 3/4, the four
     // input pots) and "Outputs" (which outputs the host hears, the four output pots), so the box's halves split
     // between the two (rows of channels nobody hears are hidden, readouts())
     kit::group(i.params, "Configuration",
-               {{"config", "Configuration"}, {"inputs34", "Inputs 3/4"}, {"input1", "Input 1"}, {"input2", "Input 2"},
+               {{"config", "Configuration"}, {"analog", "Analog model"}, {"inputs34", "Inputs 3/4"}, {"input1", "Input 1"}, {"input2", "Input 2"},
                 {"input3", "Input 3"}, {"input4", "Input 4"}, {"outputs", "Host hears"}, {"output1", "Output 1"},
                 {"output2", "Output 2"}, {"output3", "Output 3"}, {"output4", "Output 4"}});
     for (auto& p : i.params)
@@ -859,6 +863,14 @@ kit::Info make_info() {
          "nothing is plugged into Output 3 (the DP/4+ manual's jack section; on the DP/4+ board each pair joins "
          "outputs 1/2 at unity). In configurations of one 4U unit, outputs 1/2 carry the whole unit and 3/4 are "
          "muted, as on the DP/4+ board, so 1/2 and 3/4 then hears outputs 1/2."},
+        {"analog",
+         "Off (the default): the converters alone, 16 bits each way, band-limited by the plugin's rate converter. On: "
+         "the DP/4+ analog board around them as well, modelled from its schematic: the input stage's treble boost "
+         "(pre-emphasis) before the A/D converter, so loud treble clips sooner, as on the unit, and the matching cut "
+         "after; the reconstruction filter's shape, rising to about 2 dB up at 16 kHz, then falling off faster; the "
+         "coupling capacitors. Midband "
+         "level is the same either way, and so is the latency the host is told. Assumed for the classic DP/4, which "
+         "has no published schematic; one filter module on the board (M1) is taken as flat."},
     });
     for (auto& p : i.params) {
         // input1-4 / output1-4 only: "inputs34" and "outputs" end in letters

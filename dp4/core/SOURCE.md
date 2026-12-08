@@ -9,7 +9,7 @@ Copied on 2026-12-01 from the private Ensoniq project (`~/code/00-next-verilog-s
 | `core/pagereader.h` | `emu/pagereader.h` (2026-12-03, round 11: `meter()`) | the include path only. A unit's edit pages as the OS draws them, run on a side 6303 over a copy of the RAM; checked there against the real OS on every settable field of the 50 ROM 1U presets and six 2U/4U presets, and on the configuration's own fields of seven configurations (`check.py pages`). `meter()` (GainChange, below) checked against the OS's own LCD at eight input levels |
 | `core/catalog.h` | `emu/catalog.h` (2026-12-02, round 10) | none. Every algorithm's fields named from the OS's tables at boot, their lists, where the modulation pages start, and what a load will put in the units; checked there against the real OS's loads (`check.py pages`: 4033 fields, 131 lists, 55 algorithms with modulation pages) |
 | `core/analog.h`, `core/analog.cpp`, `core/analog_data.h` | the same in `emu/` | none. `analog_data.h` is generated there by `tools/gen_analog.py` from the DP/4+ analog board schematic (401025101 Rev D): filter taps and coupling poles, no ROM bytes |
-| `core/analog_stage.hpp` | — | new: the analog model as an `ensoniq::AnalogStage` (`../../ensoniq/analog.hpp`) |
+| `core/analog_stage.hpp` | — | new: the analog model as an `ensoniq::AnalogStage` (`../../ensoniq/analog.hpp`), with the plugin's on/off switch: off, the converters alone, delayed to the model's latency; a 10 ms crossfade between the two |
 | `core/engine.hpp` | — | new: the machine as a streaming effect (the driver that loads configurations and presets by MIDI program change, the four inputs and outputs on the host's pair, hardware-panel keys and adopt, the battery RAM, the rate bridge) |
 | `plugin/` | — | new: the kit adapter (parameters, readouts, the ROM table, the front panel) |
 
@@ -217,7 +217,9 @@ probe `r11/midi/pcmap.cpp`):
   `state()` round trip keeps 5 (struct, trailer, nothing loaded).
 
 **The latency the host is told (`Engine::latency`)** is the rate bridge, plus the dry path through the ESPs (1.5
-machine samples), plus the analog model when it is on. The dry path was measured on the emulated board with config
+machine samples), plus the analog model's 65.14 machine samples, whether the plugin's "Analog model" switch
+is on or off: the model runs all the time, and off, the converters alone run through delays as long (65 machine
+samples, `core/analog_stage.hpp`), so switching changes neither the timing nor what the host is told. The dry path was measured on the emulated board with config
 43 and 1U 99 "No Effect" on every unit. Input 2 reaches output 2 one sample later: unit B, SER0 in, its program,
 SER1 out to the DAC. Input 1 reaches output 1 two samples later: unit A's output goes to the DAC through B, over
 the A SER3 -> B SER2 link, which `core/dp4.h` models a sample late after the DP/4+ digital sheets 5-8. The figure

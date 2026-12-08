@@ -7,7 +7,8 @@
 //   6. the hardware panel: > and SELECT load the next configuration and it is adopted; a unit's preset and its
 //      bypass from the panel adopted, kept by a state() save and restore in a fresh instance (the unit runs it);
 //      the same for unit C of configuration 43 with the knob up, the host moving it after; the battery RAM across a reboot; the Signal/Peak LEDs' brightness at six input levels;
-//   7. the analog model's hook (off in the plugin): it runs, allocates nothing and adds its latency;
+//   7. the analog model switch: the latency told the same off and on; off the converters alone, delayed by the
+//      model's latency; on, the midband level the same; switched while running, back to the off output exactly;
 //   8. the preset menu, the units' parameter slots (named and read per preset as the catalog and the OS's pages
 //      say, renamed at once on a program change, a change heard, adopted after a load, GainChange a meter row with
 //      the OS's text),
@@ -619,26 +620,34 @@ int main(int argc, char** argv) {
         }
     }
 
-    std::printf("7. the analog model's hook (off in the plugin)\n");
+    std::printf("7. the analog model switch\n");
     if (want(7)) {
-        auto run = [&](bool with, long* lat, long* allocs) {
+        // the dry setting (config 43, 1U 99 "No Effect" on every unit). mode 0: no stage (the converters alone,
+        // not delayed), 1: the stage switched off, 2: on. flip: on from 0.25 s to 0.5 s, off again after.
+        const int kLen = 48000;
+        std::vector<float> imp(size_t(kLen), 0.0f), noise(size_t(kLen), 0.0f);
+        imp[2000] = 0.25f;
+        uint32_t x = 7;
+        for (auto& v : noise) x = x * 1664525u + 1013904223u, v = 0.1f * (float(x >> 8) / 8388608.0f - 1.0f);
+        auto run = [&](int mode, bool flip, const std::vector<float>& in, long* lat, long* allocs) {
             dp4::Engine e;
             dp4::AnalogModel a;
-            if (with) e.set_analog(&a);
+            a.set_on(mode == 2);
+            if (mode > 0) e.set_analog(&a);
             e.boot(roms.bytes(0), roms.bytes(1), "");
             e.prepare(48000, 512);
             dp4::Target tg;
             tg.config = 43;
+            for (int u = 0; u < 4; u++) tg.preset[u] = 99;
             e.set_target(tg);
             e.run_until_idle();
             *lat = e.latency();
-            Run o{std::vector<float>(48000), std::vector<float>(48000)};
-            std::vector<float> in(48000, 0.0f);
-            in[100] = 0.5f;
+            Run o{std::vector<float>(size_t(kLen)), std::vector<float>(size_t(kLen))};
             const long before = allocations.load();
             counting = true;
-            for (int k = 0; k < 48000; k += 512) {
-                const int n = std::min(512, 48000 - k);
+            for (int k = 0; k < kLen; k += 512) {
+                if (flip) a.set_on(k >= 12000 && k < 24000);
+                const int n = std::min(512, kLen - k);
                 const float* ins[2] = {in.data() + k, in.data() + k};
                 e.process(ins, o.l.data() + k, o.r.data() + k, n);
             }
@@ -646,18 +655,80 @@ int main(int argc, char** argv) {
             *allocs = allocations.load() - before;
             return o;
         };
-        long lat0 = 0, lat1 = 0, al0 = 0, al1 = 0;
-        Run plain = run(false, &lat0, &al0), model = run(true, &lat1, &al1);
-        bool finite = true, differs = false;
-        for (size_t i = 0; i < plain.l.size(); i++) {
-            finite = finite && std::isfinite(model.l[i]) && std::isfinite(model.r[i]);
-            differs = differs || model.l[i] != plain.l[i];
-        }
-        check(finite && differs && al0 == 0 && al1 == 0, "with the model: finite, not the plain converters, no allocation (" +
-                                                             std::to_string(al0) + ", " + std::to_string(al1) + ")");
+        long lat0 = 0, lat1 = 0, lat2 = 0, lat3 = 0, al0 = 0, al1 = 0, al2 = 0, al3 = 0, al4 = 0, latn = 0;
+        const Run plain = run(0, false, imp, &lat0, &al0), off = run(1, false, imp, &lat1, &al1), on = run(2, false, imp, &lat2, &al2);
+        const Run off_n = run(1, false, noise, &latn, &al3), flip_n = run(1, true, noise, &lat3, &al4);
+        auto at_peak = [](const std::vector<float>& v) {
+            size_t m = 0;
+            for (size_t i = 0; i < v.size(); i++)
+                if (std::fabs(v[i]) > std::fabs(v[m])) m = i;
+            return long(m);
+        };
+        auto energy = [](const std::vector<float>& v) {
+            double e = 0;
+            for (float y : v) e += double(y) * double(y);
+            return e;
+        };
+        // the impulse response's level at f, from the output's 8192 samples after the impulse
+        auto level_db = [](const std::vector<float>& v, double f) {
+            double re = 0, im = 0;
+            for (int i = 0; i < 8192; i++) {
+                const double w = 2.0 * M_PI * f * double(i) / 48000.0;
+                re += double(v[size_t(2000 + i)]) * std::cos(w), im -= double(v[size_t(2000 + i)]) * std::sin(w);
+            }
+            return 10.0 * std::log10(re * re + im * im + 1e-30);
+        };
         const long want = std::lround(65.14 * 48000.0 / dp4::kFs);
-        check(lat1 - lat0 == want, "latency " + std::to_string(lat0) + " -> " + std::to_string(lat1) + " host samples (+" +
-                                       std::to_string(want) + ": 65.14 machine samples)");
+        check(lat1 == lat2 && lat2 - lat0 == want,
+              "the latency told, off and on: " + std::to_string(lat1) + " and " + std::to_string(lat2) + " host samples (" +
+                  std::to_string(lat0) + " with no model, +" + std::to_string(want) + ": the model's 65.14 machine samples)");
+        const long p0 = at_peak(plain.l), p1 = at_peak(off.l), p2 = at_peak(on.l);
+        const double shift = 65.0 * 48000.0 / dp4::kFs, de = 10.0 * std::log10(energy(off.l) / energy(plain.l));
+        check(std::fabs(double(p1 - p0) - shift) <= 1.0 && std::fabs(de) < 0.1,
+              "off: the converters alone, delayed: the impulse peaks " + std::to_string(p1 - p0) + " host samples later than with no "
+              "model (65 machine samples = " + std::to_string(shift).substr(0, 5) + "), energy " + std::to_string(de).substr(0, 6) + " dB");
+        check(std::labs(p2 - p1) <= 2, "on: the impulse peaks within 2 samples of off (" + std::to_string(p2 - p1) + ")");
+        std::string resp;
+        double d1k = 0;
+        for (double f : {100.0, 1000.0, 5000.0, 10000.0, 14000.0, 16000.0, 17000.0}) {
+            const double d = level_db(on.l, f) - level_db(off.l, f);
+            if (f == 1000.0) d1k = d;
+            char b[48];
+            std::snprintf(b, sizeof b, "%s%g kHz %+.2f", resp.empty() ? "" : ", ", f / 1000.0, d);
+            resp += b;
+        }
+        bool differs = false, finite = true;
+        for (size_t i = 0; i < on.l.size(); i++) differs = differs || on.l[i] != off.l[i], finite = finite && std::isfinite(on.l[i]);
+        check(finite && differs && std::fabs(d1k) < 0.5, "on against off, dB: " + resp + " (midband the same, within 0.5 dB)");
+        float after = 0;
+        for (size_t i = 28800; i < size_t(kLen); i++) after = std::max(after, std::fabs(flip_n.l[i] - off_n.l[i]));
+        check(after == 0.0f && lat3 == latn,
+              "switched on at 0.25 s and off at 0.5 s while running: from 0.6 s the output is the off run's, sample for "
+              "sample (largest difference " + std::to_string(after) + ")");
+        check(al0 + al1 + al2 + al3 + al4 == 0, "no allocation on the audio thread, off, on or switching (" +
+                                                    std::to_string(al0 + al1 + al2 + al3 + al4) + ")");
+        // through the plugin: the switch's row is shown, and the host's latency does not move with it
+        long hl[2] = {0, 0};
+        std::string row[2];
+        for (int on_ = 0; on_ < 2; on_++) {
+            kit_test::Params pp(t.info);
+            pp.v[size_t(param("analog"))].store(float(on_));
+            auto h = std::make_unique<kit::Host>(t, pp.ptrs());
+            std::string err;
+            h->prepare(48000, 512);
+            h->install(t.boot(roms, "", &err));
+            std::vector<float> z(512, 0.0f), ol(512), orr(512);
+            for (int k = 0; k < 40; k++) {
+                const float* ins[2] = {z.data(), z.data()};
+                h->process(ins, ol.data(), orr.data(), 512);
+            }
+            h->refresh_readouts();
+            hl[on_] = h->latency();
+            row[on_] = h->readouts().param[size_t(param("analog"))];
+        }
+        check(hl[0] == hl[1] && hl[0] > 0 && row[0] == " " && row[1] == " ",
+              "the plugin's Analog model switch: shown, and the latency the host is told " + std::to_string(hl[0]) + " off, " +
+                  std::to_string(hl[1]) + " on");
     }
 
     std::printf("8. the preset menu, the units' parameters, bypass and levels\n");
