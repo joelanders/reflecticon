@@ -406,7 +406,7 @@ kit::Info make_info() {
                      "FUNCTION SELECT in) or DELAY, RANDOM, FLANGE, REVERSE (FUNCTION SELECT out)."},
         {"algorithm", "ALGORITHM SELECT: 1 crossfades two read heads (no glitches, some colouring), 2 splices like the H910 "
                       "(glitches as the ratio leaves 1). RANDOM and FLANGE want 2."},
-        {"manual", "MANUAL: the pitch ratio (NORM, EXTEND, REVERSE: 0.25 to 2; \xc2\xb5PC: 1 to about 1.07 or 0.93), or the "
+        {"manual", "MANUAL: the pitch ratio (NORM, EXTEND, REVERSE: 0.25 to 2; \xc2\xb5PC: 1 to about 1.07 or 0.93, the bottom tenth stays at 1), or the "
                    "rate of RANDOM and FLANGE. The readout is the PITCH RATIO display."},
         {"controlMode", "CONTROL MODE: MANUAL, KEYBOARD (no keyboard connected: unison in the pitch functions) or CV+MAN "
                         "(CV IN added to MANUAL)."},
@@ -440,8 +440,17 @@ kit::Info make_info() {
 
 // MANUAL knob (0..10) for a NORM ratio, by the VCO law (core/unit.hpp: ratio = 0.25 + 1.75 * knob)
 float knob_for(double ratio) { return float(10.0 * (ratio - 0.25) / 1.75); }
-// MANUAL knob for a uPC ratio, by the linear f_q law (20 Hz .. 6 kHz)
-float upc_knob_for(double ratio) { return float(10.0 * (std::fabs(ratio - 1.0) * h949::kFsys - 20.0) / 5980.0); }
+// MANUAL knob for a uPC ratio, by the f_q law (core/unit.hpp Unit::f_q), found by bisection: f_q rises with MANUAL.
+float upc_knob_for(double ratio) {
+    h949::Settings s;
+    s.function = ratio < 1 ? h949::UPC_FLAT : h949::UPC_SHARP;
+    double lo = 0, hi = 1;
+    for (int i = 0; i < 60; ++i) {
+        s.manual = 0.5 * (lo + hi);
+        (std::fabs(h949::Unit::steady_ratio(s) - 1.0) < std::fabs(ratio - 1.0) ? lo : hi) = s.manual;
+    }
+    return float(10.0 * 0.5 * (lo + hi));
+}
 
 }  // namespace
 

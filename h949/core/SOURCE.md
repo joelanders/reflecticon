@@ -29,6 +29,9 @@ exactly on a sample boundary is counted in the next sample: the outputs are the 
 - the FIFO between the read clock and the CPU (two 40105s in series, 32 deep);
 - the VCO law (10.25 kHz at +1 V to 82 kHz at +10 V, linear), the single-sideband clock's range ("approx." 20 to
   600 Hz, 20 to 6000 Hz in µPC, T11), RANDOM's 17-stage shift register and FLANGE's comparator divider (REV D);
+- the MANUAL pot is linear (HP941 sheet 2 "10k LIN", T7); the PWM that sets the single-sideband clock (HA931
+  sheets 4-5: TRANG at FSYS / 2, 100k into 220 pF, IC22's 15k / 10k, the comparator); the knob law is computed
+  from these values;
 - every resistor and capacitor of the filters, compander networks and feedback EQ that the sheets print;
 - the front panel's controls, their functions and restrictions (owner's manual, in the same PDF).
 
@@ -41,6 +44,12 @@ exactly on a sample boundary is counted in the next sample: the outputs are the 
   (not checked against a data sheet). Without it the model locked READ low after such a change and MAIN went
   silent for good;
 - op-amp swing 13.5 V on +-15 V;
+- the single-sideband knob law (µPC, FLANGE, RANDOM): f_q is linear in the PWM's duty between T11's end points.
+  The duty comes from the drawn triangle, with IC22's undotted junction read as a crossing. A switch-level
+  simulation of the drawn oscillator agrees within 2 %. The PWM is taken to see the VCO's +1..+10 V, so the
+  bottom tenth of MANUAL holds f_q at 20 Hz and the top 5 % at its maximum; µPC reaches 1.010 at about 2 on the
+  dial. The owner's manual says µPC is finer near 1:1 (p 6). The drawing does not do that, and the model follows
+  the drawing;
 - the alignment's calibration targets: the top green LED 6 dB below clipping, the alignment's 20 V p-p across
   the balanced output, "output decays gradually" read as a loop gain of 0.9 at 1 kHz with both EQ fully cut;
 - the INPUT LEVEL and EQ pots' taper (marked LOG; the common 10 % A taper);
