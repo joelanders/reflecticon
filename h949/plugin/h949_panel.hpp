@@ -1,5 +1,5 @@
 // The H949's front panel (HP941), drawn from the photograph on the owner's manual's cover (service manual
-// PDF p53) and laid out in millimetres on a 19" 2U face. Every control is the unit's own: knobs bound to
+// PDF p53) and laid out in millimetres on a 19" 2U face. No maker's name or logo is drawn. Every control is the unit's own: knobs bound to
 // host parameters, the push buttons as keys whose locked-in state the machine reports (PanelState::locked),
 // the PITCH RATIO display, the INPUT LEVEL LEDs, the function LEDs and the CONTROL MODE LEDs.
 #pragma once
@@ -86,7 +86,9 @@ inline kit::PanelLayout h949_layout() {
         e.kind = E::Hole, e.x = x - 5.0f, e.y = y - 1.9f, e.w = 10.0f, e.h = 3.8f, e.style = 0;
         L.elements.push_back(e);
     }
-    text(238.7f, 7.3f, "E   V   E   N   T   I   D   E          H   A   R   M   O   N   I   Z   E   R", 2.4f);
+    // The maker's name before HARMONIZER is left off, as on every kit panel; HARMONIZER stays where the
+    // unit prints it (centred at 261.3 mm, measured off the drawing with the name).
+    text(261.3f, 7.3f, "H   A   R   M   O   N   I   Z   E   R", 2.4f);
     text(414.0f, 8.3f, "MODEL H949", 1.8f);
 
     // INPUT LEVEL: the five LEDs, the knob, REPEAT
