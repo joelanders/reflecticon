@@ -24,6 +24,21 @@ constexpr double kVfs = 5.07;               // ADC full scale, volts at the S/H 
 constexpr double kVrail = 13.5;             // op-amp swing on +/-15 V: HYPOTHESIS (TL08x typical)
 
 enum Function { NORM, EXTEND, UPC_SHARP, UPC_FLAT, DELAY, RANDOM, FLANGE, REVERSE, NumFunctions };
+
+// The PWM that chops the SSB oscillator's resistors (HA931 sheets 4-5, drawn values; panel.pwm_duty): TRANG =
+// FSYS / 2, 0 / 12 V (10k pull-up) through 100k into 220 pF, IC22 AC gain 2.5 about the triangle's mean, against
+// the control voltage cv. The fraction of the time the switches are on.
+inline double pwm_duty(double cv) {
+    const double T = 2.0 / kFsys, H = T / 2, th = 110e3 * 220e-12, tl = 100e3 * 220e-12;
+    const double ah = std::exp(-H / th), al = std::exp(-H / tl);
+    const double vb = (12 - 12 * ah) / (1 - ah * al), va = vb * al;   // the triangle's steady-state extremes
+    const double mean = (12 * H - (12 - va) * th * (1 - ah) + vb * tl * (1 - al)) / T;
+    const double c = mean + (cv - mean) / 2.5;
+    if (c <= va) return 0.0;
+    if (c >= vb) return 1.0;
+    const double t_up = th * std::log((12 - va) / (12 - c)), t_down = tl * std::log(vb / c);
+    return (t_up + H - t_down) / T;
+}
 enum ControlMode { MANUAL, KEYBOARD, CV_MAN };
 inline bool is_ssb(int f) { return f == UPC_SHARP || f == UPC_FLAT || f == RANDOM || f == FLANGE; }
 
@@ -217,11 +232,13 @@ public:
         const double v = 1.0 + 0.9 * std::min(10.0, std::max(0.0, control_volts(s)));   // pot scaled to +1..+10 V
         return 0.25 * (1.0 + 7.0 * (v - 1.0) / 9.0);   // 10.25 kHz at +1 V .. 82 kHz at +10 V, linear
     }
+    // T11's "approx." end points, linear in the PWM duty (a switch-level simulation of the drawn oscillator
+    // agrees within 2 %). The duty takes the VCO's +1..+10 V: 0 for the bottom tenth of MANUAL, 1 for the top 5 %.
     static double f_q(const Settings& s) {
         const bool upc = s.function == UPC_SHARP || s.function == UPC_FLAT;
-        const double lo = 20.0, hi = upc ? 6000.0 : 600.0;   // T11 "approx." end points
-        const double duty = std::min(1.0, std::max(0.0, control_volts(s) / 10.0));
-        return lo + (hi - lo) * duty;
+        const double lo = 20.0, hi = upc ? 6000.0 : 600.0;
+        const double cv = 1.0 + 0.9 * std::min(10.0, std::max(0.0, control_volts(s)));   // the VCO's +1..+10 V
+        return lo + (hi - lo) * pwm_duty(cv);
     }
     // Whether the read clock moves on its own in this function (RANDOM and FLANGE sweep it).
     static bool ratio_moves(int function) { return function == RANDOM || function == FLANGE; }
