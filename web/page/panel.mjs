@@ -9,7 +9,10 @@
 // The caller passes the parameter table (for ranges).
 
 const NS = 'http://www.w3.org/2000/svg';
-const DIAL0 = -10, DIALSPAN = 288;   // degrees: 0 just left of 12 o'clock, 9 at about 10 o'clock
+// a knob's travel for its DialStyle, [start, span] in degrees clockwise from 12 o'clock, as the JUCE
+// editor's dialStart / dialSpan: DialTop (0) 0 just left of 12 o'clock, 9 at about 10 o'clock (the AMS
+// knobs); Dial300 (1) the usual pot, 7 to 5 o'clock
+const dialArc = (e) => (e.style === 1 ? [-150, 300] : [-10, 288]);
 const ALPHA14 = [
   0x0000, 0x0006, 0x0202, 0x12CE, 0x12ED, 0x0C24, 0x2359, 0x0400, 0x2400, 0x0900, 0x3FC0, 0x12C0, 0x0800, 0x00C0, 0x0000, 0x0C00,
   0x0C3F, 0x0006, 0x00DB, 0x008F, 0x00E6, 0x2069, 0x00FD, 0x0007, 0x00FF, 0x00EF, 0x1200, 0x0A00, 0x2400, 0x00C8, 0x0900, 0x1083,
@@ -251,11 +254,24 @@ export class Panel {
 
   pot(parent, e) {
     const cx = e.x + e.w / 2, cy = e.y + e.h / 2, r = e.w / 2, rg = this.range(e);
-    const n = e.text.length, cap = e.size || 2.2, R = r + 0.75 * cap + 0.8;   // size: numeral cap height
-    for (let i = 0; i < n; i++) {
-      const a = (DIAL0 + DIALSPAN * i / (n - 1)) * Math.PI / 180;
+    const [a0, span] = dialArc(e), cap = e.size || 2.2;   // size: numeral cap height
+    const legend = (deg, R, s) => {
+      const a = deg * Math.PI / 180;
       const t = el('text', { x: cx + Math.sin(a) * R, y: cy - Math.cos(a) * R, fill: hex(this.L.ink), 'text-anchor': 'middle', 'dominant-baseline': 'central', ...this.font(cap) }, parent);
-      t.textContent = e.text[i];
+      t.textContent = s;
+      return t;
+    };
+    const bar = e.text.indexOf('|');
+    if (bar >= 0) {   // "low|high": a label at each end of the travel, moved outward by 0.3 of (its width + 1 mm)
+      [e.text.slice(0, bar), e.text.slice(bar + 1)].forEach((s, i) => {
+        const t = legend(a0 + span * i, r + 0.6 * cap + 1, s);
+        t.setAttribute('dx', i ? 0.3 : -0.3);
+        t.style.transformBox = 'fill-box';   // so the percentage is of the text's own width
+        t.style.transform = `translateX(${i ? 30 : -30}%)`;
+      });
+    } else {   // one numeral per character, spread evenly over the travel
+      const n = e.text.length;
+      for (let i = 0; n >= 2 && i < n; i++) legend(a0 + span * i / (n - 1), r + 0.75 * cap + 0.8, e.text[i]);
     }
     const g = el('g', { class: 'knob' }, parent);
     el('circle', { cx, cy: cy + r * 0.1, r, fill: 'rgba(0,0,0,0.45)' }, g);
@@ -266,7 +282,7 @@ export class Panel {
     const show = () => {
       if (!rg) return;
       const f = (this.value(e) - rg.min) / (rg.max - rg.min || 1);
-      ptr.setAttribute('transform', `rotate(${DIAL0 + DIALSPAN * Math.min(1, Math.max(0, f))} ${cx} ${cy})`);
+      ptr.setAttribute('transform', `rotate(${a0 + span * Math.min(1, Math.max(0, f))} ${cx} ${cy})`);
     };
     g.addEventListener('pointerdown', (ev) => {
       if (!rg) return;
