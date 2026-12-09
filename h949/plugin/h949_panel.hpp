@@ -436,11 +436,11 @@ inline kit::PanelLayout h949_layout() {
     const char* const fl[4] = {"MAIN", "DLY ONLY", "LOW", "HIGH"};
     const char* const fp[4] = {"fbMain", "fbDelayOnly", "eqLow", "eqHigh"};
     for (int k = 0; k < 4; k++) {
-        const float cx = fx[k], cy = 39.7f;
+        const float cx = fx[k], cy = 39.2f;
         text(cx, 27.2f, fl[k], 1.9f);
-        pot(fp[k], cx, cy, 12.5f);
+        pot(fp[k], cx, cy, 13.5f);
         for (float a : {-2.566f, 2.566f})   // ticks at the ends of the travel
-            line({{cx + std::sin(a) * 6.5f, cy - std::cos(a) * 6.5f}, {cx + std::sin(a) * 9.6f, cy - std::cos(a) * 9.6f}}, 0.45f);
+            line({{cx + std::sin(a) * 7.0f, cy - std::cos(a) * 7.0f}, {cx + std::sin(a) * 9.9f, cy - std::cos(a) * 9.9f}}, 0.45f);
         text(cx - 4.6f, 49.3f, k < 2 ? "OFF" : "CUT", 1.8f, E::Right);
         text(cx + 5.2f, 49.3f, k < 2 ? "MAX" : "BOOST", 1.8f, E::Left);
     }
