@@ -13,7 +13,8 @@ plugins read the user's files at run time and remember only their paths.
 ```
 shared/
   core/    JUCE-free: Machine interface, Host (thread hand-offs), rate bridge + resampler,
-           mailbox, ROM recognition (SHA-256 / file name)
+           mailbox, seqlock (panel and battery RAM out of the audio thread), ROM recognition
+           (SHA-256 / file name)
   juce/    kit::Processor and kit::Editor (generic, built from the machine's parameter table),
            kit.cmake (add_machine_plugin), ad-hoc signing, the editor-shot tool
   tests/   host_checks.hpp: checks every machine must pass (run_standard_checks)
@@ -119,6 +120,10 @@ Optional parts of `kit::Machine`, each with what goes wrong if it is left out:
 - A panel may read `std::chrono::steady_clock` (meter fall, key holds). In the browser the worklet
   supplies that clock from audio time (`web/page/worklet.mjs`).
 
+What the audio thread publishes for other threads (the panel, a copy of the battery RAM) goes through
+`kit::Seqlock` (`core/seqlock.hpp`): a seqlock over a plain struct copied with `memcpy` is a data race
+even though its torn copies are thrown away, and ThreadSanitizer reports it.
+
 Outside its folder a new machine is named only in two documents: the root `README.md` (the machine
 list and both folder lines) and the status table below.
 
@@ -142,8 +147,8 @@ layout follows its program gives its sweeps at the top of `tests/check_machine.c
 
 `.github/workflows/checks.yml` runs what needs no ROMs: every machine's check tool compiles, the
 kit's own check runs on its test machine (`shared/tests/stub`, a feedback delay with a 16-byte table
-the test writes itself), every web module builds, and the test machine runs in Node set up as the
-page's AudioWorklet is. The same, locally:
+the test writes itself), also built with the sanitizers (below), every web module builds, and the
+test machine runs in Node set up as the page's AudioWorklet is. The same, locally:
 
 ```
 cmake -S . -B build-checks -G Ninja -DKIT_CHECKS_ONLY=ON   # no JUCE
@@ -154,6 +159,24 @@ node web/tests/node_check.mjs stub /tmp/stubrom
 
 A machine's own check tool still needs that machine's ROMs, so it runs only on your computer: run
 it before opening a pull request that touches the machine or the kit.
+
+## Sanitizers
+
+`-DKIT_SANITIZE=address,undefined` or `-DKIT_SANITIZE=thread` builds every target with clang's
+sanitizers: reads and writes out of bounds, use after free and undefined behaviour (signed overflow,
+shifts past the width), or data races between the audio thread, the Host's worker and the thread
+driving it. The kit's allocation check sees only `operator new`; these see what it cannot. One
+command builds both and runs the kit's check and every machine's check tool under them:
+
+```
+sh shared/tests/sanitize.sh                  # or: --only tsan, --jobs 2, dp4 sg323
+```
+
+A machine's ROMs are read from `<ID>_ROMPATH` (`DP4_ROMPATH`, as the plugin reads it), else from
+`roms/` in its settings folder (`~/Library/Application Support/ReflecticonDP4/roms` on macOS); a
+machine with neither is skipped and named. Each tool's output is in `build/sanitize-*/logs/`. A run
+fails if the tool fails or its log holds a sanitizer report. Run it with the machine's own check
+before a pull request that touches a machine's core or the kit's threads.
 
 ## In the browser
 
