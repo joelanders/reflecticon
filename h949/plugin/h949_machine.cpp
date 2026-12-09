@@ -408,8 +408,8 @@ kit::Info make_info() {
                       "(glitches as the ratio leaves 1). RANDOM and FLANGE want 2."},
         {"manual", "MANUAL: the pitch ratio (NORM, EXTEND, REVERSE: 0.25 to 2; \xc2\xb5PC: 1 to about 1.07 or 0.93, the bottom tenth stays at 1), or the "
                    "rate of RANDOM and FLANGE. The readout is the PITCH RATIO display."},
-        {"controlMode", "CONTROL MODE: MANUAL, KEYBOARD (no keyboard connected: unison in the pitch functions) or CV+MAN "
-                        "(CV IN added to MANUAL)."},
+        {"controlMode", "CONTROL MODE: MANUAL, KEYBOARD (no keyboard connected: the ratio holds at 1.000, which freezes "
+                        "FLANGE and RANDOM where they are) or CV+MAN (CV IN added to MANUAL)."},
         {"cvIn", "The rear panel's control voltage, 0 to 10 V, added to MANUAL in CV+MAN."},
         {"repeat", "REPEAT: the memory stops recording and repeats what it holds; the LEVEL LEDs read reversed."},
         {"fbMain", "FEEDBACK LEVEL MAIN: the MAIN output back to the input, OFF to MAX (about unity loop gain)."},

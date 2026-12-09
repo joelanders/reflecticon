@@ -245,6 +245,7 @@ public:
     // The read clock's ratio in a function that holds it steady (all but RANDOM and FLANGE), as update_ratio
     // sets it: what the PITCH RATIO display shows before any audio has run.
     static double steady_ratio(const Settings& s) {
+        if (s.control == KEYBOARD) return 1.0;   // no keyboard signal: FSYS in every function (see update_ratio)
         if (!is_ssb(s.function)) return vco_ratio(s);
         return 1.0 + (s.function == UPC_FLAT ? -f_q(s) : f_q(s)) / kFsys;
     }
@@ -313,8 +314,11 @@ private:
     }
     double vco_ratio() const { return vco_ratio(s_); }
     double f_q() const { return f_q(s_); }
+    // KEYBOARD with no keyboard signal: IC31 picks FSYS after the VCO / SSB choice (HA931 sheet 3), so the ratio
+    // is 1 and FLANGE, RANDOM and uPC freeze too (T7, owner's manual p 4).
     void update_ratio() {
-        if (source_ == 0) cpu_.set_ratio(vco_ratio());
+        if (s_.control == KEYBOARD) cpu_.set_ratio(1.0);
+        else if (source_ == 0) cpu_.set_ratio(vco_ratio());
         else {
             const double fq = f_q();
             cpu_.set_ratio(1.0 + (dir_ ? fq : -fq) / kFsys);
