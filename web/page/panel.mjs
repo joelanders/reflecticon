@@ -1,7 +1,8 @@
 // The hardware panel on the page: an SVG drawn from the machine's kit::PanelLayout (millimetres;
 // kw_panel_layout) and lit from its PanelState (kw_panel), the same data the JUCE editor draws.
 // Keys are momentary (pointer down/up; shift-click latches one for chords; computer keys from the
-// layout's hotkeys), knobs drag up/down, faders drag along their slot, switches click. Callbacks:
+// layout's hotkeys), knobs drag up/down, faders drag along their slot, switches click, encoders turn
+// (drag or scroll; each detent is a key press) and push (click). Callbacks:
 //   key(id, down)          a panel key
 //   param(paramId, value)  a knob or switch bound to a parameter (plain value)
 //   input(id, value)       a knob or switch that is a panel input
@@ -23,6 +24,21 @@ const SEG14 = [[1.3, 1, 8.7, 1], [9, 1.4, 9, 6.6], [9, 7.4, 9, 12.6], [1.3, 13, 
   [5, 7.5, 5, 12.5], [5.5, 7.7, 8.4, 12.2]];
 
 const hex = (argb, fb) => '#' + ((argb || fb) & 0xffffff).toString(16).padStart(6, '0');
+// JUCE's Colour::brighter / darker / getPerceivedBrightness on an ARGB number, for parts the editor shades that way
+const rgb = (argb) => [(argb >> 16) & 255, (argb >> 8) & 255, argb & 255];
+const hex3 = (c) => '#' + c.map((v) => Math.trunc(v).toString(16).padStart(2, '0')).join('');
+const brighter = (argb, k) => hex3(rgb(argb).map((v) => 255 - (255 - v) / (1 + k)));
+const darker = (argb, k) => hex3(rgb(argb).map((v) => v / (1 + k)));
+const perceived = (argb) => Math.hypot(...rgb(argb).map((v, i) => v / 255 * Math.sqrt([0.241, 0.691, 0.068][i])));
+// n radial strokes from radius r0 to r1 round (cx, cy), as one path (a knob's flutes, an encoder's grip)
+function spokes(cx, cy, r0, r1, n) {
+  let d = '';
+  for (let i = 0; i < n; i++) {
+    const s = Math.sin(i * 2 * Math.PI / n), c = -Math.cos(i * 2 * Math.PI / n);
+    d += `M${(cx + s * r0).toFixed(3)} ${(cy + c * r0).toFixed(3)}L${(cx + s * r1).toFixed(3)} ${(cy + c * r1).toFixed(3)}`;
+  }
+  return d;
+}
 function el(tag, attrs, parent) {
   const e = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -45,6 +61,7 @@ export class Panel {
     this.knobs = [];        // [{g, e, get, set}]
     this.switches = [];
     this.svg = el('svg', { viewBox: `0 0 ${layout.width} ${layout.height}`, class: 'hwpanel', role: 'group', 'aria-label': 'front panel' });
+    this.defs = el('defs', {}, this.svg);   // gradients made for this layout's colours (grad)
     this.draw();
     this.onKeyDown = (ev) => this.keyboard(ev, true);
     this.onKeyUp = (ev) => this.keyboard(ev, false);
@@ -109,6 +126,17 @@ export class Panel {
              'font-weight': printed ? (this.L.weight || 500) : (grotesque ? 400 : 500) };
   }
 
+  // a linear gradient from c0 to c1 over the shape's box, top to bottom (diag: top left to bottom right), as a fill
+  grad(c0, c1, diag = false) {
+    const id = `kitG${diag ? 'd' : 'v'}${c0.slice(1)}${c1.slice(1)}`;
+    if (!this.defs.querySelector('#' + id)) {
+      const g = el('linearGradient', { id, x1: 0, y1: 0, x2: diag ? 1 : 0, y2: 1 }, this.defs);
+      el('stop', { offset: '0%', 'stop-color': c0 }, g);
+      el('stop', { offset: '100%', 'stop-color': c1 }, g);
+    }
+    return `url(#${id})`;
+  }
+
   draw() {
     const L = this.L, s = this.svg, ink = hex(L.ink);
     el('rect', { x: 0, y: 0, width: L.width, height: L.height, rx: 0.8, fill: hex(L.face) }, s);
@@ -150,6 +178,7 @@ export class Panel {
         case 'pot': this.pot(s, e); break;
         case 'switch': this.toggle(s, e); break;
         case 'fader': this.fader(s, e); break;
+        case 'encoder': this.encoder(s, e); break;
       }
     }
   }
@@ -274,15 +303,24 @@ export class Panel {
       for (let i = 0; n >= 2 && i < n; i++) legend(a0 + span * i / (n - 1), r + 0.75 * cap + 0.8, e.text[i]);
     }
     const g = el('g', { class: 'knob' }, parent);
-    el('circle', { cx, cy: cy + r * 0.1, r, fill: 'rgba(0,0,0,0.45)' }, g);
-    el('circle', { cx, cy, r, fill: 'url(#kitKnobSkirt)', stroke: '#555', 'stroke-width': 0.15 }, g);
-    el('circle', { cx, cy, r: r * 0.66, fill: 'url(#kitKnobCap)', stroke: '#58595a', 'stroke-width': 0.2 }, g);
-    const ptr = el('line', { x1: cx, y1: cy - r * 0.16, x2: cx, y2: cy - r * 0.66, stroke: '#202020', 'stroke-width': Math.max(0.3, r * 0.08), 'stroke-linecap': 'round' }, g);
+    const turns = [];   // the parts that go round with the knob
+    if (e.colour) {   // a matte coloured cap on a finely fluted black body, as the JUCE editor's KnobLook draws it
+      el('circle', { cx, cy: cy + r * 0.08, r, fill: 'rgba(0,0,0,0.35)' }, g);
+      el('circle', { cx, cy, r, fill: this.grad('#262626', '#0c0c0c') }, g);
+      turns.push(el('path', { d: spokes(cx, cy, r * 0.9, r * 0.98, 48), stroke: 'rgba(58,58,58,0.5)', 'stroke-width': Math.max(0.1, r * 0.02) }, g));
+      el('circle', { cx, cy, r: r * 0.76, fill: this.grad(brighter(e.colour, 0.06), darker(e.colour, 0.12)), stroke: 'rgba(0,0,0,0.35)', 'stroke-width': Math.max(0.1, r * 0.024) }, g);
+      turns.push(el('line', { x1: cx, y1: cy - r * 0.1, x2: cx, y2: cy - r * 0.72, stroke: perceived(e.colour) > 0.6 ? '#2a2a2a' : '#f4f4f0', 'stroke-width': Math.max(0.3, r * 0.09), 'stroke-linecap': 'round' }, g));
+    } else {   // the chrome knob
+      el('circle', { cx, cy: cy + r * 0.1, r, fill: 'rgba(0,0,0,0.45)' }, g);
+      el('circle', { cx, cy, r, fill: 'url(#kitKnobSkirt)', stroke: '#555', 'stroke-width': 0.15 }, g);
+      el('circle', { cx, cy, r: r * 0.66, fill: 'url(#kitKnobCap)', stroke: '#58595a', 'stroke-width': 0.2 }, g);
+      turns.push(el('line', { x1: cx, y1: cy - r * 0.16, x2: cx, y2: cy - r * 0.66, stroke: '#202020', 'stroke-width': Math.max(0.3, r * 0.08), 'stroke-linecap': 'round' }, g));
+    }
     if (rg) el('title', {}, g).textContent = rg.name;
     const show = () => {
       if (!rg) return;
       const f = (this.value(e) - rg.min) / (rg.max - rg.min || 1);
-      ptr.setAttribute('transform', `rotate(${a0 + span * Math.min(1, Math.max(0, f))} ${cx} ${cy})`);
+      for (const t of turns) t.setAttribute('transform', `rotate(${a0 + span * Math.min(1, Math.max(0, f))} ${cx} ${cy})`);
     };
     g.addEventListener('pointerdown', (ev) => {
       if (!rg) return;
@@ -301,6 +339,78 @@ export class Panel {
     g.addEventListener('dblclick', () => { if (rg) { this.setValue(e, rg.def); show(); } });
     this.knobs.push(show);
     show();
+  }
+
+  // an endless encoder, as the JUCE editor's EncoderKnob: one detent (8 px of drag up or down, a wheel's notch)
+  // is a press of key id (counter-clockwise) or id + 1; a click without turning pushes it (key id + 2) if
+  // style has EncoderPush (1). EncoderDimple (2): a smooth dome with a finger dimple, no pointer. colour = its cap
+  encoder(parent, e) {
+    const cx = e.x + e.w / 2, cy = e.y + e.h / 2, d = Math.min(e.w, e.h) / 1.1, r = d / 2;   // room for the shadow
+    const col = e.colour || 0xff1c1c1c, push = (e.style & 1) !== 0;
+    const g = el('g', { class: 'encoder' }, parent);
+    el('title', {}, g).textContent = e.text + (push ? ': drag or scroll to turn, click to push' : ': drag or scroll to turn');
+    let pos = 0, show;   // detents turned; drawn as 24 a turn
+    if (e.style & 2) {
+      el('circle', { cx, cy: cy + d * 0.03, r, fill: 'rgba(0,0,0,0.5)' }, g);
+      el('circle', { cx, cy, r, fill: this.grad(brighter(col, 0.7), darker(col, 0.6), true) }, g);
+      el('circle', { cx, cy, r: r - d * 0.045, fill: this.grad(brighter(col, 0.15), darker(col, 0.45)) }, g);
+      const dim = el('circle', { r: d * 0.19, fill: this.grad(darker(col, 0.8), brighter(col, 0.4)), stroke: 'rgba(255,255,255,0.07)', 'stroke-width': Math.max(0.12, d * 0.008) }, g);
+      show = () => {   // the dimple at rest left of centre, a little low
+        const a = pos * Math.PI / 12 - Math.PI * 0.58;
+        dim.setAttribute('cx', cx + Math.sin(a) * d * 0.21);
+        dim.setAttribute('cy', cy - Math.cos(a) * d * 0.21);
+      };
+    } else {
+      el('circle', { cx, cy: cy + d * 0.05, r, fill: 'rgba(0,0,0,0.45)' }, g);
+      el('circle', { cx, cy, r, fill: this.grad(brighter(col, 0.25), darker(col, 0.5)) }, g);
+      const t = el('g', {}, g);
+      el('path', { d: spokes(cx, cy, d * 0.43, d * 0.49, 36), stroke: 'rgba(0,0,0,0.35)', 'stroke-width': Math.max(0.12, d * 0.015) }, t);
+      el('line', { x1: cx, y1: cy - d * 0.18, x2: cx, y2: cy - d * 0.38, stroke: '#e8e8e4', 'stroke-width': Math.max(0.2, d * 0.05) }, t);
+      show = () => t.setAttribute('transform', `rotate(${pos * 15} ${cx} ${cy})`);
+    }
+    show();
+    const tap = (id) => { this.press(id, true); this.press(id, false); };
+    const turn = (n) => {
+      for (let i = 0; i < Math.abs(n); i++) tap(e.id + (n > 0 ? 1 : 0));
+      pos += n;
+      show();
+    };
+    g.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      g.setPointerCapture(ev.pointerId);
+      const x0 = ev.clientX, y0 = ev.clientY;
+      let done = 0, turned = false;
+      const move = (m) => {
+        const px = y0 - m.clientY - done * 8;
+        if (Math.abs(px) < 8) return;
+        const n = Math.trunc(px / 8);
+        done += n;
+        turned = true;
+        turn(n);
+      };
+      const up = (u) => {
+        g.removeEventListener('pointermove', move);
+        g.removeEventListener('pointerup', up);
+        g.removeEventListener('pointercancel', up);
+        if (u.type === 'pointerup' && push && !turned && Math.hypot(u.clientX - x0, u.clientY - y0) < 4) tap(e.id + 2);
+      };
+      g.addEventListener('pointermove', move);
+      g.addEventListener('pointerup', up);
+      g.addEventListener('pointercancel', up);
+    });
+    // a mouse wheel's notch (a line step, or a big pixel step) is one detent; a trackpad's small steps
+    // turn by their pixels at the drag's rate
+    let wheel = 0;
+    g.addEventListener('wheel', (ev) => {
+      ev.preventDefault();
+      const dy = -ev.deltaY;   // up = clockwise
+      if (!dy) return;
+      if (ev.deltaMode !== 0 || Math.abs(dy) >= 50) { turn(dy > 0 ? 1 : -1); return; }
+      wheel += dy / 8;
+      const n = Math.trunc(wheel);
+      wheel -= n;
+      if (n) turn(n);
+    }, { passive: false });
   }
 
   // a slide pot: vertical when h > w (top = max), else horizontal (right = max); the cap is the
