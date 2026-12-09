@@ -41,33 +41,33 @@ The plugin:
 
 The other machines:
 
-<img width="750" alt="AMS RMX16" src="https://github.com/user-attachments/assets/67af41a7-9630-494a-a300-089af289269d" />
+<img width="750" alt="AMS RMX16" src="https://github.com/user-attachments/assets/c6661f52-9436-4772-92fe-3e8b707bc2e0" />
 
-<img width="750" alt="AMS DMX 15-80s" src="https://github.com/user-attachments/assets/8bf985dc-8e50-4d45-ac1f-37a215967969" />
+<img width="750" alt="AMS DMX 15-80s" src="https://github.com/user-attachments/assets/3a3c6a32-ad5c-4016-ae4a-926a5ce5d74a" />
 
-<img width="750" alt="Klark Teknik DN780" src="https://github.com/user-attachments/assets/237cf628-5f9e-473b-b2ec-21ced7c0e8b8" />
+<img width="750" alt="Klark Teknik DN780" src="https://github.com/user-attachments/assets/bcd616ff-0f16-4450-8d6b-1b286000a62f" />
 
-<img width="750" alt="Ursa Major StarGate 323" src="https://github.com/user-attachments/assets/fe4bdc3b-9cd6-493a-adfe-3246c625b98a" />
+<img width="750" alt="Ursa Major StarGate 323" src="https://github.com/user-attachments/assets/1600f3da-a9ec-4105-abf5-8adb3d576fd3" />
 
-<img width="750" alt="Quantec QRS" src="https://github.com/user-attachments/assets/6d293b24-dc9d-488a-906b-99a4260d6eb8" />
+<img width="750" alt="Quantec QRS" src="https://github.com/user-attachments/assets/78262aa4-e010-4d4f-b97d-2f17adf253d6" />
 
-<img width="750" alt="Ursa Major Space Station SST-282" src="https://github.com/user-attachments/assets/86128485-e288-4338-800f-4e1acba36057" />
+<img width="750" alt="Ursa Major Space Station SST-282" src="https://github.com/user-attachments/assets/61a645a0-a51f-4564-8857-1678d49d465a" />
 
-<img width="750" alt="Eventide SP2016" src="https://github.com/user-attachments/assets/2ffd6600-9205-4b34-92ba-4dbe443614eb" />
+<img width="750" alt="Eventide SP2016" src="https://github.com/user-attachments/assets/56ef7fc7-c29c-4906-a427-e9ce349447f3" />
 
-<img width="750" alt="Behringer REV2496 V-Verb" src="https://github.com/user-attachments/assets/952a208f-f70a-49f7-8ed8-fceeda307fae" />
+<img width="750" alt="Behringer REV2496 V-Verb" src="https://github.com/user-attachments/assets/7c5e5724-a280-475d-baa0-c7f4b861463e" />
 
-<img width="750" alt="V-Verb, easy controls" src="https://github.com/user-attachments/assets/1114163f-3208-4681-ac0c-bca6cba2b60f" />
+<img width="750" alt="V-Verb, easy controls" src="https://github.com/user-attachments/assets/896223ab-911f-4c4d-9d13-1952c6fbb2ba" />
 
-<img width="300" alt="Sony DRE-2000" src="https://github.com/user-attachments/assets/dc5c483e-1a2a-42be-ba89-5a315dde9183" />
+<img width="300" alt="Sony DRE-2000" src="https://github.com/user-attachments/assets/7877b538-801c-4d2c-a630-1690a7410e26" />
 
-<img width="750" alt="Ensoniq DP/4" src="https://github.com/user-attachments/assets/105f0d6e-cc9b-474f-b2f2-1e40d7913854" />
+<img width="750" alt="Ensoniq DP/4" src="https://github.com/user-attachments/assets/4cd14fc6-3bb3-4b01-9495-ecc6f4311f37" />
 
-<img width="750" alt="Ensoniq DP/2" src="https://github.com/user-attachments/assets/22420951-bb68-4169-ba47-d4409f939ffd" />
+<img width="750" alt="Ensoniq DP/2" src="https://github.com/user-attachments/assets/64d1dcf6-4ef8-4c35-8f36-16e79e595675" />
 
-<img width="750" alt="Ensoniq DP/Pro" src="https://github.com/user-attachments/assets/191fff65-24db-409b-a492-7492e39c0755" />
+<img width="750" alt="Ensoniq DP/Pro" src="https://github.com/user-attachments/assets/9ae93dfb-4a26-4890-a6f0-889c6b703f72" />
 
-<img width="750" alt="Korg DVP-1" src="https://github.com/user-attachments/assets/deba3fae-510f-48b4-a94b-9f25b25aba09" />
+<img width="750" alt="Korg DVP-1" src="https://github.com/user-attachments/assets/bd3c2820-e464-46fe-aa9a-f637b653fe00" />
 
 ## Layout
 
