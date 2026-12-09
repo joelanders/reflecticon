@@ -207,7 +207,7 @@ public:
             s.leds[size_t(LedLimit + k)] = (lit != on(Repeat)) ? 255 : 0;
         }
         const int f = std::clamp(int(std::lround(v[Function])), 0, 7);
-        s.leds[size_t((f < 4 ? LedFnRed1 : LedFnGreen1) + f % 4)] = 255;
+        s.leds[size_t(f < 4 ? led_fn_red(f % 4) : led_fn_green(f % 4))] = 255;
         const int cm = std::clamp(int(std::lround(v[ControlMode])), 0, 2);
         s.leds[size_t(LedControl1 + cm)] = 255;
         // the buttons that are in

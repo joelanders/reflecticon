@@ -374,7 +374,7 @@ int main(int argc, char** argv) {
         auto s = state();
         check(s.valid && s.digits.size() == 4 && s.digits[0] == (0x06 | 0x80) && s.digits[1] == 0x3F,
               "power-up: PITCH RATIO shows 1.000 (MANUAL at unison)");
-        check(s.leds[h949plug::LedFnRed1] == 255 && s.leds[h949plug::LedControl1] == 255 && has(s.locked, h949plug::KeyFunctionSelect) &&
+        check(s.leds[h949plug::led_fn_red(0)] == 255 && s.leds[h949plug::LedControl1] == 255 && has(s.locked, h949plug::KeyFunctionSelect) &&
                   has(s.locked, h949plug::KeyFunction1) && has(s.locked, h949plug::KeyControl1) && has(s.locked, h949plug::KeyLine) &&
                   !has(s.locked, h949plug::KeyAlgorithm),
               "NORM's red LED and MANUAL's LED lit; FUNCTION SELECT, NORM, MANUAL and LINE in; ALGORITHM out (2)");
@@ -387,8 +387,8 @@ int main(int argc, char** argv) {
         kit_test::adopt(h, p);
         kit_test::run_audio(h, 0.1);
         s = state();
-        check(std::lround(p.v[Function].load()) == h949::FLANGE && s.leds[h949plug::LedFnGreen1 + 2] == 255 &&
-                  s.leds[h949plug::LedFnRed1] == 0 && !has(s.locked, h949plug::KeyFunctionSelect) && has(s.locked, h949plug::KeyFunction1 + 2),
+        check(std::lround(p.v[Function].load()) == h949::FLANGE && s.leds[h949plug::led_fn_green(2)] == 255 &&
+                  s.leds[h949plug::led_fn_red(0)] == 0 && !has(s.locked, h949plug::KeyFunctionSelect) && has(s.locked, h949plug::KeyFunction1 + 2),
               "the third switch: FLANGE, its green LED lit, FUNCTION SELECT drawn out");
         kit_test::press(h, {h949plug::KeyMain1 + 5});
         kit_test::press(h, {h949plug::KeyDelayOnly1 + 3});

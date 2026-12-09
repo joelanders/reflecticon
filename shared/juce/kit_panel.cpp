@@ -178,8 +178,12 @@ public:
                 }
                 return;
             }
-            const float lv = v_.ledLevel(led_->id) / 255.0f;
-            const auto col = argb(led_->colour, 0xffff2a1a);
+            uint8_t level = v_.ledLevel(led_->id);
+            auto col = argb(led_->colour, 0xffff2a1a);
+            if (led_->colour2 != 0 && led_->id >= 0) {   // a two-colour LED: the brighter of its two shows
+                if (const uint8_t l2 = v_.ledLevel(led_->id + 1); l2 > level) col = argb(led_->colour2, 0xff3fbf4a), level = l2;
+            }
+            const float lv = level / 255.0f;
             g.setColour(juce::Colour(0xff1a0000));
             g.fillEllipse(lr.expanded(0.25f * s));
             g.setColour(col.withMultipliedBrightness(0.18f + 0.82f * lv).withMultipliedSaturation(0.6f + 0.4f * lv));
@@ -782,7 +786,10 @@ void PanelView::paintPixels(juce::Graphics& g, const E& e) {
 void PanelView::paintLed(juce::Graphics& g, const E& e, uint8_t level) {
     const float s = pxPerMm();
     auto r = mm(e.x, e.y, e.w, e.h);
-    const auto col = argb(e.colour, 0xffff2a1a);
+    auto col = argb(e.colour, 0xffff2a1a);
+    if (e.colour2 != 0 && e.id >= 0) {   // a two-colour LED: the brighter of its two shows
+        if (const uint8_t l2 = ledLevel(e.id + 1); l2 > level) col = argb(e.colour2, 0xff3fbf4a), level = l2;
+    }
     const float lv = level / 255.0f;
     if (e.style == E::LedBar) {   // a bar: its lens fills the rectangle
         const float c = 0.25f * s;
@@ -800,8 +807,15 @@ void PanelView::paintLed(juce::Graphics& g, const E& e, uint8_t level) {
     }
     g.setColour(juce::Colour(0xff080808));
     g.fillEllipse(r.expanded(0.35f * s));
-    // unlit: the coloured lens, dim; lit: bright, with a glow and a highlight
-    g.setColour(col.withMultipliedBrightness(0.32f + 0.68f * lv).withMultipliedSaturation(0.6f + 0.4f * lv));
+    // unlit: the coloured lens, dim (a clear lens: grey); lit: bright, with a glow and a highlight
+    if (e.style == E::LedClear) {
+        const auto grey = juce::Colour(0xff7c7c78);
+        juce::ColourGradient lg(grey.interpolatedWith(col, lv).brighter(0.25f), r.getX(), r.getY(), grey.interpolatedWith(col, lv).darker(0.35f),
+                                r.getRight(), r.getBottom(), false);
+        g.setGradientFill(lg);
+    } else {
+        g.setColour(col.withMultipliedBrightness(0.32f + 0.68f * lv).withMultipliedSaturation(0.6f + 0.4f * lv));
+    }
     g.fillEllipse(r);
     if (lv > 0) {
         g.setColour(col.withAlpha(0.3f * lv));

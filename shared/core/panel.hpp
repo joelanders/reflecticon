@@ -42,7 +42,9 @@ struct PanelElement {
                   // face, and the key draws only its press (and its legend, if `text`, in `colour`)
         Led,      // an indicator: `id` = index into PanelState::leds, `colour` = its lit colour.
                   // An LED the emulation does not drive has id -1 and is drawn dark.
-                  // `style` = LedStyle: round, or a bar filling w x h
+                  // `style` = LedStyle: round, or a bar filling w x h, or round in a clear lens.
+                  // `colour2` non-zero: a two-colour LED, lit in `colour2` by leds[id + 1] (the
+                  // brighter of the two shows)
         Digit,    // a 7-segment digit: `id` = index into PanelState::digits, `style` = DigitStyle,
                   // `size` = segment width in units of a 12 x 18 cell (0 = 1.55)
         Alpha,    // alphanumeric characters: `id` = first index into PanelState::alpha, `count` chars.
@@ -72,7 +74,7 @@ struct PanelElement {
                     DarkRound = 5 };   // DarkRound: a glossy dark cap with round ends (the DP Pro)
     enum EncoderStyle { EncoderPush = 1,     // it can be pushed
                         EncoderDimple = 2 };  // a smooth dome with a finger dimple, no pointer (the DP Pro's Value knob)
-    enum LedStyle { LedRound = 0, LedBar = 1 };
+    enum LedStyle { LedRound = 0, LedBar = 1, LedClear = 2 };   // LedClear: round, its lens clear (grey when unlit)
     enum DigitStyle { Seven = 0, Sign = 1 };   // Sign: a TIL327-style +/- digit (g = minus, b = vertical)
     enum DialStyle { DialTop = 0, Dial300 = 1 };   // DialTop: 0 near 12 o'clock over 288 degrees (the AMS
                                                    // knobs); Dial300: the usual pot, 7 to 5 o'clock
@@ -83,6 +85,7 @@ struct PanelElement {
     std::string param;
     std::string text;
     uint32_t colour = 0;   // ARGB; 0 = the renderer's default for the kind
+    uint32_t colour2 = 0;  // Led: a two-colour LED's second colour (lit by leds[id + 1]); 0 = one colour
     float size = 0;
     int style = 0;
     int count = 1;
