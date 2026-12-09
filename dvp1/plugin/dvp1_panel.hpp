@@ -40,6 +40,10 @@ enum PanelKey {
     NumKeys
 };
 
+// the printed section rules: greyer than the legends. At namespace scope, as hline and vline take it as
+// a default argument, which may not name a local variable (MSVC refuses it: C2587)
+constexpr uint32_t kRule = 0xff8a8e95;
+
 inline kit::PanelLayout dvp1_layout() {
     using E = kit::PanelElement;
     using Poly = std::vector<std::pair<float, float>>;
@@ -54,7 +58,6 @@ inline kit::PanelLayout dvp1_layout() {
     L.leds = NumLeds;
     L.digits = 6;
     constexpr uint32_t kRed = 0xffff2a1a;
-    constexpr uint32_t kRule = 0xff8a8e95;    // the printed section rules: greyer than the legends
     constexpr uint32_t kBlue = 0xff48c0ee;    // VALUE, VALUE EDITOR and the model name
     constexpr uint32_t kCream = 0xffece3c4;   // the knob caps (black knurled skirts)
     constexpr float kKnob = 13.6f;            // the knobs' skirts (mm across; the VALUE EDITOR's is 14)
