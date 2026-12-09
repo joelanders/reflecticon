@@ -231,7 +231,14 @@ public:
         pop_period_ = kCpu / (2.0 * ratio * kFs);   // steps between read-clock pops (= 40 / ratio)
     }
     double ratio() const { return ratio_; }
-    void clear_fifo() { fifo_r_ = fifo_n_ = 0; }   // RSTFIFO
+    // RSTFIFO: both 40105s emptied. IC13b clears too: its clock, the output side's DIR, rises at the master
+    // reset while its D, the input side's DOR, is low (sheet 6 wiring CONFIRMED; the 40105's reset raising DIR
+    // is a HYPOTHESIS, not checked against a data sheet). Left set, it held READ low for good: no pushes, MAIN
+    // silent after a change between the VCO and SSB clocks.
+    void clear_fifo() {
+        fifo_r_ = fifo_n_ = 0;
+        s13b_ = 0;
+    }
 
     int pointer() const { return pointer_; }
     int fixed_out() const { return fixed_out_; }

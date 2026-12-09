@@ -294,6 +294,71 @@ int main(int argc, char** argv) {
         check(std::fabs(db) < 1.5, fmt("unison at -20 dB: DELAY ONLY OUTPUT %+.2f dB from the input (within 1.5 dB)", db));
     }
 
+    {
+        // controls changed while it runs: every function to every other one in one run, each change at a different
+        // point (segment lengths differ); MAIN and DELAY ONLY must keep sounding after each. A change between the
+        // VCO and SSB read clocks resets the FIFO (RSTFIFO); with IC13b left set there READ stayed low and MAIN
+        // went silent for good.
+        std::vector<int> order;   // an Euler circuit of the 8 functions: each ordered pair once
+        {
+            std::vector<std::vector<int>> left(8);
+            for (int a = 0; a < 8; a++)
+                for (int b = 7; b >= 0; b--)
+                    if (b != a) left[size_t(a)].push_back(b);
+            std::vector<int> stack{0};
+            while (!stack.empty()) {
+                const int v = stack.back();
+                if (left[size_t(v)].empty()) {
+                    order.push_back(v);
+                    stack.pop_back();
+                } else {
+                    stack.push_back(left[size_t(v)].back());
+                    left[size_t(v)].pop_back();
+                }
+            }
+            std::reverse(order.begin(), order.end());
+        }
+        static const char* const kFn[8] = {"NORM", "EXTEND", "uPC SHARP", "uPC FLAT", "DELAY", "RANDOM", "FLANGE", "REVERSE"};
+        kit_test::Params p(t.info);
+        kit::Host h(t, p.ptrs());
+        std::string err;
+        h.prepare(kRate, 512);
+        h.install(t.boot(roms, "", &err));
+        std::vector<float> in(512), l(512), r(512);
+        long ph = 0;
+        int quiet = 0;
+        double worst_m = 1e9, worst_d = 1e9;
+        std::string where_m;
+        for (size_t k = 0; k < order.size(); k++) {
+            p.v[Function].store(float(order[k]));
+            h.sync();   // now, not at the worker's next poll: the same blocks every run
+            const long len = 4800 + 131 * long(k % 13);
+            double si = 0, sl = 0, sr = 0;
+            for (long done = 0; done < len;) {
+                const int n = int(std::min<long>(512, len - done));
+                for (int i = 0; i < n; i++, ph++) {   // three tones, so FLANGE's notches cannot take a single one out
+                    const double tt = double(ph) / kRate;
+                    in[size_t(i)] = float(0.15 * (std::sin(2 * M_PI * 220.0 * tt) + std::sin(2 * M_PI * 650.0 * tt) + std::sin(2 * M_PI * 1730.0 * tt)));
+                }
+                const float* ins[2] = {in.data(), in.data()};
+                h.process(ins, l.data(), r.data(), n);
+                if (done >= len / 2)
+                    for (int i = 0; i < n; i++)
+                        si += double(in[size_t(i)]) * in[size_t(i)], sl += double(l[size_t(i)]) * l[size_t(i)], sr += double(r[size_t(i)]) * r[size_t(i)];
+                done += n;
+            }
+            const double dm = 10 * std::log10(sl / si + 1e-30), dd = 10 * std::log10(sr / si + 1e-30);
+            if (k == 0) continue;
+            if (dm < -30 || dd < -30) quiet++;
+            if (dm < worst_m) worst_m = dm, where_m = std::string(kFn[order[k - 1]]) + " -> " + kFn[order[k]];
+            worst_d = std::min(worst_d, dd);
+        }
+        check(quiet == 0 && order.size() == 57,
+              fmt("function changed while running, every one to every other (%zu changes): %d left an output under -30 dB; "
+                  "quietest MAIN %+.1f dB (after %s), quietest DELAY ONLY %+.1f dB",
+                  order.size() - 1, quiet, worst_m, where_m.c_str(), worst_d));
+    }
+
     std::printf("4. the front panel\n");
     {
         kit_test::Params p(t.info);

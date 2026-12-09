@@ -36,6 +36,10 @@ exactly on a sample boundary is counted in the next sample: the outputs are the 
 - the data PROM's output order ('masks': every program constant becomes 2^n - 1);
 - the READ handshake's polarity and its latch at step 48; REPEAT simply masking the RAM write; the unconnected
   LS-TTL inputs reading 1; the inter-slice shift links;
+- RSTFIFO (a change between the VCO and SSB read clocks) clearing IC13b as well as the FIFO: IC13b's clock is
+  the output side's DIR and its D the input side's DOR (sheet 6), and a 40105 master reset is taken to raise DIR
+  (not checked against a data sheet). Without it the model locked READ low after such a change and MAIN went
+  silent for good;
 - op-amp swing 13.5 V on +-15 V;
 - the alignment's calibration targets: the top green LED 6 dB below clipping, the alignment's 20 V p-p across
   the balanced output, "output decays gradually" read as a loop gain of 0.9 at 1 kHz with both EQ fully cut;

@@ -452,10 +452,11 @@ std::vector<float> H949Machine::defaults() {
     return v;
 }
 
-// Settings the owner's manual itself gives: the musical intervals of its PITCH RATIO table, the functions
-// as its control descriptions use them (RANDOM for double tracking, FLANGE, REVERSE over the whole memory
-// or 200 ms), its DELAY ONLY example (6.25 + 12.5 + 200 = 218.75 ms) and the alignment's feedback test
-// (DELAY, MAIN 200 ms, MAIN feedback, both EQ full cut).
+// From the owner's manual: the musical intervals of its PITCH RATIO table (p 57), REVERSE over the whole
+// memory or cut by the 200 ms switch (pp 62, 64), its DELAY ONLY example (6.25 + 12.5 + 200 = 218.75 ms, p 66),
+// and the alignment's feedback test (DELAY, MAIN 200 ms, MAIN feedback, both EQ full cut). The functions of
+// the others are the manual's (micro pitch, RANDOM for double tracking, FLANGE) but it gives no setting for
+// them: 1.010 / 0.990 and the MANUAL positions 3 and 2 are this plugin's choice.
 std::vector<kit::Preset> H949Machine::presets() const {
     std::vector<kit::Preset> out;
     auto add = [&](const char* name, std::initializer_list<std::pair<int, float>> set) {
@@ -481,7 +482,7 @@ std::vector<kit::Preset> H949Machine::presets() const {
     add("Flanging (FLANGE)", {{Function, h949::FLANGE}, {Manual, 2.0f}});
     add("Reverse 400 ms", {{Function, h949::REVERSE}});
     add("Reverse 200 ms", {{Function, h949::REVERSE}, {Main200, 1}});
-    add("Delay 218.75 ms", {{Function, h949::DELAY}, {Main625, 1}, {Main125, 1}, {Main200, 1}});
+    add("Delay only 218.75 ms", {{Dly625, 1}, {Dly125, 1}, {Dly200, 1}});
     add("Feedback test: delay 200 ms", {{Function, h949::DELAY}, {Main200, 1}, {FbMain, 10}, {EqLow, -5}, {EqHigh, -5}});
     return out;
 }
