@@ -122,6 +122,7 @@ int check_reference(const kit::RomSet& roms, const char* path) {
             Case c;
             in >> c.name >> c.s.function >> c.s.algorithm >> c.s.manual >> c.s.main_ms >> c.s.dly_ms >> c.s.main_fb >> c.s.dly_fb >> c.s.eq_low >>
                 c.s.eq_high;
+            if (int control; in >> control) c.s.control = control;   // CONTROL MODE; older files end before it
             cases.push_back(c);
         } else if (cases.empty()) continue;
         else if (tag == "ss") in >> cases.back().ss_main >> cases.back().ss_dly;
