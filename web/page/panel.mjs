@@ -97,8 +97,14 @@ export class Panel {
     }
   }
 
-  // cap = cap height (Futura's is 0.76 em); printed legends use the layout's weight, key caps medium
-  font(cap, printed = true) { return { 'font-size': (cap / 0.76).toFixed(2), 'white-space': 'pre', 'font-family': "Futura, 'Avenir Next', 'Century Gothic', 'Trebuchet MS', sans-serif", 'font-weight': printed ? (this.L.weight || 500) : 500 }; }
+  // cap = cap height (Futura's is 0.76 em, Helvetica's and Arial's 0.715); printed legends use the
+  // layout's weight, key caps medium; lettering 1 = a grotesque instead of the geometric sans
+  font(cap, printed = true) {
+    const grotesque = this.L.lettering === 1;
+    return { 'font-size': (cap / (grotesque ? 0.715 : 0.76)).toFixed(2), 'white-space': 'pre',
+             'font-family': grotesque ? "'Helvetica Neue', Helvetica, Arial, sans-serif" : "Futura, 'Avenir Next', 'Century Gothic', 'Trebuchet MS', sans-serif",
+             'font-weight': printed ? (this.L.weight || 500) : (grotesque ? 400 : 500) };
+  }
 
   draw() {
     const L = this.L, s = this.svg, ink = hex(L.ink);
@@ -201,12 +207,15 @@ export class Panel {
   key(parent, e, leds) {
     const g = el('g', { class: `key k${e.style}`, tabindex: -1 }, parent);
     if (e.style === 3) g.style.setProperty('--cap', hex(e.colour, 0xdcdcd8));
-    el('rect', { x: e.x + 0.25, y: e.y + 0.65, width: e.w - 0.5, height: e.h - 0.5, rx: 0.5, class: 'shadow' }, g);
+    const printed = e.style === 4;   // a flat membrane key: the layout's artwork under it is its face
+    if (!printed) el('rect', { x: e.x + 0.25, y: e.y + 0.65, width: e.w - 0.5, height: e.h - 0.5, rx: 0.5, class: 'shadow' }, g);
     const body = el('g', { class: 'body' }, g);
-    el('rect', { x: e.x + 0.25, y: e.y + 0.25, width: e.w - 0.5, height: e.h - 0.5, rx: 0.5, class: 'cap' }, body);
+    if (printed) el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 0.5, class: 'cap' }, body);
+    else el('rect', { x: e.x + 0.25, y: e.y + 0.25, width: e.w - 0.5, height: e.h - 0.5, rx: 0.5, class: 'cap' }, body);
     if (e.style === 0) el('rect', { x: e.x + 0.25, y: e.y + 0.25, width: e.w - 0.5, height: (e.h - 0.5) * 0.42, rx: 0.5, class: 'slope' }, body);
     if (e.text) {
       const t = el('text', { x: e.x + e.w / 2, y: e.y + e.h / 2 + 0.2, 'text-anchor': 'middle', 'dominant-baseline': 'central', class: 'legend', ...this.font(e.size > 0 ? e.size : e.h * 0.35, false) }, body);
+      if (printed) t.style.fill = hex(e.colour, 0x1a1a1a);
       t.textContent = e.text;
     }
     for (const l of leds) this.leds.push({ e: this.led(body, l), id: l.id });
@@ -325,6 +334,7 @@ export class Panel {
   toggle(parent, e) {
     const cx = e.x + e.w / 2, cy = e.y + e.h / 2;
     const g = el('g', { class: 'switch' + (e.param || e.id >= 0 ? ' live' : '') }, parent);
+    if (e.style >= 2) { this.slide(g, e); return; }
     // sized from the element, as the JUCE editor draws it
     const len = e.h * 0.4, wid = e.w * 0.24;
     el('circle', { cx, cy, r: e.w * 0.3, fill: 'url(#kitNut)' }, g);
@@ -338,6 +348,30 @@ export class Panel {
       const upPos = on === (e.style === 1);
       lever.setAttribute('y', upPos ? cy - len * 0.95 : cy - len * 0.05);
       tip.setAttribute('cy', upPos ? cy - len * 0.95 + wid / 2 : cy + len * 0.95 - wid / 2);
+    };
+    g.addEventListener('click', () => {
+      if (!(e.param || e.id >= 0)) return;
+      this.setValue(e, this.value(e) > 0.5 ? 0 : 1);
+      show();
+    });
+    this.switches.push(show);
+    show();
+  }
+
+  // a horizontal slide switch (style 2: left is on, 3: right is on), as the JUCE editor draws it
+  slide(g, e) {
+    el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 0.3, fill: '#050505', stroke: '#34363a', 'stroke-width': 0.12 }, g);
+    const sw = e.w * 0.52, kh = e.h * 0.9;
+    const knob = el('g', {}, g);
+    el('rect', { x: 0, y: e.y + (e.h - kh) / 2, width: sw, height: kh, rx: 0.25, fill: '#2c2d30' }, knob);
+    for (let i = 1; i < 7; i++)
+      el('rect', { x: sw * i / 7 - 0.06, y: e.y + e.h * 0.2, width: 0.12, height: e.h * 0.6, fill: '#0a0a0b' }, knob);
+    const rg = this.range(e);
+    if (rg) el('title', {}, g).textContent = rg.name;
+    const show = () => {
+      const on = (e.param || e.id >= 0) ? this.value(e) > 0.5 : false;
+      const left = on === (e.style === 2);
+      knob.setAttribute('transform', `translate(${left ? e.x : e.x + e.w - sw} 0)`);
     };
     g.addEventListener('click', () => {
       if (!(e.param || e.id >= 0)) return;

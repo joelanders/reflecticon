@@ -37,7 +37,9 @@ struct PanelElement {
         Key,      // a momentary key: `id` = key id for Machine::panel_key, `text` = legend on the cap
                   // (`size` = its cap height in mm, 0 = 35 % of the key's height)
                   // (`colour` = its colour, 0 = dark ink; for ColourSquare, the cap's colour),
-                  // `style` = KeyStyle, `hotkey` = computer keys that press it
+                  // `style` = KeyStyle, `hotkey` = computer keys that press it. A Printed key is a
+                  // flat membrane key: the layout's own artwork under it (Frame plates, Text) is its
+                  // face, and the key draws only its press (and its legend, if `text`, in `colour`)
         Led,      // an indicator: `id` = index into PanelState::leds, `colour` = its lit colour.
                   // An LED the emulation does not drive has id -1 and is drawn dark.
                   // `style` = LedStyle: round, or a bar filling w x h
@@ -50,7 +52,8 @@ struct PanelElement {
                   // "low|high" for a label at each end, `size` = their cap height (0 = 2.2 mm), `style` =
                   // DialStyle, `colour` = a coloured cap on a black knurled skirt (0 = the chrome knob)
         Switch,   // a toggle: `param` (a Bool host parameter) or `id` (PanelInput, 0/1); `text` =
-                  // "upper|lower" position legends are separate Text elements, `style` 1 = up is on
+                  // "upper|lower" position legends are separate Text elements, `style` 1 = up is on;
+                  // `style` 2 / 3: a horizontal slide switch whose left / right position is on
         Hole,     // a rack-ear slot or a screw head (`style` 0 slot, 1 screw)
         Path,     // printed artwork (a logo): `text` = SVG path data in panel millimetres (M L H V C Q A Z,
                   // absolute or relative), filled with `colour` (non-zero winding); x/y/w/h = its bounds
@@ -61,11 +64,14 @@ struct PanelElement {
                   // pixel_h dots over x/y/w/h: `colour` = a dark dot, `style` = the backlit glass's colour
                   // (ARGB as a number; 0 = a green backlight)
         Encoder,  // an endless knob in detents: one detent counter-clockwise is a press of key `id`, one
-                  // clockwise a press of `id` + 1 (Machine::panel_key); `style` 1 = it can be pushed, and
-                  // pushing it is key `id` + 2. `colour` = a coloured cap (0 = black), `text` = its legend
+                  // clockwise a press of `id` + 1 (Machine::panel_key); `style` EncoderPush = it can be pushed, and
+                  // pushing it is key `id` + 2 (EncoderStyle bits). `colour` = a coloured cap (0 = black), `text` = its legend
     };
     enum Justify { Centre = 0, Left = 1, Right = 2 };
-    enum KeyStyle { DarkSquare = 0, KeypadCream = 1, LightSquare = 2, ColourSquare = 3 };
+    enum KeyStyle { DarkSquare = 0, KeypadCream = 1, LightSquare = 2, ColourSquare = 3, Printed = 4,
+                    DarkRound = 5 };   // DarkRound: a glossy dark cap with round ends (the DP Pro)
+    enum EncoderStyle { EncoderPush = 1,     // it can be pushed
+                        EncoderDimple = 2 };  // a smooth dome with a finger dimple, no pointer (the DP Pro's Value knob)
     enum LedStyle { LedRound = 0, LedBar = 1 };
     enum DigitStyle { Seven = 0, Sign = 1 };   // Sign: a TIL327-style +/- digit (g = minus, b = vertical)
     enum DialStyle { DialTop = 0, Dial300 = 1 };   // DialTop: 0 near 12 o'clock over 288 degrees (the AMS
@@ -96,6 +102,7 @@ struct PanelLayout {
     uint32_t ink = 0xffd8d8d0;     // printed legends and frames
     float px_per_mm = 0;           // the editor's scale for this panel at its natural size (0 = the kit's 2.4)
     int legend_weight = 500;       // the printed legends' font weight (CSS: 500 medium, 700 bold); key caps stay medium
+    int legend_face = 0;           // the legends' typeface: 0 a geometric sans (Futura), 1 a grotesque (Helvetica)
     std::vector<PanelElement> elements;
     std::vector<PanelInput> inputs;
     int leds = 0, digits = 0, alpha = 0;   // sizes of the PanelState vectors

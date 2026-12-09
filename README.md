@@ -2,7 +2,7 @@
 
 This started as an emulation of one reverb machine from the service manual schematics: the 1978 Lexicon 224 (and 224x and 224xl).
 
-I've since added eight more early reverbs and delay units:
+I've since added thirteen more early reverbs and delay units:
 * AMS RMX16
 * AMS DMX 15-80s
 * Klark Teknik DN780
@@ -11,6 +11,11 @@ I've since added eight more early reverbs and delay units:
 * Ursa Major Space Station SST-282
 * Eventide SP2016
 * Behringer REV2496 V-Verb
+* Sony DRE-2000
+* Ensoniq DP/4
+* Ensoniq DP/2
+* Ensoniq DP/Pro
+* Korg DVP-1 (a voice processor)
 
 The Lexicon 224 has a web demo (you still need to supply the ROMs): https://joelanders.github.io/reflecticon/
 
@@ -36,23 +41,33 @@ The plugin:
 
 The other machines:
 
-<img width="750" alt="AMS RMX16" src="docs/screenshots/rmx16.png" />
+<img width="750" alt="AMS RMX16" src="https://github.com/user-attachments/assets/67af41a7-9630-494a-a300-089af289269d" />
 
-<img width="750" alt="AMS DMX 15-80" src="docs/screenshots/dmx1580.png" />
+<img width="750" alt="AMS DMX 15-80s" src="https://github.com/user-attachments/assets/8bf985dc-8e50-4d45-ac1f-37a215967969" />
 
-<img width="750" alt="Klark Teknik DN780" src="docs/screenshots/dn780.png" />
+<img width="750" alt="Klark Teknik DN780" src="https://github.com/user-attachments/assets/237cf628-5f9e-473b-b2ec-21ced7c0e8b8" />
 
-<img width="750" alt="Ursa Major StarGate 323" src="docs/screenshots/sg323.png" />
+<img width="750" alt="Ursa Major StarGate 323" src="https://github.com/user-attachments/assets/fe4bdc3b-9cd6-493a-adfe-3246c625b98a" />
 
-<img width="750" alt="Quantec QRS" src="docs/screenshots/qrs.png" />
+<img width="750" alt="Quantec QRS" src="https://github.com/user-attachments/assets/6d293b24-dc9d-488a-906b-99a4260d6eb8" />
 
-<img width="750" alt="Ursa Major Space Station SST-282" src="docs/screenshots/sst282.png" />
+<img width="750" alt="Ursa Major Space Station SST-282" src="https://github.com/user-attachments/assets/86128485-e288-4338-800f-4e1acba36057" />
 
-<img width="750" alt="Eventide SP2016" src="docs/screenshots/sp2016.png" />
+<img width="750" alt="Eventide SP2016" src="https://github.com/user-attachments/assets/2ffd6600-9205-4b34-92ba-4dbe443614eb" />
 
-<img width="750" alt="Behringer V-Verb Pro" src="docs/screenshots/vverb.png" />
+<img width="750" alt="Behringer REV2496 V-Verb" src="https://github.com/user-attachments/assets/952a208f-f70a-49f7-8ed8-fceeda307fae" />
 
-<img width="750" alt="V-Verb Pro, easy controls" src="docs/screenshots/vverb-easy.png" />
+<img width="750" alt="V-Verb, easy controls" src="https://github.com/user-attachments/assets/1114163f-3208-4681-ac0c-bca6cba2b60f" />
+
+<img width="300" alt="Sony DRE-2000" src="https://github.com/user-attachments/assets/dc5c483e-1a2a-42be-ba89-5a315dde9183" />
+
+<img width="750" alt="Ensoniq DP/4" src="https://github.com/user-attachments/assets/105f0d6e-cc9b-474f-b2f2-1e40d7913854" />
+
+<img width="750" alt="Ensoniq DP/2" src="https://github.com/user-attachments/assets/22420951-bb68-4169-ba47-d4409f939ffd" />
+
+<img width="750" alt="Ensoniq DP/Pro" src="https://github.com/user-attachments/assets/191fff65-24db-409b-a492-7492e39c0755" />
+
+<img width="750" alt="Korg DVP-1" src="https://github.com/user-attachments/assets/deba3fae-510f-48b4-a94b-9f25b25aba09" />
 
 ## Layout
 
@@ -69,13 +84,14 @@ The other machines:
   isa-level-cpp        The fast version
   schematics
   web-demo
-rmx16/  dmx1580/  dn780/  sg323/  qrs/  sst282/  sp2016/  vverb/
+rmx16/  dmx1580/  dn780/  sg323/  qrs/  sst282/  sp2016/  vverb/  dre2000/  dp4/  dp2/  dppro/  dvp1/
   core/         the emulator
   plugin/       the plugin's machine definition and front panel
   tests/        check_machine: the machine against its ROMs
+ensoniq/        the ES5510 and 6303 cores dp4/ and dp2/ share
 shared/         code the machines above share: the plugin framework (JUCE), ROM recognition,
                 threading, the hardware-panel API, host checks
-web/            one web page for rmx16, dmx1580, dn780, sg323, qrs, sst282 and sp2016
+web/            one web page for rmx16, dmx1580, dn780, sg323, qrs, sst282, sp2016, dre2000, dp4 and dp2
 ```
 
 
