@@ -343,9 +343,11 @@ inline kit::PanelLayout h949_layout() {
         e.style = style;
         L.elements.push_back(e);
     };
-    auto pot = [&](const char* param, float cx, float cy, float d, uint32_t cap) {
+    // The unit's knobs are black, which vanishes on the black face, so they are drawn as the kit's
+    // silver knob (as the web page draws every knob).
+    auto pot = [&](const char* param, float cx, float cy, float d) {
         E e;
-        e.kind = E::Pot, e.param = param, e.x = cx - d / 2, e.y = cy - d / 2, e.w = d, e.h = d, e.style = E::Dial300, e.colour = cap;
+        e.kind = E::Pot, e.param = param, e.x = cx - d / 2, e.y = cy - d / 2, e.w = d, e.h = d, e.style = E::Dial300;
         L.elements.push_back(e);
     };
     auto screw = [&](float cx, float cy, float d) {   // a cross-head screw
@@ -374,8 +376,9 @@ inline kit::PanelLayout h949_layout() {
     for (float x : {28.0f, 456.0f})
         for (float y : {19.0f, 69.0f}) screw(x, y, 6.0f);
 
-    // The maker's name before HARMONIZER is left off, as on every kit panel; HARMONIZER stays where the
-    // unit prints it. Its letters, measured: left and right edges in mm, 4.05 mm tall, strokes ~0.95 mm.
+    // The maker's name before HARMONIZER is left off, as on every kit panel, and HARMONIZER is centred on
+    // the panel in its place. Its letters as measured (left and right edges in mm where the unit prints
+    // them, after the name; 4.05 mm tall, strokes ~0.95 mm), moved over as one word.
     {
         struct Glyph {
             char c;
@@ -384,7 +387,8 @@ inline kit::PanelLayout h949_layout() {
         const Glyph hz[] = {{'H', 245.36f, 249.95f}, {'A', 255.02f, 260.10f}, {'R', 264.68f, 269.27f}, {'M', 274.10f, 280.14f},
                             {'O', 284.73f, 289.80f}, {'N', 294.63f, 299.46f}, {'I', 304.30f, 305.25f}, {'Z', 310.09f, 314.43f},
                             {'E', 319.26f, 323.13f}, {'R', 327.96f, 332.55f}};
-        for (auto& g : hz) shape(art::bold_letter(g.c, g.x0, 3.95f, g.x1 - g.x0, 4.05f, 0.95f));
+        const float shift = L.width / 2 - (hz[0].x0 + hz[9].x1) / 2;
+        for (auto& g : hz) shape(art::bold_letter(g.c, g.x0 + shift, 3.95f, g.x1 - g.x0, 4.05f, 0.95f));
         const Glyph md[] = {{'M', 395.75f, 400.1f}, {'O', 400.5f, 404.9f},  {'D', 405.25f, 409.25f},
                             {'E', 409.6f, 412.4f},  {'L', 412.8f, 414.9f},  {'H', 416.25f, 419.9f},
                             {'9', 421.65f, 425.1f}, {'4', 425.4f, 428.3f},  {'9', 428.5f, 431.95f}};
@@ -407,7 +411,7 @@ inline kit::PanelLayout h949_layout() {
     line({{49.2f, 37.4f}, {49.2f, 41.8f, 0.9f}, {59.0f, 41.8f}}, 0.4f, printGreen);
     text(51.35f, 47.8f, "PRESENT", 1.9f);
     screw(79.5f, 23.0f, 3.0f);
-    pot("inputLevel", 88.6f, 38.0f, 23.5f, 0xff1c1c1c);
+    pot("inputLevel", 88.6f, 38.0f, 23.5f);
     {
         const float a = 2.57f;   // MAX: a tick at the end of the travel, about 5 o'clock
         line({{88.6f + std::sin(a) * 12.2f, 38.0f - std::cos(a) * 12.2f}, {88.6f + std::sin(a) * 14.0f, 38.0f - std::cos(a) * 14.0f}}, 0.4f);
@@ -434,7 +438,7 @@ inline kit::PanelLayout h949_layout() {
     for (int k = 0; k < 4; k++) {
         const float cx = fx[k], cy = 39.7f;
         text(cx, 27.2f, fl[k], 1.9f);
-        pot(fp[k], cx, cy, 12.5f, 0xff1c1c1c);
+        pot(fp[k], cx, cy, 12.5f);
         for (float a : {-2.566f, 2.566f})   // ticks at the ends of the travel
             line({{cx + std::sin(a) * 6.5f, cy - std::cos(a) * 6.5f}, {cx + std::sin(a) * 9.6f, cy - std::cos(a) * 9.6f}}, 0.45f);
         text(cx - 4.6f, 49.3f, k < 2 ? "OFF" : "CUT", 1.8f, E::Right);
@@ -461,7 +465,7 @@ inline kit::PanelLayout h949_layout() {
         screw(328.0f, 35.5f, 4.2f);
     }
     text(364.2f, 16.0f, "MANUAL", 2.7f);
-    pot("manual", 364.25f, 36.0f, 29.0f, 0xff1a1a1a);
+    pot("manual", 364.25f, 36.0f, 29.0f);
     screw(380.5f, 25.5f, 3.0f);
     text(415.3f, 16.0f, "CONTROL MODE", 2.7f);
     const char* const cm[3] = {"MANUAL", "KEYBOARD", "CV + MAN"};
