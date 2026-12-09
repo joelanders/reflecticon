@@ -1,5 +1,7 @@
 # The H949 plugin. Hosts key saved sessions on the manufacturer and plugin codes: never change them
-# once released. Rflx is shared by every reflecticon plugin (the 224 first used it).
+# once released. Rflx is shared by every reflecticon plugin (the 224 first used it). AU hosts also key them on
+# the AU type: MIDI_INPUT makes it a music effect (aumf) from the first release, so that playing KEYBOARD from
+# MIDI notes later keeps the same AU.
 add_machine_plugin(h949
     PRODUCT_NAME "ReflecticonH949"
     PLUGIN_NAME "Reflecticon H949"
@@ -10,6 +12,7 @@ add_machine_plugin(h949
     VST3_CATEGORIES Fx "Pitch Shift" Delay
     RELEASE_ROMS "Eventide H949 Harmonizer: the ten 32-byte PROM images IC43, IC46-IC52, IC60 and IC61, binary"
     WEB
+    MIDI_INPUT
     SOURCES
         ${CMAKE_CURRENT_SOURCE_DIR}/plugin/h949_plugin.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/plugin/h949_machine.cpp)

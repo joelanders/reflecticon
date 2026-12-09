@@ -358,6 +358,7 @@ kit::Info make_info() {
     i.settings_name = "ReflecticonH949";
     i.rom_env = "H949_ROMPATH";
     i.inputs = 1;   // the unit's one input
+    i.midi_input = true;   // an AU music effect (h949/CMakeLists.txt); notes do nothing yet (no HK940 keyboard)
     i.tail_seconds = 5;
     using K = kit::Param;
     const std::vector<std::string> fns(kFunctions, kFunctions + 8), ctl(kControl, kControl + 3), outs(kOutputs, kOutputs + 3);
