@@ -613,8 +613,8 @@ private:
         repaint();
     }
 
-    // The heads' cap: a black block, its top face lit from above, a groove
-    // across the middle.
+    // The heads' cap: a plain black block, its top face lit from above (the
+    // photographed caps carry no line or groove).
     static void paintHeadCap(Graphics &g, Rectangle<float> cap, float s) {
         g.setColour(Colour(0xff050505));
         g.fillRoundedRectangle(cap, 0.7f * s);
@@ -624,13 +624,9 @@ private:
         g.fillRoundedRectangle(top, 0.5f * s);
         g.setColour(juce::Colours::white.withAlpha(0.16f));
         g.drawHorizontalLine(int(top.getY() + 1), top.getX() + 0.6f * s, top.getRight() - 0.6f * s);
-        g.setColour(Colour(0xff0a0a0a));
-        g.fillRect(top.getX() + 0.4f * s, top.getCentreY() - 0.2f * s, top.getWidth() - 0.8f * s, 0.4f * s);
-        g.setColour(juce::Colours::white.withAlpha(0.07f));
-        g.fillRect(top.getX() + 0.4f * s, top.getCentreY() + 0.2f * s, top.getWidth() - 0.8f * s, 0.25f * s);
     }
 
-    // The LARC's cap: cream, like its keys, with a ridge across it.
+    // The LARC's cap: a plain cream block, like its keys.
     static void paintLarcCap(Graphics &g, Rectangle<float> cap, float s) {
         juce::ColourGradient body(Colour(0xffe6dcbc), 0, cap.getY(), Colour(0xffc9bd98), 0, cap.getBottom(), false);
         g.setGradientFill(body);
@@ -641,10 +637,6 @@ private:
         juce::ColourGradient face(Colour(0xfff8f2df), 0, top.getY(), Colour(0xffebe2c6), 0, top.getBottom(), false);
         g.setGradientFill(face);
         g.fillRoundedRectangle(top, 0.9f * s);
-        g.setColour(Colour(0xffb9ae8c));
-        g.fillRect(top.getX() + 0.6f * s, top.getCentreY() - 0.18f * s, top.getWidth() - 1.2f * s, 0.36f * s);
-        g.setColour(juce::Colours::white.withAlpha(0.6f));
-        g.fillRect(top.getX() + 0.6f * s, top.getCentreY() + 0.18f * s, top.getWidth() - 1.2f * s, 0.22f * s);
     }
 
     HardwarePanel &panel_;
