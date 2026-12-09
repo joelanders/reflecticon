@@ -12,8 +12,9 @@
 const NS = 'http://www.w3.org/2000/svg';
 // a knob's travel for its DialStyle, [start, span] in degrees clockwise from 12 o'clock, as the JUCE
 // editor's dialStart / dialSpan: DialTop (0) 0 just left of 12 o'clock, 9 at about 10 o'clock (the AMS
-// knobs); Dial300 (1) the usual pot, 7 to 5 o'clock
-const dialArc = (e) => (e.style === 1 ? [-150, 300] : [-10, 288]);
+// knobs); Dial300 (1) the usual pot, 7 to 5 o'clock. Read through DialMask (3), as the editor does: the bits
+// above it are PotStyle (PotSpun, the DP/4's knobs)
+const dialArc = (e) => ((e.style & 3) === 1 ? [-150, 300] : [-10, 288]);
 const ALPHA14 = [
   0x0000, 0x0006, 0x0202, 0x12CE, 0x12ED, 0x0C24, 0x2359, 0x0400, 0x2400, 0x0900, 0x3FC0, 0x12C0, 0x0800, 0x00C0, 0x0000, 0x0C00,
   0x0C3F, 0x0006, 0x00DB, 0x008F, 0x00E6, 0x2069, 0x00FD, 0x0007, 0x00FF, 0x00EF, 0x1200, 0x0A00, 0x2400, 0x00C8, 0x0900, 0x1083,
