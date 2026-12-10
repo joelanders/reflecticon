@@ -61,9 +61,12 @@ V3 nrm(V3 v) {
     const float l = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
     return {v.x / l, v.y / l, v.z / l};
 }
-// the light: above and a little to the left; the softbox the metal reflects: straight above, tilted to the viewer
-const V3 kL = nrm({-0.15f, -0.75f, 0.95f});
-const V3 kHv = nrm({kL.x, kL.y, kL.z + 1});
+// toward the light (PanelBaker::Light: by default above and a little to the left); the softbox the metal
+// reflects: straight above, tilted to the viewer
+V3 lightDir(const PanelBaker::Light& l) {
+    const float e = l.elevation * kPi / 180.0f, a = l.azimuth * kPi / 180.0f;
+    return nrm({-std::sin(a) * std::cos(e), -std::cos(a) * std::cos(e), std::sin(e)});
+}
 const V3 kSB = nrm({0, -0.62f, 0.78f});
 constexpr float kSpun[5] = {-0.26f, -0.13f, 0, 0.13f, 0.26f};   // a turned surface's normals tilt radially
 
@@ -117,13 +120,43 @@ KeyShape keyShape(const E& e) {
     }
 }
 
+// switch kinds: a slide switch (styles 2, 3) or a bat toggle thrown up / down (0, 1) or sideways (4, 5)
+bool slideSwitch(const E& e) { return e.style == 2 || e.style == 3; }
+bool sideways(const E& e) { return e.style >= 4; }
+
+// a bat toggle as the panel shows it, in mm: a hex nut, the threaded bushing through it, and the chrome lever
+// leaning out of the bushing toward its throw, flaring to its rounded end
+struct Bat {
+    float S;          // across the throw: the element's short side
+    float F, nutT;    // the nut across its flats, and its height
+    float Rb, bushT;  // the bushing's radius and the height of its top
+    float Rh;         // the hole the lever comes out of
+    float z0, Lp, Lz; // the lever's pivot height, and how far it reaches across the panel and out of it
+    float r0, r1;     // its radius at the bushing and at its end
+};
+Bat bat(const E& e) {
+    Bat b;
+    b.S = sideways(e) ? e.h : e.w;
+    const float along = sideways(e) ? e.w : e.h, lever = 0.7f * along, tilt = 25.0f * kPi / 180.0f;
+    b.F = 0.95f * b.S, b.nutT = 1.1f;
+    b.Rb = 0.36f * b.S, b.bushT = 2.7f;
+    b.Rh = 0.42f * b.Rb;
+    b.z0 = 2.2f, b.Lp = lever * std::sin(tilt), b.Lz = lever * std::cos(tilt);
+    b.r0 = 0.11f * b.S, b.r1 = 0.2f * b.S;
+    return b;
+}
+
 // the highest a moving part rises in any state (mm): how far the shadow march must look
 float partTop(const E& e) {
     switch (e.kind) {
     case E::Key: return e.style == E::Printed ? 0.0f : keyShape(e).H + 0.65f;
     case E::Pot: return std::clamp(0.84f * (std::min(e.w, e.h) / 2 - 0.2f), 3.0f, 8.5f);
     case E::Encoder: return std::clamp(0.8f * std::min(e.w, e.h) / 2.2f, 3.0f, 8.0f);
-    case E::Switch: return e.style >= 2 ? 1.4f : 2.2f + 3.5f + 0.15f * e.w;
+    case E::Switch: {
+        if (slideSwitch(e)) return 1.4f;
+        const Bat b = bat(e);
+        return b.z0 + b.Lz + b.r1;
+    }
     case E::Fader: return std::clamp(0.5f * std::min(e.w, e.h), 2.5f, 6.0f);
     default: return 0.0f;
     }
@@ -236,8 +269,13 @@ void PanelBaker::bake(const PanelLayout& L, int w, int h, const uint32_t* print,
             break;
         }
         case E::Switch:
-            if (e.style >= 2) p.foot = toPx(e.x, e.y, e.x + e.w, e.y + e.h, 2);
-            else p.foot = toPx(cx - e.w * 0.3f, cy - e.h * 0.6f, cx + e.w * 0.3f, cy + e.h * 0.6f, 2);
+            if (slideSwitch(e)) {
+                p.foot = toPx(e.x, e.y, e.x + e.w, e.y + e.h, 2);
+            } else {   // the lever either way
+                const Bat b = bat(e);
+                const float a = b.Lp + b.r1 + 0.3f, c = b.r1 + 0.3f;
+                p.foot = sideways(e) ? toPx(cx - a, cy - c, cx + a, cy + c, 2) : toPx(cx - c, cy - a, cx + c, cy + a, 2);
+            }
             break;
         case E::Fader: p.foot = toPx(e.x, e.y, e.x + e.w, e.y + e.h, 2); break;
         default: continue;
@@ -288,7 +326,8 @@ PanelBaker::Rect PanelBaker::update() {
     }
     clip_ = {0, 0, W_, H_};
     // what changed casts shadows away from the light, and its occlusion reaches a blur's width
-    const int ao = 2 * std::max(2, int(std::lround(1.1f * s_))) + 2;
+    const int ao = 2 * std::max(2, int(std::lround(light_.aoMm * s_))) + 2;
+    const V3 kL = lightDir(light_);
     const float lxy = hyp(kL.x, kL.y), reach = maxH_ / (kL.z / lxy) * s_;
     const int ex = int(std::ceil(-kL.x / lxy * reach)), ey = int(std::ceil(-kL.y / lxy * reach));
     Rect S{R.x0 - ao - std::max(0, -ex), R.y0 - ao - std::max(0, -ey), R.x1 + ao + std::max(0, ex), R.y1 + ao + std::max(0, ey)};
@@ -335,6 +374,15 @@ void PanelBaker::drawStatic(const E& e, int index) {
             });
         }
         break;
+    case E::Frame:
+        if (e.style == 2) {   // a plate set into the face: the face round it stands proud, its lip rounded
+            const float rad = e.size > 0 ? e.size : 0.5f;
+            box(0, 0, L_->width, L_->height, [&](float x, float y, size_t i, int, int) {
+                if (h_[i] < -0.5f) return;   // past the face's rounded corners
+                h_[i] += kSunkMm * ss(0, 0.7f, sdRR(x, y, cx, cy, hw, hh, rad));
+            });
+        }
+        break;
     case E::Window:
     case E::Pixels: {   // a cutout with the glass set back in it; the cutout's lower wall catches the light
         const bool lcd = e.kind == E::Pixels;
@@ -366,22 +414,25 @@ void PanelBaker::drawStatic(const E& e, int index) {
         }
         break;
     case E::Switch:
-        if (e.style >= 2) {   // a slide switch's slot
+        if (slideSwitch(e)) {   // a slide switch's slot
             box(e.x, e.y, e.x + e.w, e.y + e.h, [&](float x, float y, size_t i, int, int) {
                 const float d = sdRR(x, y, cx, cy, hw, hh, 0.3f), c = cov(d);
                 if (c > 0) put(i, -0.9f * ss(0, 0.2f, -d), hole, mHole, c);
             });
-        } else {   // a toggle's hex nut and threaded bushing
-            const float Rn = e.w * 0.3f, Rb = e.w * 0.185f;
-            const Al nut = lin(0xc4c4c0), bush = lin(0x4a4a48);
-            box(cx - Rn, cy - Rn, cx + Rn, cy + Rn, [&](float x, float y, size_t i, int, int) {
+        } else {   // a toggle's hex nut (its top edges chamfered), the plated bushing through it and the lever's hole
+            const Bat b = bat(e);
+            const float hf = b.F / 2, R = hf / std::cos(kPi / 6);
+            const Al nut = lin(0xc2c2bc), bush = lin(0xb4b4b0);
+            box(cx - R, cy - R, cx + R, cy + R, [&](float x, float y, size_t i, int, int) {
                 const float dx = x - cx, dy = y - cy, r = hyp(dx, dy);
                 float hx = 0;
                 for (float an : {kPi / 6, kPi / 2, 5 * kPi / 6}) hx = std::max(hx, std::abs(dx * std::cos(an) + dy * std::sin(an)));
-                const float dn = hx - Rn * std::cos(kPi / 6), cn = cov(dn);
-                if (cn > 0) put(i, 1.0f * ss(0, 0.25f, -dn), nut, mSatin, cn);
-                const float cb = cov(r - Rb);
-                if (cb > 0) put(i, 1.0f + 1.2f * ss(0, 0.2f, Rb - r) - (std::sin(r * 40.0f) > 0 ? 0.04f : 0.0f), bush, mScrew, cb);
+                const float dn = hx - hf, cn = cov(dn);
+                if (cn > 0) put(i, b.nutT - std::max(0.0f, dn + 0.35f), nut, mSatin, cn);
+                const float db = r - b.Rb, cb = cov(db);
+                if (cb > 0) put(i, b.bushT - std::max(0.0f, db + 0.3f) - (db > -0.6f && std::sin(r * 28.0f) > 0 ? 0.05f : 0.0f), bush, mScrew, cb);
+                const float ch = cov(r - b.Rh);
+                if (ch > 0) put(i, b.bushT - 1.2f, hole, mHole, ch);
             });
         }
         break;
@@ -487,7 +538,8 @@ void PanelBaker::drawPot(const E& e, float p) {
     const Al line = spun ? lin(0xf8f8f4) : capLum > 0.35f ? lin(0x2a2a2a) : lin(0xf4f4f0);
     // the skirt: knurled black (spun, coloured) or silver; the cap on it
     const int ridges = spun ? 60 : 48;
-    const float capR = spun ? 0.9f * R : coloured ? 0.76f * R : 0.68f * R, knurl = std::max(0.12f, 0.028f * R);
+    const bool wide = coloured && (e.style & E::PotWideCap) != 0;
+    const float capR = spun ? 0.9f * R : wide ? 0.88f * R : coloured ? 0.76f * R : 0.68f * R, knurl = std::max(0.12f, 0.028f * R);
     const float chamfer = std::max(0.25f, 0.08f * R), skirtH = spun ? 0.8f * H : 0.84f * H;
     box(cx - R, cy - R, cx + R, cy + R, [&](float x, float y, size_t i, int, int) {
         const float dx = x - cx, dy = y - cy, r = hyp(dx, dy);
@@ -504,7 +556,7 @@ void PanelBaker::drawPot(const E& e, float p) {
             m = coloured ? mColour : mSpun;
             if (m == mSpun) rd_[2 * i] = int8_t(std::lround(127 * dx / std::max(r, 1e-4f))), rd_[2 * i + 1] = int8_t(std::lround(127 * dy / std::max(r, 1e-4f)));
             if (spun || coloured) {   // a painted pointer line
-                const float from = coloured ? 0.1f * R : 0.0f, to = spun ? 0.86f * R : 0.72f * R, wd = 0.045f * R;
+                const float from = coloured ? 0.1f * R : 0.0f, to = spun ? 0.86f * R : capR - 0.04f * R, wd = 0.045f * R;
                 const float cl = clamp01(0.5f - (across - wd) * s_) * ss(from - 0.1f, from, along) * (1 - ss(to, to + 0.1f, along));
                 if (cl > 0) col = mix(col, line, cl), m = cl > 0.5f ? mCream : m;
             } else {   // the silver cap's pointer is a groove
@@ -573,7 +625,7 @@ void PanelBaker::drawEncoder(const E& e, float turns) {
 
 void PanelBaker::drawSwitch(const E& e, bool on) {
     const float cx = e.x + e.w / 2, cy = e.y + e.h / 2;
-    if (e.style >= 2) {   // the ribbed slider at one end of its slot
+    if (slideSwitch(e)) {   // the ribbed slider at one end of its slot
         const bool left = on == (e.style == 2);
         const float sw = e.w * 0.52f, hw = sw / 2, hh = e.h * 0.45f, kx = left ? e.x + hw : e.x + e.w - hw;
         const Al col = lin(0x2a2b2e);
@@ -587,20 +639,32 @@ void PanelBaker::drawSwitch(const E& e, bool on) {
         });
         return;
     }
-    // a bat lever, seen nearly end-on: it leans up or down from the bushing and rises toward its tip
-    const bool up = on == (e.style == 1);
-    const float len = e.h * 0.4f, wid = e.w * 0.24f, rw = wid / 2, rb = wid * 0.625f;
-    const float tipY = cy + (up ? -1.0f : 1.0f) * len * 0.9f, base = 2.2f, rise = 3.5f;
-    const Al chrome = lin(0xdcdcd8);
-    box(cx - rb, std::min(cy, tipY) - rb, cx + rb, std::max(cy, tipY) + rb, [&](float x, float y, size_t i, int, int) {
-        const float tt = clamp01((y - cy) / (tipY - cy)), q = hyp(x - cx, y - (cy + (tipY - cy) * tt));
-        float h = -1;
-        if (q < rw) h = base + rise * tt + std::sqrt(rw * rw - q * q);
-        const float db = hyp(x - cx, y - tipY);
-        if (db < rb) h = std::max(h, base + rise + std::sqrt(rb * rb - db * db));
-        const float c = std::max(cov(q - rw), cov(db - rb));
-        if (c > 0 && h > 0) put(i, h, chrome, mSatin, c);
-    });
+    // the bat lever: a sweep of spheres from the bushing's hole, leaning out toward the throw and flaring to its
+    // rounded end. Seen from the front it is short; it stands well proud, so it throws a long shadow
+    const Bat b = bat(e);
+    const bool side = sideways(e), fwd = side ? on == (e.style == 4) : on == (e.style == 1);   // thrown up / right
+    const float ux = side ? (fwd ? 1.0f : -1.0f) : 0.0f, uy = side ? 0.0f : (fwd ? -1.0f : 1.0f);
+    constexpr int N = 28;
+    float sx[N + 1], sy[N + 1], sz[N + 1], sr[N + 1];
+    for (int k = 0; k <= N; k++) {
+        const float t = float(k) / N;
+        sx[k] = cx + ux * b.Lp * t, sy[k] = cy + uy * b.Lp * t, sz[k] = b.z0 + b.Lz * t;
+        sr[k] = b.r0 + (b.r1 - b.r0) * std::pow(t, 1.6f);
+    }
+    const Al chrome = lin(0xe2e2de);
+    const float ex = cx + ux * b.Lp, ey = cy + uy * b.Lp;
+    box(std::min(cx, ex) - b.r1, std::min(cy, ey) - b.r1, std::max(cx, ex) + b.r1, std::max(cy, ey) + b.r1,
+        [&](float x, float y, size_t i, int, int) {
+            float h = -1e9f, dmin = 1e9f, edge = 0;
+            for (int k = 0; k <= N; k++) {
+                const float dx = x - sx[k], dy = y - sy[k], d2 = dx * dx + dy * dy, rr = sr[k] * sr[k];
+                if (d2 < rr) h = std::max(h, sz[k] + std::sqrt(rr - d2));
+                const float g = std::sqrt(d2) - sr[k];
+                if (g < dmin) dmin = g, edge = sz[k];   // the silhouette is the nearest sphere's equator
+            }
+            const float c = cov(dmin);
+            if (c > 0) put(i, h > -1e8f ? h : edge, chrome, mMetal, c);
+        });
 }
 
 void PanelBaker::drawFader(const E& e, float p) {
@@ -625,7 +689,7 @@ void PanelBaker::drawFader(const E& e, float p) {
 void PanelBaker::shade(const Rect& r) {
     if (r.empty()) return;
     // ambient occlusion from the height blurred (two box passes) over a window around r
-    const int br = std::max(2, int(std::lround(1.1f * s_)));
+    const int br = std::max(2, int(std::lround(light_.aoMm * s_)));
     const Rect w{std::max(0, r.x0 - 2 * br - 1), std::max(0, r.y0 - 2 * br - 1), std::min(W_, r.x1 + 2 * br + 1), std::min(H_, r.y1 + 2 * br + 1)};
     const int ww = w.x1 - w.x0, wh = w.y1 - w.y0, n = 2 * br + 1;
     std::vector<float> a(size_t(ww) * size_t(wh)), b(a.size());
@@ -652,11 +716,13 @@ void PanelBaker::shade(const Rect& r) {
             }
         }
     }
+    const V3 kL = lightDir(light_), kHv = nrm({kL.x, kL.y, kL.z + 1});
     const float lxy = hyp(kL.x, kL.y), ldx = kL.x / lxy, ldy = kL.y / lxy, tanE = kL.z / lxy;
+    const float soft = light_.soft, amb = light_.ambient, dir = light_.direct;
     const float st = std::max(1.0f, 0.22f * s_), stm = st / s_;
     const int steps = std::min(600, int(std::ceil((maxH_ + 1.5f) / tanE / stm)) + 2);   // from the bottom of a key hole
     std::vector<float> inv(size_t(steps) + 1);   // the penumbra's width at each step
-    for (int k = 1; k <= steps; k++) inv[size_t(k)] = 1.0f / (0.45f * float(k) * stm + 0.06f);
+    for (int k = 1; k <= steps; k++) inv[size_t(k)] = 1.0f / (soft * float(k) * stm + 0.06f);
     // the highest point a ray from each 16 px tile can meet: past it the march can stop
     constexpr int T = 16;
     const int tw = (W_ + T - 1) / T, th = (H_ + T - 1) / T;
@@ -733,7 +799,7 @@ void PanelBaker::shade(const Rect& r) {
                 k = ev * ao * (0.45f + 0.55f * vis) + 0.3f * ndl * vis * ao;   // rough metal: some diffuse too
                 sp = std::pow(ndh, 90.0f) * vis;
             } else {
-                k = 0.28f * ao + 0.85f * ndl * vis;
+                k = amb * ao + dir * ndl * vis;
                 sp = P.spec > 0 ? P.spec * std::pow(ndh, P.shin) * vis * (0.4f + 0.6f * ao) : 0.0f;
             }
             const Al al = albedo(i);

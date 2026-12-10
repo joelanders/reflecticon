@@ -25,12 +25,24 @@ public:
         float r, g, b;
     };
     static constexpr float kPressMm = 0.2f;   // how far down the panel a pressed key's cap moves in the picture
+    static constexpr float kSunkMm = 1.6f;    // how far the face stands above a set-in plate (Frame style 2)
+    struct Light {   // the one light, from above the panel; the defaults are the house look
+        float elevation = 51.2f;   // degrees above the panel: lower throws longer shadows
+        float azimuth = 11.3f;     // degrees left of straight up that it comes from
+        float soft = 0.45f;        // how fast a shadow's edge blurs: mm of penumbra per mm from what throws it
+        float ambient = 0.28f;     // the light filling the shadows, against
+        float direct = 0.85f;      // the lamp's own on a surface facing it
+        float aoMm = 1.1f;         // how far the darkening in the gaps round the parts reaches
+    };
 
     // w x h pixels for the whole layout (its px per mm is w / L.width). print: the layout's printed
     // artwork over a clear image (legends, frames, plates, logos, dial numerals); caps: each key's
     // legend at the key's up position. Premultiplied 0xAARRGGBB, w * h, row by row; either may be null.
     // The layout must outlive the baker or the next bake.
     void bake(const PanelLayout& L, int w, int h, const uint32_t* print, const uint32_t* caps);
+    // The light the next bake() uses.
+    void setLight(const Light& l) { light_ = l; }
+    const Light& light() const { return light_; }
     // A moving part's state, by element index: a key 1 when in (held or locked), a switch 1 when on, a
     // pot or fader its proportion of travel 0..1, an encoder its angle in turns. Takes effect at update().
     void set(int element, float v);
@@ -67,6 +79,7 @@ private:
     Rect toPx(float x0, float y0, float x1, float y1, int pad) const;
 
     const PanelLayout* L_ = nullptr;
+    Light light_;
     float s_ = 0, maxH_ = 0;
     int W_ = 0, H_ = 0;
     Rect clip_;

@@ -407,7 +407,7 @@ int main(int argc, char** argv) {
     {
         using E = kit::PanelElement;
         kit::PanelLayout L;
-        L.width = 84, L.height = 30, L.face = 0xff161616, L.ink = 0xffd6d6cf;
+        L.width = 100, L.height = 30, L.face = 0xff161616, L.ink = 0xffd6d6cf;
         auto add = [&](E::Kind k, float x, float y, float w, float h, int style) {
             E e;
             e.kind = k, e.x = x, e.y = y, e.w = w, e.h = h, e.style = style, e.id = int(L.elements.size());
@@ -415,6 +415,7 @@ int main(int argc, char** argv) {
             return int(L.elements.size()) - 1;
         };
         add(E::Hole, 2, 2, 3, 3, 1);
+        L.elements[size_t(add(E::Frame, 6, 14, 21, 12, 2))].colour = 0xffbcbdb9;   // a plate set into the face, the keys on it
         add(E::Window, 30, 3, 20, 8, 0);
         const int key = add(E::Key, 8, 16, 8, 8, E::DarkSquare);
         add(E::Led, 11, 17, 2, 2, E::LedRound);   // on the key
@@ -423,6 +424,7 @@ int main(int argc, char** argv) {
         const int enc = add(E::Encoder, 46, 15, 12, 12, E::EncoderSpun);
         const int sw = add(E::Switch, 62, 15, 6, 10, 0);
         const int fader = add(E::Fader, 74, 3, 5, 25, 0);
+        const int side = add(E::Switch, 84, 5, 11, 6, 4);   // a toggle thrown sideways
         const int w = int(L.width * 6), h = int(L.height * 6);
         const size_t n = size_t(w) * size_t(h);
         auto worst = [&](const uint32_t* x, const uint32_t* y) {
@@ -431,18 +433,28 @@ int main(int argc, char** argv) {
                 for (int sh : {0, 8, 16}) d = std::max(d, std::abs(int(x[i] >> sh & 255) - int(y[i] >> sh & 255)));
             return d;
         };
-        const std::pair<int, float> moves[] = {{key, 1}, {cream, 1}, {pot, 0.8f}, {enc, 0.3f}, {sw, 1}, {fader, 0.7f}};
-        kit::PanelBaker a, b;
-        a.bake(L, w, h, nullptr, nullptr);
-        const std::vector<uint32_t> before(a.pixels(), a.pixels() + n);
-        for (auto [el, v] : moves) a.set(el, v);
-        const auto r = a.update();
-        b.bake(L, w, h, nullptr, nullptr);
-        for (auto [el, v] : moves) b.set(el, v);
-        b.bake(L, w, h, nullptr, nullptr);   // the same layout again keeps the states: a fresh bake of them
-        const int d1 = worst(a.pixels(), b.pixels()), moved = worst(a.pixels(), before.data());
-        check(!r.empty() && moved > 16 && d1 <= 1, "the baked panel: after six parts move, the update draws what a fresh bake does (worst " +
-                                                       std::to_string(d1) + "/255; " + std::to_string(moved) + " from before)");
+        const std::pair<int, float> moves[] = {{key, 1}, {cream, 1}, {pot, 0.8f}, {enc, 0.3f}, {sw, 1}, {fader, 0.7f}, {side, 1}};
+        kit::PanelBaker::Light low;   // a lower, softer light: longer shadows reach further from what moved
+        low.elevation = 35, low.azimuth = 25, low.soft = 0.9f, low.ambient = 0.33f, low.aoMm = 1.6f;
+        std::vector<uint32_t> before;
+        kit::PanelBaker::Light house;
+        for (const auto* lp : {&house, &low}) {
+            const auto& light = *lp;
+            kit::PanelBaker a, b;
+            a.setLight(light), b.setLight(light);
+            a.bake(L, w, h, nullptr, nullptr);
+            const std::vector<uint32_t> was(a.pixels(), a.pixels() + n);
+            if (before.empty()) before = was;
+            for (auto [el, v] : moves) a.set(el, v);
+            const auto r = a.update();
+            b.bake(L, w, h, nullptr, nullptr);
+            for (auto [el, v] : moves) b.set(el, v);
+            b.bake(L, w, h, nullptr, nullptr);   // the same layout again keeps the states: a fresh bake of them
+            const int d1 = worst(a.pixels(), b.pixels()), moved = worst(a.pixels(), was.data());
+            check(!r.empty() && moved > 16 && d1 <= 1, std::string("the baked panel") + (lp == &low ? ", lit low and soft" : "") +
+                                                           ": after seven parts move, the update draws what a fresh bake does (worst " +
+                                                           std::to_string(d1) + "/255; " + std::to_string(moved) + " from before)");
+        }
         kit::PanelBaker c;
         c.bake(L, w, h, nullptr, nullptr);
         c.set(key, 1);

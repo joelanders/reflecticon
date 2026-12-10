@@ -432,7 +432,7 @@ public:
         } else if (e.id >= 0) {
             on_ = proc.host().panel_input_value(e.id) > 0.5f;
         } else {
-            on_ = e.style == 1;   // not emulated: shown in its normal position
+            on_ = e.style == 1 || e.style == 4;   // not emulated: shown in its normal position
             setMouseCursor(juce::MouseCursor::NormalCursor);
         }
         if (e.id >= 0 || attachment_) setMouseCursor(juce::MouseCursor::PointingHandCursor);
@@ -453,7 +453,7 @@ public:
         const float s = v_.pxPerMm();
         auto r = getLocalBounds().toFloat();
         const auto c = r.getCentre();
-        if (e_.style >= 2) {   // a slide switch: a dark slot, the ribbed slider at one end
+        if (e_.style == 2 || e_.style == 3) {   // a slide switch: a dark slot, the ribbed slider at one end
             const bool left = on_ == (e_.style == 2);
             g.setColour(juce::Colour(0xff050505));
             g.fillRoundedRectangle(r, 0.3f * s);
@@ -474,16 +474,18 @@ public:
             }
             return;
         }
-        const bool up = on_ == (e_.style == 1);
-        // the nut and bushing (sized from the element: about 0.6 and 0.37 of its width)
-        const float W = e_.w * s;
+        // a sideways toggle (styles 4, 5) is the upright one turned a quarter clockwise: its up is right
+        const bool side = e_.style >= 4, up = on_ == (e_.style == 1 || e_.style == 4);
+        if (side) g.addTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::halfPi, c.x, c.y));
+        // the nut and bushing (sized from the element: about 0.6 and 0.37 of its short side)
+        const float W = (side ? e_.h : e_.w) * s;
         juce::ColourGradient ng(juce::Colour(0xffc8c8c4), c.x - W * 0.3f, c.y - W * 0.3f, juce::Colour(0xff5a5a58), c.x + W * 0.3f, c.y + W * 0.3f, false);
         g.setGradientFill(ng);
         g.fillEllipse(juce::Rectangle<float>(W * 0.6f, W * 0.6f).withCentre(c));
         g.setColour(juce::Colour(0xff3a3a38));
         g.fillEllipse(juce::Rectangle<float>(W * 0.37f, W * 0.37f).withCentre(c));
         // the bat lever, seen nearly end-on: a short chrome stub up or down
-        const float len = e_.h * 0.4f * s, wid = W * 0.24f;
+        const float len = (side ? e_.w : e_.h) * 0.4f * s, wid = W * 0.24f;
         auto lever = juce::Rectangle<float>(wid, len).withCentre({c.x, up ? c.y - len * 0.45f : c.y + len * 0.45f});
         juce::ColourGradient cg(juce::Colour(0xfff0f0ee), lever.getX(), 0, juce::Colour(0xff7a7a78), lever.getRight(), 0, false);
         g.setGradientFill(cg);
@@ -648,6 +650,22 @@ PanelView::PanelView(Processor& p) : proc_(p), layout_(p.info().panel) {
     setWantsKeyboardFocus(true);
     setOpaque(true);
     baked_ = juce::SystemStats::getEnvironmentVariable("KIT_PANEL", "baked") != "classic";
+    // KIT_LIGHT tries another light on the baked panel, e.g. "soft=0.9 elevation=40 ambient=0.32": any of
+    // elevation, azimuth (degrees), soft, ambient, direct, ao (mm); see PanelBaker::Light
+    if (baked_) {
+        auto l = baker_.light();
+        for (auto& kv : juce::StringArray::fromTokens(juce::SystemStats::getEnvironmentVariable("KIT_LIGHT", {}), " ,;", "")) {
+            const auto k = kv.upToFirstOccurrenceOf("=", false, false).trim();
+            const float v = kv.fromFirstOccurrenceOf("=", false, false).getFloatValue();
+            if (k == "elevation") l.elevation = v;
+            else if (k == "azimuth") l.azimuth = v;
+            else if (k == "soft") l.soft = v;
+            else if (k == "ambient") l.ambient = v;
+            else if (k == "direct") l.direct = v;
+            else if (k == "ao") l.aoMm = v;
+        }
+        baker_.setLight(l);
+    }
     knobLook_ = std::make_unique<KnobLook>();
     faderLook_ = std::make_unique<FaderLook>();
     ledInKey_.assign(layout_.elements.size(), false);
@@ -827,9 +845,15 @@ bool PanelView::paintPrinted(juce::Graphics& g, size_t i) {
     const auto r = mm(e.x, e.y, e.w, e.h);
     switch (e.kind) {
     case E::Frame:
-        if (e.style == 1) {   // a filled plate; size = its corner radius in mm (default 0.5)
-            g.setColour(argb(e.colour, 0xffb0b0b0));
-            g.fillRoundedRectangle(r, (e.size > 0 ? e.size : 0.5f) * s);
+        if (e.style == 1 || e.style == 2) {   // a filled plate; size = its corner radius in mm (default 0.5)
+            const auto col = argb(e.colour, 0xffb0b0b0);
+            const float rad = (e.size > 0 ? e.size : 0.5f) * s;
+            if (e.style == 2 && !baked_) {   // set into the face: the baked finish lights the step, flat ones draw its shadowed rim
+                g.setColour(col.withMultipliedBrightness(0.75f));
+                g.fillRoundedRectangle(r.expanded(0.4f * s), rad + 0.3f * s);
+            }
+            g.setColour(col);
+            g.fillRoundedRectangle(r, rad);
         } else if (e.text.empty()) {
             g.setColour(ink.withAlpha(0.9f));
             g.drawRoundedRectangle(r, 0.4f * s, std::max(1.0f, 0.32f * s));
