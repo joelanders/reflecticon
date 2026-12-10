@@ -62,9 +62,11 @@ struct PanelElement {
         Fader,    // a slide pot: `param` (host parameter) or `id` (PanelInput); vertical when h > w (top = max),
                   // else horizontal (right = max). x/y/w/h = the cap's whole travel; the cap is the short side
                   // by 0.75 of it. Printed scales are separate elements (Path, Text)
-        Pixels,   // a dot-matrix display (a graphic LCD) showing PanelState::pixels, PanelLayout::pixel_w x
-                  // pixel_h dots over x/y/w/h: `colour` = a dark dot, `style` = the backlit glass's colour
-                  // (ARGB as a number; 0 = a green backlight)
+        Pixels,   // a dot-matrix display (an LCD) showing PanelState::pixels, PanelLayout::pixel_w x pixel_h
+                  // dots over x/y/w/h: `colour` = a set dot (darker than the glass: a positive LCD's dark dot;
+                  // brighter: a negative LCD's lit one, with a glow), `style` = the backlit glass's colour (ARGB
+                  // as a number; 0 = a green backlight), `size` = a dot's share of its pitch (0 = 0.84). A
+                  // character LCD's dots come from core/hd44780.hpp
         Encoder,  // an endless knob in detents: one detent counter-clockwise is a press of key `id`, one
                   // clockwise a press of `id` + 1 (Machine::panel_key); `style` EncoderPush = it can be pushed, and
                   // pushing it is key `id` + 2 (EncoderStyle bits). `colour` = a coloured cap (0 = black), `text` = its legend
@@ -123,7 +125,7 @@ struct PanelState {
     std::vector<uint8_t> digits;      // per digit: bit 0 a .. bit 6 g, bit 7 dp (1 = lit)
     std::vector<uint8_t> leds;        // per LED: 0 dark .. 255 fully lit
     std::string alpha;                // alphanumeric display text
-    std::vector<uint8_t> pixels;      // a Pixels display, row by row from the top-left: 0 clear, 1 dark
+    std::vector<uint8_t> pixels;      // a Pixels display, row by row from the top-left: 0 clear, 1 set
     std::vector<int> held;            // keys the machine's own driver (easy mode) is holding now
     std::vector<int> locked;          // keys drawn locked in: a push-on / push-off button that is on, or the
                                       // pressed one of an interlocked row (the machine knows which)

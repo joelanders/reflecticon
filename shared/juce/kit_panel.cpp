@@ -877,16 +877,40 @@ void PanelView::paintPixels(juce::Graphics& g, const E& e) {
     g.fillRect(r);
     const int W = layout_.pixel_w, H = layout_.pixel_h;
     if (!state_.valid || W <= 0 || H <= 0 || state_.pixels.size() < size_t(W) * size_t(H)) return;
-    const float dx = r.getWidth() / float(W), dy = r.getHeight() / float(H);
-    g.setColour(argb(e.colour, 0xff1a2410));
+    // Every dot on its own, with a gap round it both ways, as on the glass (`size`: a dot's share of its pitch,
+    // 0 = 0.84). A dot brighter than the glass is a negative LCD's, the backlight shining through it: a glow spreads
+    // a little into the glass round it. A darker one is a positive LCD's: not quite opaque, with a faint shadow
+    // on the reflector behind it, below and to the right.
+    const auto dot = argb(e.colour, 0xff1a2410);
+    const bool lit = dot.getPerceivedBrightness() > glass.getPerceivedBrightness();
+    const float fill = e.size > 0 ? e.size : 0.84f;
+    const float dx = r.getWidth() / float(W), dy = r.getHeight() / float(H), w = dx * fill, h = dy * fill;
+    const float ox = r.getX() + dx * (1.0f - fill) / 2, oy = r.getY() + dy * (1.0f - fill) / 2;
+    juce::RectangleList<float> dots, near, far;
     for (int y = 0; y < H; y++)
-        for (int x = 0; x < W;) {   // runs of dark dots, each a little smaller than its cell
-            if (!state_.pixels[size_t(y) * size_t(W) + size_t(x)]) { x++; continue; }
-            int x1 = x;
-            while (x1 < W && state_.pixels[size_t(y) * size_t(W) + size_t(x1)]) x1++;
-            g.fillRect(r.getX() + float(x) * dx + dx * 0.06f, r.getY() + float(y) * dy + dy * 0.06f, float(x1 - x) * dx - dx * 0.12f, dy * 0.88f);
-            x = x1;
+        for (int x = 0; x < W; x++) {
+            if (!state_.pixels[size_t(y) * size_t(W) + size_t(x)]) continue;
+            const juce::Rectangle<float> d(ox + float(x) * dx, oy + float(y) * dy, w, h);
+            dots.addWithoutMerging(d);
+            if (lit) {
+                near.addWithoutMerging(d.expanded(dx * 0.3f, dy * 0.3f));
+                far.addWithoutMerging(d.expanded(dx * 0.8f, dy * 0.8f));
+            } else {
+                near.addWithoutMerging(d.translated(dx * 0.2f, dy * 0.2f));
+            }
         }
+    if (lit) {
+        g.setColour(dot.withAlpha(0.09f));
+        g.fillRectList(far);
+        g.setColour(dot.withAlpha(0.16f));
+        g.fillRectList(near);
+        g.setColour(dot);
+    } else {
+        g.setColour(juce::Colours::black.withAlpha(0.14f));
+        g.fillRectList(near);
+        g.setColour(dot.withAlpha(0.9f));
+    }
+    g.fillRectList(dots);
 }
 
 void PanelView::paintLed(juce::Graphics& g, const E& e, uint8_t level) {
