@@ -64,6 +64,13 @@ struct UiSnapshot {
     // --- Program ---------------------------------------------------------
     int32_t program;                   // index into lexcat::Catalog::programs, -1 = unknown
     int32_t variation;                 // 1..8 (the 224: 1)
+
+    // --- Requests the machine has not carried out yet --------------------
+    // The editor's dropdowns show these until the machine holds the value or
+    // the request ends without it, not the value the machine still has.
+    int32_t requestedRomSet;           // the set picked to boot next: index into romSets, -1 = none
+    int32_t requestedProgram;          // a program load pending or in flight, -1 = none
+    int32_t requestedVariation;        // a variation load pending or in flight, 0 = none
     // slider_k's stored byte (k = 1..36 at [k-1]), for the current program's
     // named sliders in catalog page/slot order (Program::generic). Entries
     // past the program's named-slider count are unused.
@@ -102,6 +109,9 @@ inline UiSnapshot defaultSnapshot() {
     s.selectedRomSet = -1;
     s.program = -1;
     s.variation = 1;
+    s.requestedRomSet = -1;
+    s.requestedProgram = -1;
+    s.requestedVariation = 0;
     s.levelDb = 0.0f;
     s.dryWet = 1.0f;
     s.outLeft = 0;
@@ -117,6 +127,40 @@ inline UiSnapshot defaultSnapshot() {
     }
     return s;
 }
+
+// The hardware panel (the unit's own remote, played key for key).
+enum class UiRemote : uint8_t {
+    None,       // no machine yet
+    Head224,    // the original 224's control head
+    Head224X,   // the 224X's control head
+    Larc,       // the LARC (224XL)
+};
+
+// What the remote shows now, published by the audio thread after every block
+// (the processor's PanelDriver) and read by the panel on its own timer.
+struct UiPanel {
+    uint32_t serial;          // bumped on every publish
+    UiRemote remote;
+    bool valid;               // a machine runs (else everything is dark)
+    bool operating;           // an operator task is typing on the remote (easy controls, automation)
+    bool inUse;               // the panel was played moments ago: the operator waits
+    // Control head: the nine LED bytes as lit (1 = lit), the service manual's
+    // table 3.2: 0-2 the digits (2 leftmost; bit 0 = a .. 6 = g, 7 = DP), 3
+    // PROGRAM 1-8, 4 IMED SET CALL SHIFT REG A-D, 5 SEC MS Hz KHz (bits 0-3)
+    // and OVFL (bit 4), 6/7 left/right headroom (bit 0 = 0 dB .. 4 = 24 dB)
+    // and select 1-3 / 4-6 (bits 5-7).
+    uint8_t leds[9];
+    // LARC: two display lines of 12, then the fader-label strip (6 x 4), as
+    // the firmware wrote them (spaces where nothing is shown).
+    char text[48];
+    // LARC: the bar meters, left then right, 16 bits each, low byte first.
+    uint8_t indicators[4];
+    // Where the remote's six pots / faders stand as the machine has them (the
+    // control head's pot positions; the LARC's last received fader values).
+    uint8_t positions[6];
+};
+
+static_assert(std::is_trivially_copyable_v<UiPanel>, "UiPanel must stay a plain struct");
 
 // Which control a gesture is for (hosts group automation by gestures).
 enum class UiGesture : uint8_t { Slider, Level, DryWet };
@@ -149,6 +193,16 @@ public:
 
     // Begin/end of a drag, for host automation gestures (k: slider_k, or 0).
     virtual void gesture(UiGesture which, int k, bool begin) = 0;
+
+    // --- Hardware panel (straight to the remote; see UiPanel) ---
+    // A key down or up: control head = bank * 8 + bit (bank 0 PROGRAM 1-8,
+    // 1 IMED SET CALL SHIFT REG A-D, 2 select 1-6); LARC = its make byte.
+    virtual void panelKey(int id, bool down) = 0;
+    // A pot (control head, 0-255) or fader (LARC, 2-254) to a position.
+    virtual void panelSlider(int slot, int value) = 0;
+    // Which view the editor shows (the processor remembers it for the next one).
+    virtual void setHardwareView(bool on) = 0;
+    virtual bool hardwareView() const = 0;
 };
 
 }  // namespace lexui
