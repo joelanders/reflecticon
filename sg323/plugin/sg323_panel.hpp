@@ -140,6 +140,8 @@ inline kit::PanelLayout sg323_layout() {
     // and its 0/10 (min/max, -/+) pair centre, which agree to 0.4 mm (re-measured 2026-11-24). All eight are
     // one knob: their caps measure 15.5 mm across in the photo (the red ones too: the blue and white ones
     // only look bigger there because the camera sees their sides), on a thin knurled rim
+    // All eight share one line. On the unit the red ones sit 1.0-1.5 mm lower (their caps in three straight
+    // photos), but drawn flat that offset just looks like a mistake.
     const uint32_t blue = 0xff2f6fd8, white = 0xffe2e0d8, red = 0xffe8241c;
     text(47.8f, 44.6f, "input");
     pot(47.8f, 61.2f, 18.0f, "inputLevel", blue);
@@ -159,14 +161,14 @@ inline kit::PanelLayout sg323_layout() {
     text(193.0f, 74.7f, "0", 2.2f), text(208.7f, 74.7f, "10", 2.2f);
 
     text(246.3f, 44.6f, "room");
-    pot(246.5f, 63.4f, 18.0f, "room", red);
+    pot(246.5f, 61.2f, 18.0f, "room", red);
     text(234.9f, 74.7f, "\xe2\x88\x92", 2.4f), text(258.3f, 74.7f, "+", 2.4f);
     text(294.2f, 44.6f, "pre delay");
-    pot(294.0f, 63.4f, 18.0f, "predelay", red);
+    pot(294.0f, 61.2f, 18.0f, "predelay", red);
     text(282.6f, 74.7f, "\xe2\x88\x92", 2.4f), text(305.3f, 74.7f, "+", 2.4f);
     text(342.4f, 44.6f, "decay");
     text(342.4f, 48.5f, "time");
-    pot(342.3f, 63.4f, 18.0f, "decay", red);
+    pot(342.3f, 61.2f, 18.0f, "decay", red);
     text(330.6f, 74.7f, "\xe2\x88\x92", 2.4f), text(354.2f, 74.7f, "+", 2.4f);
 
     // the override keys and power
