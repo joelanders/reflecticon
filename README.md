@@ -40,6 +40,10 @@ The plugin:
 
 <img width="560" alt="The plugin" src="https://github.com/user-attachments/assets/230c2c7c-5f06-43e8-8b63-90de70f8466e" />
 
+The plugin's hardware view (the 224's control head, and the 224XL's LARC):
+
+<img width="280" alt="The 224 control head" src="https://github.com/user-attachments/assets/8cfc7c9c-42fc-4749-a0e3-195e9fbc731c" /> <img width="280" alt="The 224XL LARC" src="https://github.com/user-attachments/assets/d5d79772-287a-414c-ba2f-cb6f7d78176a" />
+
 The other machines:
 
 <img width="750" alt="AMS RMX16" src="https://github.com/user-attachments/assets/c6661f52-9436-4772-92fe-3e8b707bc2e0" />
@@ -62,13 +66,15 @@ The other machines:
 
 <img width="300" alt="Sony DRE-2000" src="https://github.com/user-attachments/assets/7877b538-801c-4d2c-a630-1690a7410e26" />
 
-<img width="750" alt="Ensoniq DP/4" src="https://github.com/user-attachments/assets/4cd14fc6-3bb3-4b01-9495-ecc6f4311f37" />
+<img width="750" alt="Ensoniq DP/4" src="https://github.com/user-attachments/assets/37561a48-33ed-4895-9179-b1feb2fb28a1" />
 
 <img width="750" alt="Ensoniq DP/2" src="https://github.com/user-attachments/assets/64d1dcf6-4ef8-4c35-8f36-16e79e595675" />
 
-<img width="750" alt="Ensoniq DP/Pro" src="https://github.com/user-attachments/assets/9ae93dfb-4a26-4890-a6f0-889c6b703f72" />
+<img width="750" alt="Ensoniq DP/Pro" src="https://github.com/user-attachments/assets/aa258ef0-5eb8-4234-bdd1-0768252f5132" />
 
 <img width="750" alt="Korg DVP-1" src="https://github.com/user-attachments/assets/bd3c2820-e464-46fe-aa9a-f637b653fe00" />
+
+<img width="750" alt="Eventide H949 Harmonizer" src="https://github.com/user-attachments/assets/4857bb71-7c51-4954-a0af-750904226b44" />
 
 ## Layout
 
