@@ -136,7 +136,8 @@ inline kit::PanelLayout qrs_layout() {
     for (int r = 0; r < 4; r++) {
         key(159.0f, row[r], 1 + 2 * r, "\xe2\x88\x92", ""), L.elements.back().size = 8.0f;   // a long minus, half the cap wide
         key(174.7f, row[r], 2 + 2 * r, "+", ""), L.elements.back().size = 8.0f;
-        window(184.4f, win[r] - 4.6f, 213.4f, win[r] + 4.6f);
+        // the same window as the right-hand displays: on these the glass runs on past the third digit
+        window(185.0f, win[r] - 4.6f, 215.7f, win[r] + 4.6f);
         text(189.0f, win[r] + 0.8f, lunit[r], 1.7f);
         for (int d = 0; d < 3; d++) digit(196.6f + 7.0f * d, win[r], 3 * r + d);
         text(200.5f, win[r] + 6.7f, llab[r], 1.8f);
