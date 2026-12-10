@@ -101,8 +101,8 @@ std::vector<float> grain(int W, int H, float s) {
     return n;
 }
 
-float dialStart(const E& e) { return (e.style & E::DialMask) == E::Dial300 ? -150.0f * kPi / 180.0f : -10.0f * kPi / 180.0f; }
-float dialSpan(const E& e) { return (e.style & E::DialMask) == E::Dial300 ? 300.0f * kPi / 180.0f : 288.0f * kPi / 180.0f; }
+float dialStart(const E& e) { return (e.style & E::DialMask) == E::Dial300 ? -150.0f * kPi / 180.0f : 0.0f; }
+float dialSpan(const E& e) { return (e.style & E::DialMask) == E::Dial300 ? 300.0f * kPi / 180.0f : 270.0f * kPi / 180.0f; }
 
 struct KeyShape {
     float H, rad, bev, dish;
@@ -532,6 +532,33 @@ void PanelBaker::drawPot(const E& e, float p) {
     const float cx = e.x + e.w / 2, cy = e.y + e.h / 2, R = std::min(e.w, e.h) / 2 - 0.2f;
     const float a = dialStart(e) + clamp01(p) * dialSpan(e), ps = std::sin(a), pc = -std::cos(a);
     const float H = std::clamp(0.84f * R, 3.0f, 8.5f);
+    if (e.style & E::PotSkirted) {   // the AMS knob, in the DMX 15-80S photos' proportions: a 19.1 mm skirt, the index
+        // line engraved from its edge 1.9 mm in, a 14.5 mm knurled body, a 0.9 mm chamfer round a spun top
+        const float Rs = std::min(e.w, e.h) / 2 - 0.05f, Rb = 0.76f * Rs, ch = 0.065f * Rs;
+        const float lip = 0.35f, skirtTop = std::min(2.2f, 0.3f * H), knurl = std::max(0.08f, 0.012f * Rs);
+        const float lineIn = 0.8f * Rs, lineOut = Rs - 0.1f, lineW = 0.16f;   // half its width (a touch over the photo's, to show on screen)
+        // the skirt and chamfer are satin-turned and read light from any side (a mirror metal's would go dark facing away)
+        const Al skirt = lin(0xc4c4c0), top = lin(0xd6d6d2), chamfer = lin(0xe2e2de), engraved = lin(0x141416);
+        box(cx - Rs, cy - Rs, cx + Rs, cy + Rs, [&](float x, float y, size_t i, int, int) {
+            const float dx = x - cx, dy = y - cy, r = hyp(dx, dy), c = cov(r - Rs);
+            if (c <= 0) return;
+            rd_[2 * i] = int8_t(std::lround(127 * dx / std::max(r, 1e-4f))), rd_[2 * i + 1] = int8_t(std::lround(127 * dy / std::max(r, 1e-4f)));
+            const float Rk = Rb - knurl * (0.5f + 0.5f * std::cos(96.0f * (std::atan2(dx, -dy) - a)));   // the knurl turns with it
+            const float cb = cov(r - Rk);   // the body's share of the pixel
+            // the skirt: a shallow turned cone from a small lip, the index line engraved in it
+            float hs = lip + (skirtTop - lip) * clamp01((Rs - r) / (Rs - Rb));
+            Al cs = skirt;
+            uint8_t ms = mSatin;
+            const float along = dx * ps + dy * pc, across = std::abs(dx * pc - dy * ps);
+            const float cl = clamp01(0.5f - (across - lineW) * s_) * ss(lineIn - 0.05f, lineIn + 0.05f, along) * (1 - ss(lineOut - 0.05f, lineOut + 0.05f, along));
+            if (cl > 0) cs = mix(cs, engraved, cl), hs -= 0.12f * cl, ms = cl > 0.5f ? mBlack : ms;
+            // the body's top: the chamfer, then the spun face
+            const float t = clamp01((r - (Rb - ch)) / ch), ht = H - ch * t;
+            const uint8_t mt = t > 0.5f ? mSatin : mSpun;
+            put(i, hs + (ht - hs) * cb, mix(cs, mix(top, chamfer, t), cb), cb > 0.5f ? mt : ms, c);
+        });
+        return;
+    }
     const bool spun = (e.style & E::PotSpun) != 0, coloured = !spun && e.colour != 0;
     const Al black = lin(0x161616), silver = lin(0xc8c8c4), alu = lin(0xd6d6d2), groove = lin(0x141416);
     const Al capCol = coloured ? lin(e.colour) : alu;

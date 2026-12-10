@@ -101,12 +101,15 @@ struct PanelElement {
                     LedHidden = 3 };   // LedHidden: a round lamp behind the panel, unseen until it lights (the SP2016's OVERFLOW)
     enum AlphaStyle { AlphaDots = 1 };   // bits
     enum DigitStyle { Seven = 0, Sign = 1 };   // Sign: a TIL327-style +/- digit (g = minus, b = vertical)
-    enum DialStyle { DialTop = 0, Dial300 = 1,     // DialTop: 0 near 12 o'clock over 288 degrees (the AMS
-                     DialMask = 3 };               // knobs); Dial300: the usual pot, 7 to 5 o'clock
+    enum DialStyle { DialTop = 0, Dial300 = 1,     // DialTop: 0 at 12 o'clock to 9 at 9 o'clock, numerals close
+                     DialMask = 3 };               // round the skirt (the AMS knobs); Dial300: the usual pot, 7 to 5 o'clock
     enum PotStyle { PotSpun = 4,      // bits over the DialStyle: a spun-aluminium cap with a pointer line on a
                                       // black knurled skirt (the DP/4's level knobs); `colour` is then unused
-                    PotWideCap = 8 }; // a coloured cap nearly the knob's width on a thin knurled rim (the Ursa
+                    PotWideCap = 8,   // a coloured cap nearly the knob's width on a thin knurled rim (the Ursa
                                       // Majors'); without it a coloured cap is about three quarters of the width
+                    PotSkirted = 16 };// turned aluminium: a wide shallow skirt carrying an engraved index line, a
+                                      // knurled body about three quarters of the width, a chamfered spun top (the
+                                      // AMS knobs); `colour` is then unused
 
     Kind kind = Text;
     float x = 0, y = 0, w = 0, h = 0;

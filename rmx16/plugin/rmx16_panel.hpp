@@ -65,13 +65,15 @@ inline kit::PanelLayout rmx16_layout() {
     auto pot = [&](float cx, float cy, float d, int id) {
         E e;
         e.kind = E::Pot;
-        e.x = cx - d / 2, e.y = cy - d / 2, e.w = e.h = d, e.id = id, e.text = "0123456789", e.size = 2.7f;
+        e.x = cx - d / 2, e.y = cy - d / 2, e.w = e.h = d, e.id = id, e.text = "0123456789", e.size = 2.8f;
+        e.style = E::DialTop | E::PotSkirted;   // the AMS knob, as the DMX 15-80S panel draws it
         add(e);
     };
     auto ppot = [&](float cx, float cy, float d, const char* param) {   // a host parameter's knob
         E e;
         e.kind = E::Pot;
-        e.x = cx - d / 2, e.y = cy - d / 2, e.w = e.h = d, e.param = param, e.text = "0123456789", e.size = 2.7f;
+        e.x = cx - d / 2, e.y = cy - d / 2, e.w = e.h = d, e.param = param, e.text = "0123456789", e.size = 2.8f;
+        e.style = E::DialTop | E::PotSkirted;
         add(e);
     };
     auto hole = [&](float cx, float cy, int style) {
@@ -99,17 +101,18 @@ inline kit::PanelLayout rmx16_layout() {
     text(47.6f, 42.7f, "in", 3.25f);
     text(66.4f, 45.2f, "o/flo", 3.25f);
     text(85.6f, 42.7f, "out", 3.25f);
-    ppot(47.5f, 60.8f, 19.5f, "input");
-    ppot(85.6f, 60.8f, 19.5f, "output");
+    ppot(47.5f, 60.8f, 19.0f, "input");
+    ppot(85.6f, 60.8f, 19.0f, "output");
     // o/flo (processing overflow) under its legend, then the level LEDs red, yellow, green (manual p.10)
-    led(66.4f, 50.0f, LedOverflow, 0xffff3020, 3.8f);
-    led(66.4f, 56.3f, LedLevel6, 0xffff3020, 3.8f);
-    led(66.4f, 63.6f, LedLevel12, 0xffffa020, 3.8f);
-    led(66.4f, 70.2f, LedLevel18, 0xff30d040, 3.8f);
+    // 5 mm LEDs (lenses 4.9 mm in the retrogear-2952 photo, the red ones reading larger as they glow), 6.6 mm apart
+    led(66.1f, 50.4f, LedOverflow, 0xffff3020, 4.9f);
+    led(66.1f, 57.0f, LedLevel6, 0xffff3020, 4.9f);
+    led(66.1f, 63.6f, LedLevel12, 0xffffa020, 4.9f);
+    led(66.1f, 70.2f, LedLevel18, 0xff30d040, 4.9f);
 
     // pot
     frame(102.4f, 2.9f, 132.6f, 75.4f);
-    pot(117.8f, 21.5f, 19.5f, InPot);
+    pot(117.8f, 21.5f, 19.0f, InPot);   // the AMS knob: the DMX 15-80S panel draws the same one
     text(117.5f, 44.4f, "pot", 3.25f);   // level with the function keys' labels, as in the photos
     hole(106.3f, 72.6f, 1);
     key(117.5f, 58.6f, 15.5f, 14.5f, 1, "", E::DarkSquare);
@@ -198,7 +201,7 @@ inline kit::PanelLayout rmx16_layout() {
     }
     text(439.45f, 29.7f, "off", 3.25f);
     hole(443.85f, 44.0f, 1);
-    led(439.45f, 59.5f, 10, 0xffff2a1a, 3.6f);
+    led(439.45f, 59.5f, 10, 0xffff2a1a, 4.9f);
     text(439.45f, 72.5f, "power", 3.25f);
 
     // the model strip

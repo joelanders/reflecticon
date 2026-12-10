@@ -51,10 +51,11 @@ inline kit::PanelLayout dmx1580_layout() {
         e.x = x0, e.y = y0, e.w = x1 - x0, e.h = y1 - y0;
         add(e);
     };
-    auto led = [&](float cx, float cy, int id, uint32_t col, float d = 2.8f) {
+    // every lamp on the panel is a 5 mm LED: lenses 4.9-5.1 mm across in the photos (the red ones read larger, glowing)
+    auto led = [&](float cx, float cy, int id, uint32_t col, int style = E::LedRound, float d = 4.9f) {
         E e;
         e.kind = E::Led;
-        e.x = cx - d / 2, e.y = cy - d / 2, e.w = e.h = d, e.id = id, e.colour = col;
+        e.x = cx - d / 2, e.y = cy - d / 2, e.w = e.h = d, e.id = id, e.colour = col, e.style = style;
         add(e);
     };
     auto key = [&](float cx, float cy, float w, float h, int id, const char* legend, int style, const char* hot = "") {
@@ -63,10 +64,13 @@ inline kit::PanelLayout dmx1580_layout() {
         e.x = cx - w / 2, e.y = cy - h / 2, e.w = w, e.h = h, e.id = id, e.text = legend, e.style = style, e.hotkey = hot;
         add(e);
     };
-    auto pot = [&](float cx, float cy, const char* param, float d = 13.5f) {
+    // the AMS knob (PotSkirted), as on the RMX16: a turned skirt 19.1 mm across, numerals 2.8 mm high close round it.
+    // Centres are the printed numeral rings' (the caps lean in a photo's perspective; the print does not)
+    auto pot = [&](float cx, float cy, const char* param, float d = 19.0f) {
         E e;
         e.kind = E::Pot;
-        e.x = cx - d / 2, e.y = cy - d / 2, e.w = e.h = d, e.param = param, e.text = "0123456789";
+        e.x = cx - d / 2, e.y = cy - d / 2, e.w = e.h = d, e.param = param, e.text = "0123456789", e.size = 2.8f;
+        e.style = E::DialTop | E::PotSkirted;
         add(e);
     };
     // style 0: the parameter is on with the lever down
@@ -98,7 +102,7 @@ inline kit::PanelLayout dmx1580_layout() {
     // stereo: in sep./mix, out sep./mix, output
     frame(33.1f, 40.6f, 109.2f, 75.4f);
     text(54.0f, 43.9f, "stereo");
-    led(54.0f, 49.6f, LedStereo, green);
+    led(53.7f, 49.7f, LedStereo, green);
     text(44.3f, 47.9f, "in");
     text(44.3f, 51.2f, "sep.");
     sw(43.6f, 59.7f, "monoIn");
@@ -108,26 +112,28 @@ inline kit::PanelLayout dmx1580_layout() {
     sw(61.6f, 59.7f, "mixOut");
     text(62.6f, 69.3f, "mix");
     text(91.4f, 43.9f, "output");
-    pot(89.3f, 61.3f, "out");
+    pot(92.0f, 60.6f, "out");
 
     // ch.a / ch.b: input, h/room LEDs, regen
     frame(111.7f, 2.9f, 188.0f, 75.4f);
     text(115.0f, 6.2f, "ch.a", 2.6f, E::Left);
     text(115.0f, 42.7f, "ch.b", 2.6f, E::Left);
-    pot(129.6f, 21.9f, "inA");
-    pot(170.1f, 21.9f, "fbGainA");
-    pot(129.6f, 61.3f, "inB");
-    pot(170.1f, 61.3f, "fbGainB");
-    text(151.0f, 6.2f, "6dB", 2.3f);
-    led(150.6f, 11.1f, LedA6, red, 2.6f);
-    led(150.6f, 17.4f, LedA12, amber, 2.6f);
-    led(150.6f, 23.9f, LedA18, green, 2.6f);
-    text(151.0f, 29.3f, "18dB", 2.3f);
-    text(151.0f, 47.9f, "6dB", 2.3f);
-    led(150.6f, 52.7f, LedB6, red, 2.6f);
-    led(150.6f, 59.3f, LedB12, amber, 2.6f);
-    led(150.6f, 65.9f, LedB18, green, 2.6f);
-    text(151.0f, 70.9f, "18dB", 2.3f);
+    // the knobs on two rows with the vco pair: ring centres at y 17.8 and 60.6 (retrogear-2943, re-measured 2026-12-10)
+    pot(130.1f, 17.8f, "inA");
+    pot(170.8f, 17.8f, "fbGainA");
+    pot(130.1f, 60.6f, "inB");
+    pot(170.8f, 60.6f, "fbGainB");
+    // the h/room columns, lens and lettering centres re-measured 2026-12-10 (the ch.b column was drawn 0.7-1.4 mm high)
+    text(151.0f, 6.3f, "6dB", 2.7f);
+    led(150.7f, 11.5f, LedA6, red);
+    led(150.7f, 17.6f, LedA12, amber);
+    led(150.7f, 24.1f, LedA18, green);
+    text(151.0f, 29.6f, "18dB", 2.7f);
+    text(151.0f, 48.6f, "6dB", 2.7f);
+    led(150.7f, 54.35f, LedB6, red);
+    led(150.7f, 60.65f, LedB12, amber);
+    led(150.7f, 67.0f, LedB18, green);
+    text(151.0f, 72.3f, "18dB", 2.7f);
     text(126.0f, 38.6f, "input");
     text(138.5f, 38.6f, "\xe2\x80\x94\xe2\x80\x94");
     text(152.0f, 38.6f, "h/room");
@@ -137,12 +143,12 @@ inline kit::PanelLayout dmx1580_layout() {
 
     // vco speed / depth
     frame(190.5f, 2.9f, 226.8f, 75.4f);
-    pot(209.0f, 17.3f, "vcoSpeed");
+    pot(209.2f, 17.8f, "vcoSpeed");
     text(209.0f, 33.9f, "speed");
     text(196.4f, 38.6f, "vco");
-    led(220.5f, 38.1f, LedRate, amber, 2.6f);
+    led(220.5f, 38.1f, LedRate, amber);
     text(209.0f, 43.5f, "depth");
-    pot(209.0f, 60.7f, "vcoDepth");
+    pot(209.2f, 60.6f, "vcoDepth");
 
     // norm/lock in, chan. a in phase/out
     frame(228.9f, 2.9f, 256.6f, 75.4f);
@@ -156,11 +162,11 @@ inline kit::PanelLayout dmx1580_layout() {
 
     // display
     frame(259.4f, 2.9f, 354.9f, 44.4f);
-    text(265.7f, 6.9f, "xtal");
-    led(265.7f, 13.1f, LedXtal, red);
-    led(265.7f, 20.2f, -1, 0xffd8c060);   // a third LED here, never seen lit: drawn dark
-    led(265.7f, 27.6f, LedVco, green);
-    text(265.7f, 32.9f, "vco");
+    text(266.0f, 6.9f, "xtal");
+    led(266.0f, 13.15f, LedXtal, red);
+    led(266.0f, 20.2f, -1, 0xffd8c060, E::LedClear);   // a third LED here, never seen lit: its lens is clear (grey) in the photos
+    led(266.0f, 27.95f, LedVco, green);
+    text(266.0f, 32.9f, "vco");
     text(306.6f, 5.9f, "delay \xc2\xb7 milliseconds", 2.2f);
     {
         E w;
@@ -176,17 +182,17 @@ inline kit::PanelLayout dmx1580_layout() {
         d.size = 2.25f;   // bold: ~13 % of the height (dim segments in the unlit photo; no lit photo)
         add(d);
     }
-    text(349.2f, 6.9f, "\xe2\x88\xa7", 2.45f);   // the ^ / v arrows: their LEDs are not lit by this firmware
-    led(349.2f, 13.1f, -1, red);
-    led(349.2f, 20.2f, -1, 0xffd8c060);
-    led(349.2f, 27.6f, -1, green);
-    text(349.2f, 33.9f, "\xe2\x88\xa8", 2.45f);
-    led(282.9f, 37.9f, LedA, amber);
-    led(307.7f, 37.9f, LedB, green);
-    led(332.2f, 37.9f, LedC, red);
+    text(349.6f, 6.9f, "\xe2\x88\xa7", 2.45f);   // the ^ / v arrows: their LEDs are not lit by this firmware
+    led(349.6f, 13.1f, -1, red);
+    led(349.6f, 20.2f, -1, 0xffd8c060, E::LedClear);
+    led(349.6f, 27.5f, -1, green);
+    text(349.6f, 33.9f, "\xe2\x88\xa8", 2.45f);
+    led(282.9f, 37.6f, LedA, amber);
+    led(307.5f, 37.6f, LedB, green);
+    led(332.5f, 37.6f, LedC, red);
     text(282.9f, 41.9f, "a");
-    text(307.7f, 41.9f, "b");
-    text(332.2f, 41.9f, "c");
+    text(307.5f, 41.9f, "b");
+    text(332.5f, 41.9f, "c");
 
     // xtal/vco, nudge
     frame(259.4f, 47.3f, 354.9f, 75.4f);
@@ -195,7 +201,7 @@ inline kit::PanelLayout dmx1580_layout() {
     text(268.8f, 68.7f, "vco");
     key(294.6f, 60.3f, 17.0f, 16.0f, 0x11, "", E::LightSquare, "DOWN");
     text(294.6f, 71.9f, "down");
-    led(313.3f, 58.9f, -1, 0xff303030, 2.4f);   // the hole between the nudge keys: not identified
+    led(313.3f, 58.9f, -1, 0xff303030, E::LedRound, 2.4f);   // the hole between the nudge keys: not identified
     text(313.3f, 65.7f, "nudge");
     key(332.9f, 60.3f, 17.0f, 16.0f, 0x10, "", E::LightSquare, "UP");
     text(332.9f, 71.9f, "up");
@@ -224,7 +230,7 @@ inline kit::PanelLayout dmx1580_layout() {
     text(439.3f, 8.9f, "on");
     sw(439.3f, 17.7f, "", 1);
     text(439.3f, 26.3f, "off");
-    led(439.3f, 33.3f, LedPower, red);
+    led(439.45f, 34.0f, LedPower, red);
     text(439.0f, 39.1f, "power");
     frame(429.4f, 47.3f, 449.5f, 75.4f);
     sw(439.3f, 60.1f, "", 1);
