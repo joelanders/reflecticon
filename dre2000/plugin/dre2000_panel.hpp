@@ -217,14 +217,15 @@ inline kit::PanelLayout dre2000_layout() {
         led(19.6f + 17.1f * k, 51.0f, LedHeadroom + k, 1.8f, k < 3 ? 0xff38d048 : 0xffff3020);
         text(19.6f + 17.1f * k, 57.0f, hr[k], 2.3f, E::Centre, white);
     }
-    text(136.6f, 57.0f, "BUZZER", 2.2f, E::Right);
-    plate(138.1f, 45.0f, 15.2f, 14.5f, dark);
-    text(145.7f, 57.0f, "ON/OFF", 2.0f, E::Centre, white);
-    key(138.1f, 45.0f, 15.2f, 14.5f, 0x01);
-    led(141.1f, 48.2f, LedBuzzer);
+    text(135.95f, 57.0f, "BUZZER", 2.2f, E::Right);
+    plate(137.45f, 45.0f, 15.2f, 14.5f, dark);
+    text(145.05f, 57.0f, "ON/OFF", 2.0f, E::Centre, white);
+    key(137.45f, 45.0f, 15.2f, 14.5f, 0x01);
+    led(140.45f, 48.2f, LedBuzzer);
 
     // ---- four rows of four keys under brackets: the cut filters, then the RT ranges ----
-    const float kw = 15.2f, kh = 15.6f, kp = 17.6f, xl = 14.0f, xr = 85.4f;
+    // pitch 17.45 and 18.75 between the two blocks, as two straight-on photos of different remotes agree
+    const float kw = 15.2f, kh = 15.6f, kp = 17.45f, xl = 14.0f, xr = xl + 3 * kp + 18.75f;
     auto keyRow = [&](float y, const char* capL, const char* capR, int idL, int idR, int ledL, int ledR, const char* const* legends) {
         bracket(xl, xl + 3 * kp + kw, y - 4.9f, capL);
         bracket(xr, xr + 3 * kp + kw, y - 4.9f, capR);
