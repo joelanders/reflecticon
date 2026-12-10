@@ -29,7 +29,8 @@ inline kit::PanelLayout rmx16_layout() {
     L.height = 88.9f;
     L.face = 0xff161616;
     L.ink = 0xffd6d6cf;
-    L.legend_weight = 700;   // the panel's lettering is a heavy geometric sans
+    L.legend_weight = 600;   // the panel's lettering: Futura at a demi weight, lower case, letter-spaced
+    L.legend_tracking = 0.04f;
     L.leds = 11;
     L.digits = 13;
     L.alpha = 8;
@@ -198,7 +199,8 @@ inline kit::PanelLayout rmx16_layout() {
 
     // the model strip
     frame(33.1f, 78.0f, 449.5f, 86.3f);
-    text(241.3f, 82.15f, "model  rmx 16 : digital  reverberation  system", 4.0f);   // the maker's name and town left off
+    text(241.3f, 82.15f, "model  rmx 16 : digital  reverberation  system", 4.4f);   // the maker's name and town left off
+    L.elements.back().tracking = 0.06f;   // set wider than the legends (the photo: 19 % wider than solid at 8 % taller)
 
     L.inputs = {{InPot, "pot", 0, 255, 128}, {InPower, "power", 0, 1, 1}};
     L.notes = "Keys go straight to the firmware's keyboard scan (shift-click latches a key down for chords; "
