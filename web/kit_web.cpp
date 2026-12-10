@@ -192,13 +192,13 @@ EMSCRIPTEN_KEEPALIVE const char* kw_presets() {
 
 // ---- hardware panel (core/panel.hpp) ----
 // {width, height, face, ink, leds, digits, alpha, notes, inputs:[{id,name,min,max,def}],
-//  elements:[{k, x, y, w, h, id, param, text, colour, size, style, count, hotkey}]}; colours as ARGB
+//  elements:[{k, x, y, w, h, id, param, text, colour, colour2, size, style, count, hotkey}]}; colours as ARGB
 // numbers; empty elements = no hardware panel
 EMSCRIPTEN_KEEPALIVE const char* kw_panel_layout() {
     static std::string o;
     const kit::PanelLayout& L = kw_machine_type().info.panel;
     static const char* kinds[] = {"frame", "window", "text", "key", "led", "digit", "alpha", "pot", "switch", "hole", "path", "fader", "pixels", "encoder"};
-    o = "{\"width\":" + num(L.width) + ",\"height\":" + num(L.height) + ",\"face\":" + num(L.face) + ",\"ink\":" + num(L.ink) + ",\"weight\":" + num(L.legend_weight) +
+    o = "{\"width\":" + num(L.width) + ",\"height\":" + num(L.height) + ",\"face\":" + num(L.face) + ",\"ink\":" + num(L.ink) + ",\"weight\":" + num(L.legend_weight) + ",\"lettering\":" + num(L.legend_face) +
         ",\"leds\":" + num(L.leds) + ",\"digits\":" + num(L.digits) + ",\"alpha\":" + num(L.alpha) + ",\"notes\":" + q(L.notes) +
         ",\"inputs\":[";
     for (size_t k = 0; k < L.inputs.size(); k++) {
@@ -211,7 +211,7 @@ EMSCRIPTEN_KEEPALIVE const char* kw_panel_layout() {
         const auto& e = L.elements[k];
         o += (k ? "," : "") + std::string("{\"k\":\"") + kinds[e.kind] + "\",\"x\":" + num(e.x) + ",\"y\":" + num(e.y) +
              ",\"w\":" + num(e.w) + ",\"h\":" + num(e.h) + ",\"id\":" + num(e.id) + ",\"param\":" + q(e.param) +
-             ",\"text\":" + q(e.text) + ",\"colour\":" + num(e.colour) + ",\"size\":" + num(e.size) + ",\"style\":" + num(e.style) +
+             ",\"text\":" + q(e.text) + ",\"colour\":" + num(e.colour) + ",\"colour2\":" + num(e.colour2) + ",\"size\":" + num(e.size) + ",\"style\":" + num(e.style) +
              ",\"count\":" + num(e.count) + ",\"hotkey\":" + q(e.hotkey) + "}";
     }
     return (o += "]}").c_str();
@@ -223,7 +223,7 @@ EMSCRIPTEN_KEEPALIVE void kw_panel_key(int id, int down) {
 EMSCRIPTEN_KEEPALIVE void kw_panel_input(int id, float v) {
     if (st().m) st().m->panel_input(id, v);
 }
-// {valid, digits:[], leds:[], alpha, held:[], adopt:[] (null = leave), serial}
+// {valid, digits:[], leds:[], alpha, held:[], locked:[], adopt:[] (null = leave), serial}
 EMSCRIPTEN_KEEPALIVE const char* kw_panel() {
     static std::string o;
     if (!st().m) return "{\"valid\":false}";
@@ -234,7 +234,7 @@ EMSCRIPTEN_KEEPALIVE const char* kw_panel() {
         return r + "]";
     };
     o = std::string("{\"valid\":") + (p.valid ? "true" : "false") + ",\"digits\":" + ints(p.digits) + ",\"leds\":" + ints(p.leds) +
-        ",\"alpha\":" + q(p.alpha) + ",\"held\":" + ints(p.held) + ",\"adopt\":[";
+        ",\"alpha\":" + q(p.alpha) + ",\"held\":" + ints(p.held) + ",\"locked\":" + ints(p.locked) + ",\"adopt\":[";
     for (size_t i = 0; i < p.adopt.size(); i++) o += (i ? "," : "") + (std::isnan(p.adopt[i]) ? std::string("null") : num(p.adopt[i]));
     return (o += "],\"serial\":" + std::to_string(p.adopt_serial) + "}").c_str();
 }

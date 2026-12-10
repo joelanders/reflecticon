@@ -1,7 +1,8 @@
 // The hardware panel on the page: an SVG drawn from the machine's kit::PanelLayout (millimetres;
 // kw_panel_layout) and lit from its PanelState (kw_panel), the same data the JUCE editor draws.
 // Keys are momentary (pointer down/up; shift-click latches one for chords; computer keys from the
-// layout's hotkeys), knobs drag up/down, faders drag along their slot, switches click. Callbacks:
+// layout's hotkeys), knobs drag up/down, faders drag along their slot, switches click, encoders turn
+// (drag or scroll; each detent is a key press) and push (click). Callbacks:
 //   key(id, down)          a panel key
 //   param(paramId, value)  a knob or switch bound to a parameter (plain value)
 //   input(id, value)       a knob or switch that is a panel input
@@ -9,7 +10,11 @@
 // The caller passes the parameter table (for ranges).
 
 const NS = 'http://www.w3.org/2000/svg';
-const DIAL0 = -10, DIALSPAN = 288;   // degrees: 0 just left of 12 o'clock, 9 at about 10 o'clock
+// a knob's travel for its DialStyle, [start, span] in degrees clockwise from 12 o'clock, as the JUCE
+// editor's dialStart / dialSpan: DialTop (0) 0 just left of 12 o'clock, 9 at about 10 o'clock (the AMS
+// knobs); Dial300 (1) the usual pot, 7 to 5 o'clock. Read through DialMask (3), as the editor does: the bits
+// above it are PotStyle (PotSpun, the DP/4's knobs)
+const dialArc = (e) => ((e.style & 3) === 1 ? [-150, 300] : [-10, 288]);
 const ALPHA14 = [
   0x0000, 0x0006, 0x0202, 0x12CE, 0x12ED, 0x0C24, 0x2359, 0x0400, 0x2400, 0x0900, 0x3FC0, 0x12C0, 0x0800, 0x00C0, 0x0000, 0x0C00,
   0x0C3F, 0x0006, 0x00DB, 0x008F, 0x00E6, 0x2069, 0x00FD, 0x0007, 0x00FF, 0x00EF, 0x1200, 0x0A00, 0x2400, 0x00C8, 0x0900, 0x1083,
@@ -20,6 +25,21 @@ const SEG14 = [[1.3, 1, 8.7, 1], [9, 1.4, 9, 6.6], [9, 7.4, 9, 12.6], [1.3, 13, 
   [5, 7.5, 5, 12.5], [5.5, 7.7, 8.4, 12.2]];
 
 const hex = (argb, fb) => '#' + ((argb || fb) & 0xffffff).toString(16).padStart(6, '0');
+// JUCE's Colour::brighter / darker / getPerceivedBrightness on an ARGB number, for parts the editor shades that way
+const rgb = (argb) => [(argb >> 16) & 255, (argb >> 8) & 255, argb & 255];
+const hex3 = (c) => '#' + c.map((v) => Math.trunc(v).toString(16).padStart(2, '0')).join('');
+const brighter = (argb, k) => hex3(rgb(argb).map((v) => 255 - (255 - v) / (1 + k)));
+const darker = (argb, k) => hex3(rgb(argb).map((v) => v / (1 + k)));
+const perceived = (argb) => Math.hypot(...rgb(argb).map((v, i) => v / 255 * Math.sqrt([0.241, 0.691, 0.068][i])));
+// n radial strokes from radius r0 to r1 round (cx, cy), as one path (a knob's flutes, an encoder's grip)
+function spokes(cx, cy, r0, r1, n) {
+  let d = '';
+  for (let i = 0; i < n; i++) {
+    const s = Math.sin(i * 2 * Math.PI / n), c = -Math.cos(i * 2 * Math.PI / n);
+    d += `M${(cx + s * r0).toFixed(3)} ${(cy + c * r0).toFixed(3)}L${(cx + s * r1).toFixed(3)} ${(cy + c * r1).toFixed(3)}`;
+  }
+  return d;
+}
 function el(tag, attrs, parent) {
   const e = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -42,6 +62,7 @@ export class Panel {
     this.knobs = [];        // [{g, e, get, set}]
     this.switches = [];
     this.svg = el('svg', { viewBox: `0 0 ${layout.width} ${layout.height}`, class: 'hwpanel', role: 'group', 'aria-label': 'front panel' });
+    this.defs = el('defs', {}, this.svg);   // gradients made for this layout's colours (grad)
     this.draw();
     this.onKeyDown = (ev) => this.keyboard(ev, true);
     this.onKeyUp = (ev) => this.keyboard(ev, false);
@@ -97,8 +118,25 @@ export class Panel {
     }
   }
 
-  // cap = cap height (Futura's is 0.76 em); printed legends use the layout's weight, key caps medium
-  font(cap, printed = true) { return { 'font-size': (cap / 0.76).toFixed(2), 'white-space': 'pre', 'font-family': "Futura, 'Avenir Next', 'Century Gothic', 'Trebuchet MS', sans-serif", 'font-weight': printed ? (this.L.weight || 500) : 500 }; }
+  // cap = cap height (Futura's is 0.76 em, Helvetica's and Arial's 0.715); printed legends use the
+  // layout's weight, key caps medium; lettering 1 = a grotesque instead of the geometric sans
+  font(cap, printed = true) {
+    const grotesque = this.L.lettering === 1;
+    return { 'font-size': (cap / (grotesque ? 0.715 : 0.76)).toFixed(2), 'white-space': 'pre',
+             'font-family': grotesque ? "'Helvetica Neue', Helvetica, Arial, sans-serif" : "Futura, 'Avenir Next', 'Century Gothic', 'Trebuchet MS', sans-serif",
+             'font-weight': printed ? (this.L.weight || 500) : (grotesque ? 400 : 500) };
+  }
+
+  // a linear gradient from c0 to c1 over the shape's box, top to bottom (diag: top left to bottom right), as a fill
+  grad(c0, c1, diag = false) {
+    const id = `kitG${diag ? 'd' : 'v'}${c0.slice(1)}${c1.slice(1)}`;
+    if (!this.defs.querySelector('#' + id)) {
+      const g = el('linearGradient', { id, x1: 0, y1: 0, x2: diag ? 1 : 0, y2: 1 }, this.defs);
+      el('stop', { offset: '0%', 'stop-color': c0 }, g);
+      el('stop', { offset: '100%', 'stop-color': c1 }, g);
+    }
+    return `url(#${id})`;
+  }
 
   draw() {
     const L = this.L, s = this.svg, ink = hex(L.ink);
@@ -132,8 +170,8 @@ export class Panel {
           t.textContent = e.text;
           break;
         }
-        case 'led':
-          if (!ledInKey.has(e)) this.leds.push({ e: this.led(s, e), id: e.id });
+        case 'led':   // a two-colour LED (colour2) is lit in its second colour by leds[id + 1]
+          if (!ledInKey.has(e)) this.leds.push({ e: this.led(s, e), id: e.id, c2: e.colour2 ? [hex(e.colour, 0xff2a1a), hex(e.colour2, 0x3fbf4a)] : null });
           break;
         case 'digit': this.digit(s, e); break;
         case 'alpha': this.alpha(s, e); break;
@@ -141,6 +179,7 @@ export class Panel {
         case 'pot': this.pot(s, e); break;
         case 'switch': this.toggle(s, e); break;
         case 'fader': this.fader(s, e); break;
+        case 'encoder': this.encoder(s, e); break;
       }
     }
   }
@@ -155,7 +194,7 @@ export class Panel {
     }
     const cx = e.x + e.w / 2, cy = e.y + e.h / 2, r = e.w / 2;
     el('circle', { cx, cy, r: r + 0.35, fill: '#080808' }, parent);
-    const g = el('g', { class: 'led', style: `--c:${hex(e.colour, 0xff2a1a)}` }, parent);
+    const g = el('g', { class: e.style === 2 ? 'led clear' : 'led', style: `--c:${hex(e.colour, 0xff2a1a)}` }, parent);
     el('circle', { cx, cy, r: r * 1.9, class: 'glow' }, g);
     el('circle', { cx, cy, r, class: 'lens' }, g);
     el('circle', { cx: cx - r * 0.25, cy: cy - r * 0.25, r: r * 0.35, class: 'hi' }, g);
@@ -201,15 +240,18 @@ export class Panel {
   key(parent, e, leds) {
     const g = el('g', { class: `key k${e.style}`, tabindex: -1 }, parent);
     if (e.style === 3) g.style.setProperty('--cap', hex(e.colour, 0xdcdcd8));
-    el('rect', { x: e.x + 0.25, y: e.y + 0.65, width: e.w - 0.5, height: e.h - 0.5, rx: 0.5, class: 'shadow' }, g);
+    const printed = e.style === 4;   // a flat membrane key: the layout's artwork under it is its face
+    if (!printed) el('rect', { x: e.x + 0.25, y: e.y + 0.65, width: e.w - 0.5, height: e.h - 0.5, rx: 0.5, class: 'shadow' }, g);
     const body = el('g', { class: 'body' }, g);
-    el('rect', { x: e.x + 0.25, y: e.y + 0.25, width: e.w - 0.5, height: e.h - 0.5, rx: 0.5, class: 'cap' }, body);
+    if (printed) el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 0.5, class: 'cap' }, body);
+    else el('rect', { x: e.x + 0.25, y: e.y + 0.25, width: e.w - 0.5, height: e.h - 0.5, rx: 0.5, class: 'cap' }, body);
     if (e.style === 0) el('rect', { x: e.x + 0.25, y: e.y + 0.25, width: e.w - 0.5, height: (e.h - 0.5) * 0.42, rx: 0.5, class: 'slope' }, body);
     if (e.text) {
       const t = el('text', { x: e.x + e.w / 2, y: e.y + e.h / 2 + 0.2, 'text-anchor': 'middle', 'dominant-baseline': 'central', class: 'legend', ...this.font(e.size > 0 ? e.size : e.h * 0.35, false) }, body);
+      if (printed) t.style.fill = hex(e.colour, 0x1a1a1a);
       t.textContent = e.text;
     }
-    for (const l of leds) this.leds.push({ e: this.led(body, l), id: l.id });
+    for (const l of leds) this.leds.push({ e: this.led(body, l), id: l.id, c2: l.colour2 ? [hex(l.colour, 0xff2a1a), hex(l.colour2, 0x3fbf4a)] : null });
     if (e.hotkey) el('title', {}, g).textContent = 'key: ' + e.hotkey.replace('\r', 'Return');
     g.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
@@ -242,22 +284,44 @@ export class Panel {
 
   pot(parent, e) {
     const cx = e.x + e.w / 2, cy = e.y + e.h / 2, r = e.w / 2, rg = this.range(e);
-    const n = e.text.length, cap = e.size || 2.2, R = r + 0.75 * cap + 0.8;   // size: numeral cap height
-    for (let i = 0; i < n; i++) {
-      const a = (DIAL0 + DIALSPAN * i / (n - 1)) * Math.PI / 180;
+    const [a0, span] = dialArc(e), cap = e.size || 2.2;   // size: numeral cap height
+    const legend = (deg, R, s) => {
+      const a = deg * Math.PI / 180;
       const t = el('text', { x: cx + Math.sin(a) * R, y: cy - Math.cos(a) * R, fill: hex(this.L.ink), 'text-anchor': 'middle', 'dominant-baseline': 'central', ...this.font(cap) }, parent);
-      t.textContent = e.text[i];
+      t.textContent = s;
+      return t;
+    };
+    const bar = e.text.indexOf('|');
+    if (bar >= 0) {   // "low|high": a label at each end of the travel, moved outward by 0.3 of (its width + 1 mm)
+      [e.text.slice(0, bar), e.text.slice(bar + 1)].forEach((s, i) => {
+        const t = legend(a0 + span * i, r + 0.6 * cap + 1, s);
+        t.setAttribute('dx', i ? 0.3 : -0.3);
+        t.style.transformBox = 'fill-box';   // so the percentage is of the text's own width
+        t.style.transform = `translateX(${i ? 30 : -30}%)`;
+      });
+    } else {   // one numeral per character, spread evenly over the travel
+      const n = e.text.length;
+      for (let i = 0; n >= 2 && i < n; i++) legend(a0 + span * i / (n - 1), r + 0.75 * cap + 0.8, e.text[i]);
     }
     const g = el('g', { class: 'knob' }, parent);
-    el('circle', { cx, cy: cy + r * 0.1, r, fill: 'rgba(0,0,0,0.45)' }, g);
-    el('circle', { cx, cy, r, fill: 'url(#kitKnobSkirt)', stroke: '#555', 'stroke-width': 0.15 }, g);
-    el('circle', { cx, cy, r: r * 0.66, fill: 'url(#kitKnobCap)', stroke: '#58595a', 'stroke-width': 0.2 }, g);
-    const ptr = el('line', { x1: cx, y1: cy - r * 0.16, x2: cx, y2: cy - r * 0.66, stroke: '#202020', 'stroke-width': Math.max(0.3, r * 0.08), 'stroke-linecap': 'round' }, g);
+    const turns = [];   // the parts that go round with the knob
+    if (e.colour) {   // a matte coloured cap on a finely fluted black body, as the JUCE editor's KnobLook draws it
+      el('circle', { cx, cy: cy + r * 0.08, r, fill: 'rgba(0,0,0,0.35)' }, g);
+      el('circle', { cx, cy, r, fill: this.grad('#262626', '#0c0c0c') }, g);
+      turns.push(el('path', { d: spokes(cx, cy, r * 0.9, r * 0.98, 48), stroke: 'rgba(58,58,58,0.5)', 'stroke-width': Math.max(0.1, r * 0.02) }, g));
+      el('circle', { cx, cy, r: r * 0.76, fill: this.grad(brighter(e.colour, 0.06), darker(e.colour, 0.12)), stroke: 'rgba(0,0,0,0.35)', 'stroke-width': Math.max(0.1, r * 0.024) }, g);
+      turns.push(el('line', { x1: cx, y1: cy - r * 0.1, x2: cx, y2: cy - r * 0.72, stroke: perceived(e.colour) > 0.6 ? '#2a2a2a' : '#f4f4f0', 'stroke-width': Math.max(0.3, r * 0.09), 'stroke-linecap': 'round' }, g));
+    } else {   // the chrome knob
+      el('circle', { cx, cy: cy + r * 0.1, r, fill: 'rgba(0,0,0,0.45)' }, g);
+      el('circle', { cx, cy, r, fill: 'url(#kitKnobSkirt)', stroke: '#555', 'stroke-width': 0.15 }, g);
+      el('circle', { cx, cy, r: r * 0.66, fill: 'url(#kitKnobCap)', stroke: '#58595a', 'stroke-width': 0.2 }, g);
+      turns.push(el('line', { x1: cx, y1: cy - r * 0.16, x2: cx, y2: cy - r * 0.66, stroke: '#202020', 'stroke-width': Math.max(0.3, r * 0.08), 'stroke-linecap': 'round' }, g));
+    }
     if (rg) el('title', {}, g).textContent = rg.name;
     const show = () => {
       if (!rg) return;
       const f = (this.value(e) - rg.min) / (rg.max - rg.min || 1);
-      ptr.setAttribute('transform', `rotate(${DIAL0 + DIALSPAN * Math.min(1, Math.max(0, f))} ${cx} ${cy})`);
+      for (const t of turns) t.setAttribute('transform', `rotate(${a0 + span * Math.min(1, Math.max(0, f))} ${cx} ${cy})`);
     };
     g.addEventListener('pointerdown', (ev) => {
       if (!rg) return;
@@ -276,6 +340,78 @@ export class Panel {
     g.addEventListener('dblclick', () => { if (rg) { this.setValue(e, rg.def); show(); } });
     this.knobs.push(show);
     show();
+  }
+
+  // an endless encoder, as the JUCE editor's EncoderKnob: one detent (8 px of drag up or down, a wheel's notch)
+  // is a press of key id (counter-clockwise) or id + 1; a click without turning pushes it (key id + 2) if
+  // style has EncoderPush (1). EncoderDimple (2): a smooth dome with a finger dimple, no pointer. colour = its cap
+  encoder(parent, e) {
+    const cx = e.x + e.w / 2, cy = e.y + e.h / 2, d = Math.min(e.w, e.h) / 1.1, r = d / 2;   // room for the shadow
+    const col = e.colour || 0xff1c1c1c, push = (e.style & 1) !== 0;
+    const g = el('g', { class: 'encoder' }, parent);
+    el('title', {}, g).textContent = e.text + (push ? ': drag or scroll to turn, click to push' : ': drag or scroll to turn');
+    let pos = 0, show;   // detents turned; drawn as 24 a turn
+    if (e.style & 2) {
+      el('circle', { cx, cy: cy + d * 0.03, r, fill: 'rgba(0,0,0,0.5)' }, g);
+      el('circle', { cx, cy, r, fill: this.grad(brighter(col, 0.7), darker(col, 0.6), true) }, g);
+      el('circle', { cx, cy, r: r - d * 0.045, fill: this.grad(brighter(col, 0.15), darker(col, 0.45)) }, g);
+      const dim = el('circle', { r: d * 0.19, fill: this.grad(darker(col, 0.8), brighter(col, 0.4)), stroke: 'rgba(255,255,255,0.07)', 'stroke-width': Math.max(0.12, d * 0.008) }, g);
+      show = () => {   // the dimple at rest left of centre, a little low
+        const a = pos * Math.PI / 12 - Math.PI * 0.58;
+        dim.setAttribute('cx', cx + Math.sin(a) * d * 0.21);
+        dim.setAttribute('cy', cy - Math.cos(a) * d * 0.21);
+      };
+    } else {
+      el('circle', { cx, cy: cy + d * 0.05, r, fill: 'rgba(0,0,0,0.45)' }, g);
+      el('circle', { cx, cy, r, fill: this.grad(brighter(col, 0.25), darker(col, 0.5)) }, g);
+      const t = el('g', {}, g);
+      el('path', { d: spokes(cx, cy, d * 0.43, d * 0.49, 36), stroke: 'rgba(0,0,0,0.35)', 'stroke-width': Math.max(0.12, d * 0.015) }, t);
+      el('line', { x1: cx, y1: cy - d * 0.18, x2: cx, y2: cy - d * 0.38, stroke: '#e8e8e4', 'stroke-width': Math.max(0.2, d * 0.05) }, t);
+      show = () => t.setAttribute('transform', `rotate(${pos * 15} ${cx} ${cy})`);
+    }
+    show();
+    const tap = (id) => { this.press(id, true); this.press(id, false); };
+    const turn = (n) => {
+      for (let i = 0; i < Math.abs(n); i++) tap(e.id + (n > 0 ? 1 : 0));
+      pos += n;
+      show();
+    };
+    g.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      g.setPointerCapture(ev.pointerId);
+      const x0 = ev.clientX, y0 = ev.clientY;
+      let done = 0, turned = false;
+      const move = (m) => {
+        const px = y0 - m.clientY - done * 8;
+        if (Math.abs(px) < 8) return;
+        const n = Math.trunc(px / 8);
+        done += n;
+        turned = true;
+        turn(n);
+      };
+      const up = (u) => {
+        g.removeEventListener('pointermove', move);
+        g.removeEventListener('pointerup', up);
+        g.removeEventListener('pointercancel', up);
+        if (u.type === 'pointerup' && push && !turned && Math.hypot(u.clientX - x0, u.clientY - y0) < 4) tap(e.id + 2);
+      };
+      g.addEventListener('pointermove', move);
+      g.addEventListener('pointerup', up);
+      g.addEventListener('pointercancel', up);
+    });
+    // a mouse wheel's notch (a line step, or a big pixel step) is one detent; a trackpad's small steps
+    // turn by their pixels at the drag's rate
+    let wheel = 0;
+    g.addEventListener('wheel', (ev) => {
+      ev.preventDefault();
+      const dy = -ev.deltaY;   // up = clockwise
+      if (!dy) return;
+      if (ev.deltaMode !== 0 || Math.abs(dy) >= 50) { turn(dy > 0 ? 1 : -1); return; }
+      wheel += dy / 8;
+      const n = Math.trunc(wheel);
+      wheel -= n;
+      if (n) turn(n);
+    }, { passive: false });
   }
 
   // a slide pot: vertical when h > w (top = max), else horizontal (right = max); the cap is the
@@ -325,6 +461,7 @@ export class Panel {
   toggle(parent, e) {
     const cx = e.x + e.w / 2, cy = e.y + e.h / 2;
     const g = el('g', { class: 'switch' + (e.param || e.id >= 0 ? ' live' : '') }, parent);
+    if (e.style >= 2) { this.slide(g, e); return; }
     // sized from the element, as the JUCE editor draws it
     const len = e.h * 0.4, wid = e.w * 0.24;
     el('circle', { cx, cy, r: e.w * 0.3, fill: 'url(#kitNut)' }, g);
@@ -348,13 +485,43 @@ export class Panel {
     show();
   }
 
+  // a horizontal slide switch (style 2: left is on, 3: right is on), as the JUCE editor draws it
+  slide(g, e) {
+    el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 0.3, fill: '#050505', stroke: '#34363a', 'stroke-width': 0.12 }, g);
+    const sw = e.w * 0.52, kh = e.h * 0.9;
+    const knob = el('g', {}, g);
+    el('rect', { x: 0, y: e.y + (e.h - kh) / 2, width: sw, height: kh, rx: 0.25, fill: '#2c2d30' }, knob);
+    for (let i = 1; i < 7; i++)
+      el('rect', { x: sw * i / 7 - 0.06, y: e.y + e.h * 0.2, width: 0.12, height: e.h * 0.6, fill: '#0a0a0b' }, knob);
+    const rg = this.range(e);
+    if (rg) el('title', {}, g).textContent = rg.name;
+    const show = () => {
+      const on = (e.param || e.id >= 0) ? this.value(e) > 0.5 : false;
+      const left = on === (e.style === 2);
+      knob.setAttribute('transform', `translate(${left ? e.x : e.x + e.w - sw} 0)`);
+    };
+    g.addEventListener('click', () => {
+      if (!(e.param || e.id >= 0)) return;
+      this.setValue(e, this.value(e) > 0.5 ? 0 : 1);
+      show();
+    });
+    this.switches.push(show);
+    show();
+  }
+
   // a parameter or input changed elsewhere (easy mode, adopt, presets)
   sync() { for (const f of this.knobs) f(); for (const f of this.switches) f(); }
 
   update(st) {
     const valid = !!st.valid;
-    for (const { e, id } of this.leds) {
-      const lv = valid && id >= 0 && st.leds && id < st.leds.length ? st.leds[id] / 255 : 0;
+    const level = (id) => (valid && id >= 0 && st.leds && id < st.leds.length ? st.leds[id] / 255 : 0);
+    for (const { e, id, c2 } of this.leds) {
+      let lv = level(id);
+      if (c2 && id >= 0) {   // the brighter of its two colours shows
+        const lv2 = level(id + 1);
+        e.style.setProperty('--c', lv2 > lv ? c2[1] : c2[0]);
+        lv = Math.max(lv, lv2);
+      }
       e.style.setProperty('--lv', lv);
       e.classList.toggle('on', lv > 0);
     }
@@ -377,6 +544,8 @@ export class Panel {
     }
     const held = new Set(st.held || []);
     for (const [id, g] of this.keys) g.classList.toggle('driver', held.has(id));
+    const locked = new Set(st.locked || []);
+    for (const [id, g] of this.keys) g.classList.toggle('locked', locked.has(id));
   }
 }
 
