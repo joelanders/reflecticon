@@ -453,6 +453,7 @@ void PanelBaker::drawStatic(const E& e, int index) {
 
 // an LED's lens: round (a dome in a dark bezel) or a bar; drawn unlit, as the front end draws it lit
 void PanelBaker::drawLens(const E& l, float oy, float base, bool onKey) {
+    if (l.style == E::LedHidden) return;   // a lamp behind the panel: nothing shows until it lights
     const uint32_t col = l.colour ? l.colour : 0xffff2a1a;
     const Al lens = l.style == E::LedClear ? lin(0x5e5e5a) : mix(lin(col), lin(0x0e0c0c), 0.85f);
     const Al bez = lin(onKey ? 0x1a0000 : 0x090909);
