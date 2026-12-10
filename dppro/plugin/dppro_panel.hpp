@@ -226,13 +226,17 @@ inline kit::PanelLayout dppro_layout() {
     // that meet in a chevron at the Routing key
     path(349.5f, 4.15f, 429.4f, 4.65f, rect(349.5f, 4.15f, 386.0f, 4.65f) + rect(393.8f, 4.15f, 429.4f, 4.65f), kPurple);
     text(389.9f, 4.0f, "Edit", kLavender, 2.0f);
-    // As in the photographs: each band 4 mm deep, a little below its row's centre line, and it ends behind Bypass
-    // (short of the key's rounded end, so none of it shows past the key). The chevron's tip is behind the Routing key,
-    // midway between the bands; its arms are as thick as the bands and reach them behind the Algo keys' left ends,
-    // clear of the Algo B legend.
+    // Each band is 4 mm deep, centred on its row of keys, and ends behind Bypass (short of the key's rounded end, so
+    // none of it shows past the key). In the straightened photograph both bands sit about 1 mm below the keys' centres,
+    // but the key caps stand off the panel and the photographs are off axis: a camera 10 degrees below the axis moves
+    // them that far against the print, so they are drawn centred. The chevron's tip is behind the Routing key, midway
+    // between the bands (the key's centre); its arms are as thick as the bands and reach them behind the Algo keys'
+    // left ends, clear of the Algo B legend.
     {
         constexpr float kTipX = 361.6f, kNotchX = 365.8f, kOuterX = 367.5f, kInnerX = 368.7f, kEndX = 427.0f;
-        constexpr float kATop = 10.95f, kABottom = 14.95f, kBTop = 22.75f, kBBottom = 26.75f, kMidY = (kATop + kBBottom) / 2;
+        constexpr float kRowA = (9.4f + 15.3f) / 2, kRowB = (21.1f + 27.2f) / 2;   // the A and B keys' rows (kA0-kB1 below)
+        constexpr float kATop = kRowA - 2.0f, kABottom = kRowA + 2.0f, kBTop = kRowB - 2.0f, kBBottom = kRowB + 2.0f;
+        constexpr float kMidY = (kATop + kBBottom) / 2;
         path(kTipX, kATop, kEndX, kBBottom,
              fmt("M %.3f %.3f L %.3f %.3f H %.3f V %.3f H %.3f L %.3f %.3f L %.3f %.3f H %.3f V %.3f H %.3f Z", kTipX, kMidY, kOuterX,
                  kATop, kEndX, kABottom, kInnerX, kNotchX, kMidY, kInnerX, kBTop, kEndX, kBBottom, kOuterX),
