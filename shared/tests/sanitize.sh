@@ -10,7 +10,8 @@
 # MACHINE: machine folders (dp4 sg323 ...); default every machine in machines.tsv. A machine's ROMs come from
 # where its plugin looks first, <ID>_ROMPATH (DP4_ROMPATH, ...), else from the roms folder in its settings
 # folder, where the installed plugins' ROMs are usually kept (macOS ~/Library/Application Support/<product>/roms,
-# Linux ~/.config/<product>/roms); a machine with neither is skipped, and named. <ID>_CHECK_ARGS passes a
+# Linux ~/.config/<product>/roms); a machine with neither is skipped, and named. A machine whose RELEASE_ROMS
+# starts "none" (the H910) needs no ROMs and always runs. <ID>_CHECK_ARGS passes a
 # machine's own options after the ROM folder, e.g. VVERB_CHECK_ARGS=--quick, or DP4_CHECK_ARGS=4567 for the
 # sections that drive the machine's threads (the kit's host checks, live changes, the panel, a switch while
 # running): the full checks of the DP/2, DP/4 and V-Verb take 40 to 70 minutes each under ASan.
@@ -32,13 +33,13 @@ export UBSAN_OPTIONS ASAN_OPTIONS TSAN_OPTIONS
 [ "$(uname)" = Darwin ] && export MallocNanoZone=0
 
 # One run (the script calls itself, --jobs at a time): LOGS NAME BINARY [ROM_DIR =ARGS]. ARGS is one word list
-# after an "=", as xargs on macOS drops an empty argument.
+# after an "=", as xargs on macOS drops an empty argument; ROM_DIR "-" runs the tool without one.
 if [ "${1:-}" = --run-one ]; then
     logs=$2 name=$3 bin=$4
     shift 4
     start=$(date +%s)
     # shellcheck disable=SC2086
-    (cd "$logs" && if [ $# -gt 0 ]; then exec "$bin" "$1" ${2#=}; else exec "$bin"; fi) > "$logs/$name.log" 2>&1
+    (cd "$logs" && if [ $# -gt 0 ] && [ "$1" = - ]; then exec "$bin" ${2#=}; elif [ $# -gt 0 ]; then exec "$bin" "$1" ${2#=}; else exec "$bin"; fi) > "$logs/$name.log" 2>&1
     status=$?
     reports=$(grep -c -E 'ERROR: (Address|Leak)Sanitizer|WARNING: ThreadSanitizer|runtime error:' "$logs/$name.log")
     first=$(grep -m 1 '^SUMMARY:' "$logs/$name.log" | sed 's/^SUMMARY: //')
@@ -79,6 +80,9 @@ rom_dir() {
     id=$(echo "$1" | tr 'a-z' 'A-Z')
     eval "roms=\${${id}_ROMPATH:-} args=\${${id}_CHECK_ARGS:-}"
     [ -n "$roms" ] || roms="$settings/$product/roms"
+    # no ROMs needed: run without a ROM folder
+    grep -v '^#' "$tsv" | awk -F '\t' -v m="$1" '$1 == m { print $9 }' | grep -q '^none' && roms=-
+    return 0
 }
 
 failed=0
@@ -99,7 +103,7 @@ for s in $sanitizers; do
     targets=check_kit runs="" skipped=""
     for m in $machines; do
         rom_dir "$m" || exit 2
-        if [ -d "$roms" ]; then
+        if [ "$roms" = - ] || [ -d "$roms" ]; then
             targets="$targets ${m}_check_machine"
             runs="$runs $m"
         else

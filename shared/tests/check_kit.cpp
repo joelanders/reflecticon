@@ -132,6 +132,8 @@ int main(int argc, char** argv) {
         check(!kit::recognise(t.info.roms, {other}).complete(), "nor another size");
         std::string err;
         check(!t.boot(kit::recognise(t.info.roms, {}), "", &err) && !err.empty(), "no ROM: boot refuses, with a reason");
+        check(kit::recognise({}, {}).complete() && kit::recognise({}, {file}).complete(),
+              "a machine with no ROM table (a unit without ROMs) is complete with no files, and ignores any");
     }
 
     std::printf("2. the kit's checks\n");

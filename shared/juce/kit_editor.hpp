@@ -19,7 +19,7 @@ public:
 
     void paint(juce::Graphics&) override;
     void resized() override;
-    bool isInterestedInFileDrag(const juce::StringArray&) override { return true; }
+    bool isInterestedInFileDrag(const juce::StringArray&) override { return !proc_.info().roms.empty(); }
     void filesDropped(const juce::StringArray& files, int, int) override;
 
 private:

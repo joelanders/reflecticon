@@ -4,6 +4,8 @@
 // Each RomSpec is one role (a chip, or a whole firmware image). A file fills a role when its size
 // fits and its hash is a known dump; failing that, when its size fits and its name contains one of
 // the role's hints (marked "by name": the machine's boot then decides whether it runs).
+// A machine with no RomSpecs (Info::roms empty: a unit with no ROMs, the H910) needs no files: its
+// set is complete as it is, and the plugin boots it at once.
 #pragma once
 #include "sha256.hpp"
 #include <algorithm>
@@ -41,12 +43,15 @@ struct RomSet {
         bool optional = false;   // from the RomSpec
     };
     std::vector<Slot> slots;   // one per RomSpec, in table order
+    bool none_needed = false;  // the machine has no RomSpecs
 
     bool complete() const {
+        if (none_needed) return true;
         return !slots.empty() && std::all_of(slots.begin(), slots.end(), [](const Slot& s) { return s.found || s.optional; });
     }
     const std::vector<uint8_t>& bytes(size_t i) const { return slots.at(i).file.bytes; }
     std::string describe(const std::vector<RomSpec>& specs) const {
+        if (specs.empty()) return "no ROMs needed";
         std::string s;
         for (size_t i = 0; i < specs.size(); i++) {
             const Slot* sl = i < slots.size() ? &slots[i] : nullptr;
@@ -70,6 +75,7 @@ inline bool any_size_fits(const std::vector<RomSpec>& specs, size_t n) {
 
 inline RomSet recognise(const std::vector<RomSpec>& specs, const std::vector<RomFile>& files) {
     RomSet set;
+    set.none_needed = specs.empty();
     set.slots.resize(specs.size());
     std::vector<std::string> hashes;
     for (auto& f : files) hashes.push_back(Sha256::of(f.bytes.data(), f.bytes.size()));

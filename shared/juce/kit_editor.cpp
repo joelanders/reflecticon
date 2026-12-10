@@ -799,6 +799,7 @@ void Editor::refreshPresets() {
     presetList_ = proc_.host().presets();
     presets_.clear(juce::dontSendNotification);
     for (size_t i = 0; i < presetList_.size(); i++) presets_.addItem(presetList_[i].name, int(i) + 1);
+    if (proc_.info().roms.empty()) return;   // a unit with no ROMs
     if (!presetList_.empty()) presets_.addSeparator();
     presets_.addItem("Choose other ROMs...", kChooseRomsItem);
 }
