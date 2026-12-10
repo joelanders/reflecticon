@@ -305,6 +305,8 @@ public:
             case E::DarkRound: body = juce::Colour(down ? 0xff0c0b0b : 0xff1e1c1c); break;
             case E::KeypadCream: body = juce::Colour(down ? 0xffc9c2a2 : 0xffe9e2c3); edge = juce::Colour(0xff8f8a70); break;
             case E::LightSquare: body = juce::Colour(down ? 0xffb8b8b4 : 0xffdcdcd8); edge = juce::Colour(0xff8a8a86); break;
+            case E::KeyboardCap: body = juce::Colour(down ? 0xffb0b0ac : 0xffd0d0cc); edge = juce::Colour(0xff7a7a76); break;
+            case E::AmsFunction: body = juce::Colour(down ? 0xff111111 : 0xff232323); break;
             // a coloured cap the machine holds in (the SST-282's latching buttons) darkens as a pressed one does: in the
             // SST-282 photo the caps pushed in read ~0.86 of the others' luminance, which darker(0.15) gives
             case E::ColourSquare: body = argb(e_.colour, 0xffdcdcd8).darker(down || driver ? 0.15f : 0.0f); edge = body.darker(0.45f); break;
@@ -318,6 +320,33 @@ public:
             if (e_.style == E::DarkSquare) {   // the sloped upper face of the AMS function keys
                 g.setColour(juce::Colours::white.withAlpha(0.05f));
                 g.fillRoundedRectangle(r.withHeight(r.getHeight() * 0.42f), corner);
+            }
+            if (e_.style == E::AmsFunction) {   // the upper face sloping back, lit, its chamfers narrowing to the top edge
+                const float c = 0.9f * s, yc = r.getY() + 0.42f * r.getHeight();
+                juce::Path up;
+                up.startNewSubPath(r.getX(), r.getY());
+                up.lineTo(r.getRight(), r.getY());
+                up.lineTo(r.getRight() - c, yc);
+                up.lineTo(r.getX() + c, yc);
+                up.closeSubPath();
+                g.setColour(juce::Colours::white.withAlpha(down ? 0.06f : 0.11f));
+                g.fillPath(up);
+                g.setColour(juce::Colours::white.withAlpha(0.06f));   // the side chamfers below the crease
+                g.fillRect(juce::Rectangle<float>(r.getRight() - c, yc, c, r.getBottom() - yc));
+                g.setColour(juce::Colours::black.withAlpha(0.25f));
+                g.fillRect(juce::Rectangle<float>(r.getX(), yc, c, r.getBottom() - yc));
+                g.setColour(juce::Colours::black.withAlpha(0.3f));   // the crease
+                g.drawLine(r.getX() + c, yc, r.getRight() - c, yc, std::max(0.6f, 0.08f * s));
+            }
+            if (e_.style == E::KeyboardCap) {   // the tapered skirt round a dished top, a little toward the front
+                const auto top = juce::Rectangle<float>(r.getX() + 3.0f * s, r.getY() + 3.6f * s, r.getWidth() - 6.0f * s, r.getHeight() - 5.7f * s);
+                juce::ColourGradient dish(body.darker(0.1f), top.getX(), top.getY(), body.brighter(0.15f), top.getX(), top.getBottom(), false);
+                g.setColour(body.darker(0.2f));   // the front of the skirt, in its own shade
+                g.fillRoundedRectangle(r.withTrimmedTop(r.getHeight() * 0.7f), corner);
+                g.setGradientFill(dish);
+                g.fillRoundedRectangle(top, 0.8f * s);
+                g.setColour(body.darker(0.35f).withAlpha(0.6f));
+                g.drawRoundedRectangle(top, 0.8f * s, std::max(0.6f, 0.1f * s));
             }
             if (e_.style == E::DarkRound) {   // the glossy cap's upper edge catches the light (the DP Pro photos)
                 const auto hl = r.reduced(r.getHeight() * 0.3f, r.getHeight() * 0.1f).withHeight(r.getHeight() * 0.2f);
@@ -916,9 +945,19 @@ bool PanelView::paintPrinted(juce::Graphics& g, size_t i) {
     const auto r = mm(e.x, e.y, e.w, e.h);
     switch (e.kind) {
     case E::Frame:
-        if (e.style == 1 || e.style == 2) {   // a filled plate; size = its corner radius in mm (default 0.5)
+        if (e.style == 1 || e.style == 2 || e.style == 3) {   // a filled plate; size = its corner radius in mm (default 0.5)
             const auto col = argb(e.colour, 0xffb0b0b0);
             const float rad = (e.size > 0 ? e.size : 0.5f) * s;
+            if (e.style == 3 && !baked_) {   // standing proud: its shadow at the foot, its top edge in the light
+                g.setColour(juce::Colours::black.withAlpha(0.55f));
+                g.fillRoundedRectangle(r.translated(0.5f * s, 1.2f * s), rad);
+                g.setColour(col);
+                g.fillRoundedRectangle(r, rad);
+                juce::ColourGradient rim(col.brighter(0.5f), r.getX(), r.getY(), col.darker(0.3f), r.getX(), r.getBottom(), false);
+                g.setGradientFill(rim);
+                g.drawRoundedRectangle(r.reduced(0.4f * s), rad, std::max(1.0f, 0.8f * s));
+                break;
+            }
             if (e.style == 2 && !baked_) {   // set into the face: the baked finish lights the step, flat ones draw its shadowed rim
                 g.setColour(col.withMultipliedBrightness(0.75f));
                 g.fillRoundedRectangle(r.expanded(0.4f * s), rad + 0.3f * s);

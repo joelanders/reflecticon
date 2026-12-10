@@ -115,7 +115,7 @@ inline kit::PanelLayout rmx16_layout() {
     pot(117.8f, 21.5f, 19.0f, InPot);   // the AMS knob: the DMX 15-80S panel draws the same one
     text(117.5f, 44.4f, "pot", 3.25f);   // level with the function keys' labels, as in the photos
     hole(106.3f, 72.6f, 1);
-    key(117.5f, 58.6f, 15.5f, 14.5f, 1, "", E::DarkSquare);
+    key(117.5f, 58.6f, 15.5f, 14.5f, 1, "", E::AmsFunction);
     led(117.5f, 54.2f, 9, 0xffff2a1a, 2.2f);
 
     // display and the function keys
@@ -166,28 +166,31 @@ inline kit::PanelLayout rmx16_layout() {
     const FK fk[9] = {{157.2f, 2, 8, ""}, {182.4f, 3, 7, ""}, {206.8f, 4, 6, ""}, {233.6f, 5, 5, ""}, {251.4f, 6, 4, ""},
                       {275.6f, 7, 3, ""}, {293.2f, 8, 2, ""}, {318.4f, 9, 1, "DOWN"}, {336.2f, 10, 0, "UP"}};
     for (auto& f : fk) {
-        key(f.cx, 58.6f, 17.4f, 14.5f, f.code, "", E::DarkSquare, f.hot);
+        key(f.cx, 58.6f, 17.4f, 14.5f, f.code, "", E::AmsFunction, f.hot);
         led(f.cx, 54.2f, f.led, 0xffff2a1a, 2.2f);
     }
 
-    // keypad (cream keys on a black rubber bezel)
+    // keypad (cream keys on a black moulded block)
     frame(357.8f, 2.9f, 426.8f, 75.4f);
     {
         E b;
         b.kind = E::Frame;
-        b.style = 1;
-        b.colour = 0xff1a1a1a;   // the rubber bezel: dark grey, round corners
+        b.style = 3;
+        b.colour = 0xff1b1b1b;   // the keypad's moulding: a black block standing proud of the panel, round corners
         b.size = 3.0f;
         b.x = 362.6f, b.y = 5.9f, b.w = 61.0f, b.h = 67.2f;
         add(b);
     }
     // the AMS keypad (the same part as the DMX's, at the same place on both panels): a 12.8 mm pitch both
-    // ways, 8.5 x 6.6 mm caps
+    // ways, 8.5 x 6.6 mm caps, their legends 3 mm high (the photos)
     const float kx[4] = {374.1f, 386.9f, 399.7f, 412.5f}, ky[4] = {19.9f, 32.7f, 45.5f, 58.3f};
     const char* legend[4][4] = {{"1", "2", "3", "A"}, {"4", "5", "6", "B"}, {"7", "8", "9", "C"}, {"*", "0", "#", "D"}};
     const char* hot[4][4] = {{"1", "2", "3", "a"}, {"4", "5", "6", "b"}, {"7", "8", "9", "c"}, {"*.", "0", "#\r", "d"}};
     for (int r = 0; r < 4; r++)
-        for (int c = 0; c < 4; c++) key(kx[c], ky[r], 8.5f, 6.6f, 100 + 10 * c + (r + 1), legend[r][c], E::KeypadCream, hot[r][c]);
+        for (int c = 0; c < 4; c++) {
+            key(kx[c], ky[r], 8.5f, 6.6f, 100 + 10 * c + (r + 1), legend[r][c], E::KeypadCream, hot[r][c]);
+            L.elements.back().size = 3.0f;
+        }
 
     // power
     frame(429.4f, 2.9f, 449.5f, 75.4f);

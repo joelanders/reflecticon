@@ -116,6 +116,9 @@ KeyShape keyShape(const E& e) {
     case E::LightSquare: return {2.8f, 0.6f, 0.6f, 0, 0xdcdcd8, mCream};
     case E::ColourSquare: return {2.8f, 0.6f, 0.55f, 0, e.colour ? e.colour : 0xdcdcd8, mColour};
     case E::DarkRound: return {2.4f, 0.9f * hh, 0.75f * hh, 0, 0x1e1c1c, mGloss};
+    case E::AmsFunction: return {2.8f, 0.5f, 0.9f, 0, 0x232323, mBlack};   // bev: the chamfer's width
+    case E::KeyboardCap: return {5.5f, 1.0f, 0, 0.5f, 0xd0d0cc, mCream};   // dish: the top's, across it (lower than
+        // the real cap, so its shadow leaves the legend under it legible)
     default: return {2.2f, 0.6f, 0.55f, 0, 0x222222, mBlack};
     }
 }
@@ -144,6 +147,17 @@ Bat bat(const E& e) {
     b.z0 = 2.2f, b.Lp = lever * std::sin(tilt), b.Lz = lever * std::cos(tilt);
     b.r0 = 0.11f * b.S, b.r1 = 0.2f * b.S;
     return b;
+}
+
+// the height of the raised plates (Frame style 3) under a point: what a key there stands on
+float plateUnder(const kit::PanelLayout& L, float x, float y) {
+    float h = 0;
+    for (const E& f : L.elements)
+        if (f.kind == E::Frame && f.style == 3) {
+            const float hw = f.w / 2, hh = f.h / 2, rad = f.size > 0 ? f.size : 0.5f;
+            h += PanelBaker::kRaisedMm * ss(0, 0.9f, -sdRR(x, y, f.x + hw, f.y + hh, hw, hh, rad));
+        }
+    return h;
 }
 
 // the highest a moving part rises in any state (mm): how far the shadow march must look
@@ -286,7 +300,10 @@ void PanelBaker::bake(const PanelLayout& L, int w, int h, const uint32_t* print,
     hS_ = h_, alS_ = al_, mtS_ = mt_;
     maxH_ = 0;   // the highest anything gets in any state, so a part's state never changes how far the march looks
     for (float v : hS_) maxH_ = std::max(maxH_, v);
-    for (auto& p : parts_) maxH_ = std::max(maxH_, partTop(L.elements[size_t(p.el)]));
+    for (auto& p : parts_) {
+        const E& e = L.elements[size_t(p.el)];
+        maxH_ = std::max(maxH_, partTop(e) + plateUnder(L, e.x + e.w / 2, e.y + e.h / 2));
+    }
     maxH_ += 0.3f;
     for (auto& p : parts_) {
         p.shown = want_[size_t(p.el)];
@@ -381,6 +398,11 @@ void PanelBaker::drawStatic(const E& e, int index) {
                 if (h_[i] < -0.5f) return;   // past the face's rounded corners
                 h_[i] += kSunkMm * ss(0, 0.7f, sdRR(x, y, cx, cy, hw, hh, rad));
             });
+        } else if (e.style == 3) {   // a block standing proud of the face, its edge rounded; the print colours it
+            const float rad = e.size > 0 ? e.size : 0.5f;
+            box(e.x, e.y, e.x + e.w, e.y + e.h, [&](float x, float y, size_t i, int, int) {
+                h_[i] += kRaisedMm * ss(0, 0.9f, -sdRR(x, y, cx, cy, hw, hh, rad));
+            });
         }
         break;
     case E::Window:
@@ -407,9 +429,10 @@ void PanelBaker::drawStatic(const E& e, int index) {
         if (e.style != E::Printed) {   // the hole the cap moves in
             const KeyShape k = keyShape(e);
             const float chw = hw - 0.25f, chh = hh - 0.25f, rad = std::min(k.rad, std::min(chw, chh)) + 0.35f;
+            const float base = plateUnder(*L_, cx, cy);
             box(e.x - 0.2f, e.y - 0.2f, e.x + e.w + 0.2f, e.y + e.h + 0.2f, [&](float x, float y, size_t i, int, int) {
                 const float d = sdRR(x, y, cx, cy, chw + 0.35f, chh + 0.35f, rad), c = cov(d);
-                if (c > 0) put(i, -1.4f * ss(0, 0.12f, -d), hole, mHole, c);
+                if (c > 0) put(i, base - 1.4f * ss(0, 0.12f, -d), hole, mHole, c);
             });
         }
         break;
@@ -503,16 +526,41 @@ void PanelBaker::drawKey(const E& e, int index, bool down) {
     const float Ht = down ? std::max(0.5f, k.H - 1.2f) : k.H, oy = down ? kPressMm : 0.0f;
     const float hw = e.w / 2 - 0.25f, hh = e.h / 2 - 0.25f, cy = e.y + e.h / 2 + oy;
     const float rad = std::min(k.rad, std::min(hw, hh)), bev = std::min(k.bev, 0.45f * std::min(hw, hh));
+    const float base = plateUnder(*L_, cx, e.y + e.h / 2);   // a raised plate it stands on
     const int dyPx = int(std::lround(oy * s_));
     const Al cap = lin(k.col);
-    box(cx - hw, cy - hh, cx + hw, cy + hh, [&](float x, float y, size_t i, int X, int Y) {
-        const float dc = sdRR(x, y, cx, cy, hw, hh, rad), cc = cov(dc);
-        if (cc <= 0) return;
+    // the cap's height over its base at (x, y), dc being the outline's distance there
+    auto face = [&](float x, float y, float dc) {
+        if (e.style == E::AmsFunction) {   // vertical walls, a 0.9 mm chamfer; the top's upper part slopes 1.1 mm back
+            const float v = (y - (cy - hh)) / (2 * hh), crease = 0.42f, cH = 0.9f;
+            const float t = Ht - 1.1f * std::max(0.0f, (crease - v) / crease);
+            return std::min(t, Ht - cH + cH * clamp01(-dc / bev));
+        }
+        if (e.style == E::KeyboardCap) {   // tapered: the top face inset 3 mm at the sides, 3.6 at the back, 2.1 at the front
+            const float inL = 3.0f, inT = 3.6f, inB = 2.1f;
+            auto smin = [](float a, float b, float kk) {
+                const float h = clamp01(0.5f + 0.5f * (b - a) / kk);
+                return b + (a - b) * h - kk * h * (1 - h);
+            };
+            const float tx = std::min(x - (cx - hw), cx + hw - x) / inL;
+            const float ty = std::min((y - (cy - hh)) / inT, (cy + hh - y) / inB);
+            const float t = clamp01(smin(tx, ty, 0.3f));
+            const float tcx = cx, thw = hw - inL;   // the top face's centre and half width, for its dish
+            const float u = (x - tcx) / thw;
+            const float dish = t >= 1 ? k.dish * std::max(0.0f, 1 - u * u) : 0.0f;
+            return 0.3f + (Ht - 0.3f) * std::sqrt(t) - dish;   // the skirt bows out a little toward the top
+        }
         float top = Ht * ss(0, bev, -dc);
         if (k.dish > 0) {   // the keypad's caps are dished
             const float u = (x - cx) / hw, v = (y - cy) / hh;
             top -= k.dish * std::max(0.0f, 1 - u * u - v * v) * ss(0, bev, -dc);
         }
+        return top;
+    };
+    box(cx - hw, cy - hh, cx + hw, cy + hh, [&](float x, float y, size_t i, int X, int Y) {
+        const float dc = sdRR(x, y, cx, cy, hw, hh, rad), cc = cov(dc);
+        if (cc <= 0) return;
+        const float top = base + face(x, y, dc);
         Al a = cap;
         if (const int ys = Y - dyPx; ys >= 0 && ys < H_) {   // the legend rides on the cap
             const uint32_t p = caps_[size_t(ys) * size_t(W_) + size_t(X)];
@@ -525,7 +573,11 @@ void PanelBaker::drawKey(const E& e, int index, bool down) {
         put(i, top, a, k.m, cc);
     });
     for (size_t j = 0; j < keyOf_.size(); j++)
-        if (keyOf_[j] == index) drawLens(L_->elements[j], oy, Ht, true);
+        if (keyOf_[j] == index) {   // its LEDs sit on the face where they are
+            const E& l = L_->elements[j];
+            const float lx = l.x + l.w / 2, ly = l.y + l.h / 2 + oy;
+            drawLens(l, oy, base + face(lx, ly, sdRR(lx, ly, cx, cy, hw, hh, rad)), true);
+        }
 }
 
 void PanelBaker::drawPot(const E& e, float p) {

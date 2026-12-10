@@ -166,6 +166,13 @@ export class Panel {
             const rgb = parseInt(hex(e.colour, 0xb0b0b0).slice(1), 16), dim = (c) => Math.round(((rgb >> c) & 255) * 0.75);
             el('rect', { x: e.x - 0.4, y: e.y - 0.4, width: e.w + 0.8, height: e.h + 0.8, rx: (e.size || 0.5) + 0.3, fill: `rgb(${dim(16)},${dim(8)},${dim(0)})` }, s);
           }
+          if (e.style === 3) {   // a block standing proud of the face: its shadow at the foot, its top edge in the light
+            const rx = e.size || 0.5;
+            el('rect', { x: e.x + 0.5, y: e.y + 1.2, width: e.w, height: e.h, rx, fill: 'rgba(0,0,0,0.55)' }, s);
+            el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx, fill: hex(e.colour, 0xb0b0b0) }, s);
+            el('rect', { x: e.x + 0.4, y: e.y + 0.4, width: e.w - 0.8, height: e.h - 0.8, rx, fill: 'none', stroke: 'rgba(255,255,255,0.12)', 'stroke-width': 0.8 }, s);
+            break;
+          }
           if (e.style === 1 || e.style === 2) el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: e.style === 2 ? (e.size || 0.5) : 0.5, fill: hex(e.colour, 0xb0b0b0) }, s);
           else el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 0.4, fill: 'none', stroke: ink, 'stroke-width': 0.32 }, s);
           break;
@@ -257,6 +264,13 @@ export class Panel {
     if (printed) el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 0.5, class: 'cap' }, body);
     else el('rect', { x: e.x + 0.25, y: e.y + 0.25, width: e.w - 0.5, height: e.h - 0.5, rx: 0.5, class: 'cap' }, body);
     if (e.style === 0) el('rect', { x: e.x + 0.25, y: e.y + 0.25, width: e.w - 0.5, height: (e.h - 0.5) * 0.42, rx: 0.5, class: 'slope' }, body);
+    if (e.style === 6) {   // AmsFunction: the upper face sloping back, its chamfers narrowing to the top edge
+      const x0 = e.x + 0.25, x1 = e.x + e.w - 0.25, y0 = e.y + 0.25, yc = y0 + (e.h - 0.5) * 0.42, y1 = e.y + e.h - 0.25;
+      el('path', { d: `M${x0},${y0}H${x1}L${x1 - 0.9},${yc}H${x0 + 0.9}Z`, class: 'slope' }, body);
+      el('rect', { x: x1 - 0.9, y: yc, width: 0.9, height: y1 - yc, class: 'chamfer' }, body);
+    }
+    if (e.style === 7)   // KeyboardCap: the dished top on the tapered skirt, a little toward the front
+      el('rect', { x: e.x + 3.25, y: e.y + 3.85, width: e.w - 6.5, height: e.h - 6.2, rx: 0.8, class: 'top' }, body);
     if (e.text) {
       const t = el('text', { x: e.x + e.w / 2, y: e.y + e.h / 2 + 0.2, 'text-anchor': 'middle', 'dominant-baseline': 'central', class: 'legend', ...this.font(e.size > 0 ? e.size : e.h * (e.style === 1 ? 0.58 : 0.35), e.font, true) }, body);
       if (printed) t.style.fill = hex(e.colour, 0x1a1a1a);

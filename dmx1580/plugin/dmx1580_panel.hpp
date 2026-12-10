@@ -199,31 +199,39 @@ inline kit::PanelLayout dmx1580_layout() {
     text(268.8f, 50.3f, "xtal");
     sw(268.4f, 59.7f, "vco");
     text(268.8f, 68.7f, "vco");
-    key(294.6f, 60.3f, 17.0f, 16.0f, 0x11, "", E::LightSquare, "DOWN");
+    // the nudge keys are tall keyboard keycaps 18.4 mm square, light grey (white in the soundgas photos), tapered,
+    // dished (retrogear-2943 on a mm grid, 2026-12-10)
+    key(294.6f, 60.7f, 18.4f, 18.4f, 0x11, "", E::KeyboardCap, "DOWN");
     text(294.6f, 71.9f, "down");
-    led(313.3f, 58.9f, -1, 0xff303030, E::LedRound, 2.4f);   // the hole between the nudge keys: not identified
+    // between the nudge keys a grey ring 5.8 mm across round a dark centre, as the never-lit LEDs beside the display
+    // look: drawn as one (what it is is not identified)
+    led(313.1f, 60.2f, -1, 0xff303030, E::LedClear, 5.0f);
     text(313.3f, 65.7f, "nudge");
-    key(332.9f, 60.3f, 17.0f, 16.0f, 0x10, "", E::LightSquare, "UP");
-    text(332.9f, 71.9f, "up");
+    key(333.1f, 60.7f, 18.4f, 18.4f, 0x10, "", E::KeyboardCap, "UP");
+    text(333.1f, 71.9f, "up");
 
     // keypad
     frame(357.8f, 2.9f, 426.8f, 75.4f);
     {
         E b;
         b.kind = E::Frame;
-        b.style = 1;
-        b.colour = 0xff1a1a1a;   // the rubber bezel: dark grey, round corners
+        b.style = 3;
+        b.colour = 0xff1b1b1b;   // the keypad's moulding: a black block standing proud of the panel, round corners
         b.size = 3.0f;
         b.x = 362.6f, b.y = 5.9f, b.w = 61.0f, b.h = 67.2f;
         add(b);
     }
-    // the AMS keypad (the RMX16's part, at the same place on both panels): a 12.8 mm pitch both ways, 8.5 x 6.6 mm caps
+    // the AMS keypad (the RMX16's part, at the same place on both panels): a 12.8 mm pitch both ways, 8.5 x 6.6 mm caps,
+    // their legends 3 mm high (the photos)
     const float kx[4] = {374.1f, 386.9f, 399.7f, 412.5f}, ky[4] = {19.9f, 32.7f, 45.5f, 58.3f};
     const char* legend[4][4] = {{"1", "2", "3", "A"}, {"4", "5", "6", "B"}, {"7", "8", "9", "C"}, {"*", "0", "#", "D"}};
     const int code[4][4] = {{1, 2, 3, 0xA}, {4, 5, 6, 0xB}, {7, 8, 9, 0xC}, {0xF, 0, 0xD, 0xE}};
     const char* hot[4][4] = {{"1", "2", "3", "a"}, {"4", "5", "6", "b"}, {"7", "8", "9", "c"}, {"*.", "0", "#\r", "d"}};
     for (int r = 0; r < 4; r++)
-        for (int c = 0; c < 4; c++) key(kx[c], ky[r], 8.5f, 6.6f, code[r][c], legend[r][c], E::KeypadCream, hot[r][c]);
+        for (int c = 0; c < 4; c++) {
+            key(kx[c], ky[r], 8.5f, 6.6f, code[r][c], legend[r][c], E::KeypadCream, hot[r][c]);
+            L.elements.back().size = 3.0f;
+        }
 
     // power, reset (drawn; not emulated: the core has no cold restart while streaming)
     frame(429.4f, 2.9f, 449.5f, 44.4f);
