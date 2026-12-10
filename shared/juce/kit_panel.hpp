@@ -61,7 +61,7 @@ private:
     void paintAlpha(juce::Graphics&, const PanelElement&);
     void paintLed(juce::Graphics&, const PanelElement&, uint8_t level);
     void paintDial(juce::Graphics&, const PanelElement&);
-    void paintPixels(juce::Graphics&, const PanelElement&, bool glass = true);
+    void paintPixels(juce::Graphics&, const PanelElement&, bool fillGlass = true);
 
     Processor& proc_;
     const PanelLayout& layout_;
