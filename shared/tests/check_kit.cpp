@@ -13,10 +13,13 @@
 //   5. kit::Seqlock, what the machines publish their panel and battery RAM through: a reader on another
 //      thread never gets a torn copy, and the writer never allocates (built with -fsanitize=thread,
 //      it also shows the hand-off is free of data races).
+//   6. kit::PanelBaker, the baked panel finish: after parts move, its update draws what a fresh bake
+//      of the same states draws, and a key pressed and let go leaves the panel as it was.
 #define KIT_COUNT_ALLOCATIONS
 #include "stub/plugin/stub_machine.hpp"
 #include "host_checks.hpp"
 #include "../core/midi.hpp"
+#include "../core/panel_bake.hpp"
 #include "../core/rate_bridge.hpp"
 #include "../core/seqlock.hpp"
 #include <algorithm>
@@ -398,6 +401,56 @@ int main(int argc, char** argv) {
         bytes.write_bytes(ram.data());
         const uint32_t serial = bytes.read_bytes(out.data());
         check(out == ram && serial == 1, "1001 bytes of memory in and out whole, serial 1");
+    }
+
+    // 6. the baked panel: one of each moving part, and the parts that never move around them
+    {
+        using E = kit::PanelElement;
+        kit::PanelLayout L;
+        L.width = 84, L.height = 30, L.face = 0xff161616, L.ink = 0xffd6d6cf;
+        auto add = [&](E::Kind k, float x, float y, float w, float h, int style) {
+            E e;
+            e.kind = k, e.x = x, e.y = y, e.w = w, e.h = h, e.style = style, e.id = int(L.elements.size());
+            L.elements.push_back(e);
+            return int(L.elements.size()) - 1;
+        };
+        add(E::Hole, 2, 2, 3, 3, 1);
+        add(E::Window, 30, 3, 20, 8, 0);
+        const int key = add(E::Key, 8, 16, 8, 8, E::DarkSquare);
+        add(E::Led, 11, 17, 2, 2, E::LedRound);   // on the key
+        const int cream = add(E::Key, 18, 16, 7, 7, E::KeypadCream);
+        const int pot = add(E::Pot, 30, 15, 12, 12, E::Dial300);
+        const int enc = add(E::Encoder, 46, 15, 12, 12, E::EncoderSpun);
+        const int sw = add(E::Switch, 62, 15, 6, 10, 0);
+        const int fader = add(E::Fader, 74, 3, 5, 25, 0);
+        const int w = int(L.width * 6), h = int(L.height * 6);
+        const size_t n = size_t(w) * size_t(h);
+        auto worst = [&](const uint32_t* x, const uint32_t* y) {
+            int d = 0;
+            for (size_t i = 0; i < n; i++)
+                for (int sh : {0, 8, 16}) d = std::max(d, std::abs(int(x[i] >> sh & 255) - int(y[i] >> sh & 255)));
+            return d;
+        };
+        const std::pair<int, float> moves[] = {{key, 1}, {cream, 1}, {pot, 0.8f}, {enc, 0.3f}, {sw, 1}, {fader, 0.7f}};
+        kit::PanelBaker a, b;
+        a.bake(L, w, h, nullptr, nullptr);
+        const std::vector<uint32_t> before(a.pixels(), a.pixels() + n);
+        for (auto [el, v] : moves) a.set(el, v);
+        const auto r = a.update();
+        b.bake(L, w, h, nullptr, nullptr);
+        for (auto [el, v] : moves) b.set(el, v);
+        b.bake(L, w, h, nullptr, nullptr);   // the same layout again keeps the states: a fresh bake of them
+        const int d1 = worst(a.pixels(), b.pixels()), moved = worst(a.pixels(), before.data());
+        check(!r.empty() && moved > 16 && d1 <= 1, "the baked panel: after six parts move, the update draws what a fresh bake does (worst " +
+                                                       std::to_string(d1) + "/255; " + std::to_string(moved) + " from before)");
+        kit::PanelBaker c;
+        c.bake(L, w, h, nullptr, nullptr);
+        c.set(key, 1);
+        c.update();
+        c.set(key, 0);
+        c.update();
+        const int d2 = worst(c.pixels(), before.data());
+        check(d2 <= 1, "a key pressed and let go leaves the panel as it was (worst " + std::to_string(d2) + "/255)");
     }
 
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
