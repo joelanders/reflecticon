@@ -7,7 +7,7 @@
 // A Unit is one booted machine and its driver's state. The control thread builds a unit (boot,
 // repairs, start-up), types the current target into it before anyone hears it, then hands it to
 // the audio thread (pending -> current -> retired, as kit::Host does with machines). A change of
-// the machine options (RAM fit, pitch boards, analog stages, smooth pitch) builds a new unit.
+// the machine options (RAM fit, pitch boards, analog stages, smooth pitch, converters) builds a new unit.
 //
 // Keypad (RMX16-style probes on this core, 2026-11-12):
 //   A/B digits #     delay in whole ms; the display shows it right-aligned (" 250"). No range check:
@@ -28,6 +28,7 @@
 #include "../../shared/core/mailbox.hpp"
 #include "../../shared/core/panel.hpp"
 #include "../../shared/core/rate_bridge.hpp"
+#include "../../shared/core/seqlock.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -71,7 +72,10 @@ struct Knobs {
 struct Options {
     uint8_t opts = 0xFF;   // E3 PB option links (see opts_for)
     bool analog = false, interp = false;
-    bool operator==(const Options& o) const { return opts == o.opts && analog == o.analog && interp == o.interp; }
+    int conv = 0;          // converters: 0 ideal, 1 typical unit, 2 worn unit (ConvFlaws::preset)
+    bool operator==(const Options& o) const {
+        return opts == o.opts && analog == o.analog && interp == o.interp && conv == o.conv;
+    }
 };
 
 // The option-link byte for a RAM fit per channel (words: 4096, 16384, 32768 or 65536) and the
@@ -122,6 +126,8 @@ public:
         m->ac.set_mclk(10.24);
         m->ac.ac_analog = o.analog ? 1 : 0;
         m->ac.ac_interp = o.interp ? 1 : 0;
+        m->ac.ac_conv.preset(o.conv);
+        m->ac.ac_conv_on = o.conv ? 1 : 0;
         m->ac.ac_vco = 1;   // always on the VCO timebase, so the XTAL/VCO switch can move live
         m->ac.ac_vco_speed = 1.0;
         m->ac.ac_vco_depth = 0.0;
@@ -423,14 +429,7 @@ public:
     }
 
     Shown shown() const {
-        Shown s;
-        for (;;) {
-            uint32_t s0 = seq_.load(std::memory_order_acquire);
-            if (s0 & 1) continue;
-            std::memcpy(&s, &pub_, sizeof s);
-            std::atomic_thread_fence(std::memory_order_acquire);
-            if (seq_.load(std::memory_order_relaxed) == s0) return s;
-        }
+        return pub_.read();
     }
 
     // ---- audio thread ----
@@ -495,11 +494,7 @@ private:
         u.shown(s);
         s.peak[0] = peak_[0];
         s.peak[1] = peak_[1];
-        uint32_t q = seq_.load(std::memory_order_relaxed);
-        seq_.store(q + 1, std::memory_order_relaxed);
-        std::atomic_thread_fence(std::memory_order_release);
-        std::memcpy(&pub_, &s, sizeof s);
-        seq_.store(q + 2, std::memory_order_release);
+        pub_.write(s);
     }
 
     kit::RateBridgeT<32> bridge_;
@@ -515,8 +510,7 @@ private:
     PanelKeys keys_;
     std::atomic<int> owner_{0};   // 0 free, 1 control (typing before audio), 2 audio
     std::atomic<bool> audio_started_{false};
-    std::atomic<uint32_t> seq_{0};
-    Shown pub_;
+    kit::Seqlock<Shown> pub_;
 };
 
 }  // namespace dmxkit

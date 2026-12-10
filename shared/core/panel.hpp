@@ -37,10 +37,14 @@ struct PanelElement {
         Key,      // a momentary key: `id` = key id for Machine::panel_key, `text` = legend on the cap
                   // (`size` = its cap height in mm, 0 = 35 % of the key's height)
                   // (`colour` = its colour, 0 = dark ink; for ColourSquare, the cap's colour),
-                  // `style` = KeyStyle, `hotkey` = computer keys that press it
+                  // `style` = KeyStyle, `hotkey` = computer keys that press it. A Printed key is a
+                  // flat membrane key: the layout's own artwork under it (Frame plates, Text) is its
+                  // face, and the key draws only its press (and its legend, if `text`, in `colour`)
         Led,      // an indicator: `id` = index into PanelState::leds, `colour` = its lit colour.
                   // An LED the emulation does not drive has id -1 and is drawn dark.
-                  // `style` = LedStyle: round, or a bar filling w x h
+                  // `style` = LedStyle: round, or a bar filling w x h, or round in a clear lens.
+                  // `colour2` non-zero: a two-colour LED, lit in `colour2` by leds[id + 1] (the
+                  // brighter of the two shows)
         Digit,    // a 7-segment digit: `id` = index into PanelState::digits, `style` = DigitStyle,
                   // `size` = segment width in units of a 12 x 18 cell (0 = 1.55)
         Alpha,    // alphanumeric characters: `id` = first index into PanelState::alpha, `count` chars.
@@ -48,9 +52,10 @@ struct PanelElement {
                   // takes no cell; PanelLayout::alpha then counts the string's room, dots included)
         Pot,      // a knob: `param` (host parameter) or `id` (PanelInput), `text` = dial numerals, or
                   // "low|high" for a label at each end, `size` = their cap height (0 = 2.2 mm), `style` =
-                  // DialStyle, `colour` = a coloured cap on a black knurled skirt (0 = the chrome knob)
+                  // DialStyle (with PotStyle bits), `colour` = a coloured cap on a black knurled skirt (0 = the chrome knob)
         Switch,   // a toggle: `param` (a Bool host parameter) or `id` (PanelInput, 0/1); `text` =
-                  // "upper|lower" position legends are separate Text elements, `style` 1 = up is on
+                  // "upper|lower" position legends are separate Text elements, `style` 1 = up is on;
+                  // `style` 2 / 3: a horizontal slide switch whose left / right position is on
         Hole,     // a rack-ear slot or a screw head (`style` 0 slot, 1 screw)
         Path,     // printed artwork (a logo): `text` = SVG path data in panel millimetres (M L H V C Q A Z,
                   // absolute or relative), filled with `colour` (non-zero winding); x/y/w/h = its bounds
@@ -61,15 +66,22 @@ struct PanelElement {
                   // pixel_h dots over x/y/w/h: `colour` = a dark dot, `style` = the backlit glass's colour
                   // (ARGB as a number; 0 = a green backlight)
         Encoder,  // an endless knob in detents: one detent counter-clockwise is a press of key `id`, one
-                  // clockwise a press of `id` + 1 (Machine::panel_key); `style` 1 = it can be pushed, and
-                  // pushing it is key `id` + 2. `colour` = a coloured cap (0 = black), `text` = its legend
+                  // clockwise a press of `id` + 1 (Machine::panel_key); `style` EncoderPush = it can be pushed, and
+                  // pushing it is key `id` + 2 (EncoderStyle bits). `colour` = a coloured cap (0 = black), `text` = its legend
     };
     enum Justify { Centre = 0, Left = 1, Right = 2 };
-    enum KeyStyle { DarkSquare = 0, KeypadCream = 1, LightSquare = 2, ColourSquare = 3 };
-    enum LedStyle { LedRound = 0, LedBar = 1 };
+    enum KeyStyle { DarkSquare = 0, KeypadCream = 1, LightSquare = 2, ColourSquare = 3, Printed = 4,
+                    DarkRound = 5 };   // DarkRound: a glossy dark cap with round ends (the DP Pro)
+    enum EncoderStyle { EncoderPush = 1,     // it can be pushed
+                        EncoderDimple = 2,   // a smooth dome with a finger dimple, no pointer (the DP Pro's Value knob)
+                        EncoderSpun = 4,     // a spun-aluminium cap on a dark knurled skirt, no pointer (the DP/4's Data Entry)
+                        EncoderFlat = 8 };   // a smooth flat cap (`colour`) on a ribbed skirt, no pointer (the DP/2's data entry)
+    enum LedStyle { LedRound = 0, LedBar = 1, LedClear = 2 };   // LedClear: round, its lens clear (grey when unlit)
     enum DigitStyle { Seven = 0, Sign = 1 };   // Sign: a TIL327-style +/- digit (g = minus, b = vertical)
-    enum DialStyle { DialTop = 0, Dial300 = 1 };   // DialTop: 0 near 12 o'clock over 288 degrees (the AMS
-                                                   // knobs); Dial300: the usual pot, 7 to 5 o'clock
+    enum DialStyle { DialTop = 0, Dial300 = 1,     // DialTop: 0 near 12 o'clock over 288 degrees (the AMS
+                     DialMask = 3 };               // knobs); Dial300: the usual pot, 7 to 5 o'clock
+    enum PotStyle { PotSpun = 4 };   // a bit over the DialStyle: a spun-aluminium cap with a pointer line on a
+                                     // black knurled skirt (the DP/4's level knobs); `colour` is then unused
 
     Kind kind = Text;
     float x = 0, y = 0, w = 0, h = 0;
@@ -77,6 +89,7 @@ struct PanelElement {
     std::string param;
     std::string text;
     uint32_t colour = 0;   // ARGB; 0 = the renderer's default for the kind
+    uint32_t colour2 = 0;  // Led: a two-colour LED's second colour (lit by leds[id + 1]); 0 = one colour
     float size = 0;
     int style = 0;
     int count = 1;
@@ -96,6 +109,7 @@ struct PanelLayout {
     uint32_t ink = 0xffd8d8d0;     // printed legends and frames
     float px_per_mm = 0;           // the editor's scale for this panel at its natural size (0 = the kit's 2.4)
     int legend_weight = 500;       // the printed legends' font weight (CSS: 500 medium, 700 bold); key caps stay medium
+    int legend_face = 0;           // the legends' typeface: 0 a geometric sans (Futura), 1 a grotesque (Helvetica)
     std::vector<PanelElement> elements;
     std::vector<PanelInput> inputs;
     int leds = 0, digits = 0, alpha = 0;   // sizes of the PanelState vectors
@@ -111,6 +125,8 @@ struct PanelState {
     std::string alpha;                // alphanumeric display text
     std::vector<uint8_t> pixels;      // a Pixels display, row by row from the top-left: 0 clear, 1 dark
     std::vector<int> held;            // keys the machine's own driver (easy mode) is holding now
+    std::vector<int> locked;          // keys drawn locked in: a push-on / push-off button that is on, or the
+                                      // pressed one of an interlocked row (the machine knows which)
     // Settings the panel has put the machine in, as plain values for the first adopt.size()
     // parameters (NaN = leave that one); the host adopts them when adopt_serial changes.
     std::vector<float> adopt;

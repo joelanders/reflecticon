@@ -6,16 +6,99 @@
 //   1. ROM recognition by name; a missing ROM is refused;
 //   2. the kit's checks every machine runs (host_checks.hpp run_standard_checks), on the test machine;
 //   3. what only the test machine shows: a key's setting the host overrode, a host that calls back
-//      into the plugin while it adopts a panel setting, and its own tail following a change.
+//      into the plugin while it adopts a panel setting, and its own tail following a change;
+//   4. MIDI (Info::midi_input), on a second test machine here: an event reaches the machine on the
+//      internal sample its host sample lands on, at any block size, and a machine that takes no MIDI
+//      gets none.
+//   5. kit::Seqlock, what the machines publish their panel and battery RAM through: a reader on another
+//      thread never gets a torn copy, and the writer never allocates (built with -fsanitize=thread,
+//      it also shows the hand-off is free of data races).
 #define KIT_COUNT_ALLOCATIONS
 #include "stub/plugin/stub_machine.hpp"
 #include "host_checks.hpp"
+#include "../core/midi.hpp"
+#include "../core/rate_bridge.hpp"
+#include "../core/seqlock.hpp"
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <memory>
 #include <thread>
+#include <vector>
+
+// The MIDI test machine: mono in, its own rate 500000/23 = 21,739.13 Hz (12 MHz / 552, a ratio to
+// every host rate that is not a whole number; given exactly, so the bridge's phase tables stay
+// small: 2173913/100 would mean 4.4 million phases at 44.1 kHz) behind the rate bridge, events through a
+// kit::MidiQueue. It passes its input through at half level, at full level while a note is held, and
+// records where each event and the input's loudest sample fell. Not a real unit.
+namespace midiprobe {
+class Probe : public kit::Machine {
+public:
+    void prepare(int rate, int block) override {
+        bridge_.setup(rate, block, 500000, 23, 0.0, 1);
+        midi_.clear();
+    }
+    long latency() const override { return bridge_.latency(); }
+    void set_params(const std::vector<float>&) override {}
+    void midi(const uint8_t* b, int n, int offset) override { midi_.push(bridge_.internal_time(offset), b, n); }
+    void process(const float* const* in, float* l, float* r, int n) override {
+        bridge_.process(in, l, r, n, [&](const float* const* x, float* ol, float* orr, int count) {
+            const double t0 = double(bridge_.rendered());
+            int i = 0;
+            auto emit = [&](int to) {
+                for (; i < to; i++) {
+                    const float a = std::fabs(x[0][i]);
+                    if (a > peak) peak = a, peak_at = t0 + i;
+                    ol[i] = orr[i] = x[0][i] * (held > 0 ? 1.0f : 0.5f);
+                }
+            };
+            midi_.pop_before(t0 + count, [&](double t, const uint8_t* b, int nb) {
+                const int at = std::clamp(int(std::lround(t - t0)), 0, count);
+                emit(at);
+                if (got_n < int(got.size())) got[size_t(got_n++)] = {t, t0 + at, b[0], nb};
+                if (nb >= 3 && (b[0] & 0xF0) == 0x90 && b[2] > 0) held++;
+                else if (nb >= 3 && ((b[0] & 0xF0) == 0x80 || ((b[0] & 0xF0) == 0x90 && b[2] == 0))) held = std::max(0, held - 1);
+            });
+            emit(count);
+        });
+    }
+    struct Got {
+        double time, at;   // the internal sample it was stamped with, and the one it was played on
+        uint8_t status;
+        int n;
+    };
+    std::array<Got, 64> got{};   // read by the test once the audio has run, on the same thread
+    int got_n = 0;
+    float peak = 0;
+    double peak_at = -1;
+
+private:
+    kit::RateBridgeT<32> bridge_;
+    kit::MidiQueue midi_;
+    int held = 0;
+};
+
+std::unique_ptr<kit::Machine> boot(const kit::RomSet&, const std::string&, std::string*) { return std::make_unique<Probe>(); }
+
+const kit::MachineType& type(bool midi) {
+    static const kit::MachineType with = [] {
+        kit::MachineType t;
+        t.info.name = "Kit MIDI test machine", t.info.state_tag = "KITMIDI", t.info.inputs = 1;
+        t.info.midi_input = true;
+        t.boot = &boot;
+        return t;
+    }();
+    static const kit::MachineType without = [] {
+        kit::MachineType t = with;
+        t.info.midi_input = false;
+        return t;
+    }();
+    return midi ? with : without;
+}
+}  // namespace midiprobe
 
 int main(int argc, char** argv) {
     using namespace stubplug;
@@ -155,6 +238,86 @@ int main(int argc, char** argv) {
                                                          std::to_string(20 * std::log10(std::max(late, 1e-12f) / first)) + " dB)");
     }
 
+    std::printf("4. MIDI\n");
+    {
+        // A click and a note-on at the same host sample: the note must reach the machine on the
+        // internal sample where the click's peak lands (within one), in the render call that makes
+        // that sample, and on the same sample whatever the block size.
+        double first_time = -1;
+        bool same = true;
+        for (int rate : {44100, 48000, 96000}) {
+            for (int pattern = 0; pattern < 4; pattern++) {
+                kit::Host h(midiprobe::type(true), {});
+                h.prepare(rate, 1500);
+                auto m = midiprobe::type(true).boot({}, "", nullptr);
+                auto* probe = static_cast<midiprobe::Probe*>(m.get());
+                h.install(std::move(m));
+                const long click = long(0.3 * rate) + 17, total = long(0.6 * rate);
+                std::vector<float> in(static_cast<size_t>(total), 0.0f), l(in.size()), r(in.size());
+                in[size_t(click)] = 0.5f;
+                std::mt19937 bs(3);
+                const uint8_t on[3] = {0x90, 60, 100};
+                for (long at = 0; at < total;) {
+                    const int n = int(std::min<long>(total - at, pattern == 0 ? 1 : pattern == 1 ? 64 : pattern == 2 ? 1500 : int(bs() % 1500) + 1));
+                    if (click >= at && click < at + n) h.midi(on, 3, int(click - at));
+                    const float* ins[2] = {in.data() + at, in.data() + at};
+                    h.process(ins, l.data() + at, r.data() + at, n);
+                    at += n;
+                }
+                const auto g = probe->got[0];
+                const bool one = probe->got_n == 1 && g.status == 0x90 && g.n == 3;
+                const bool where = std::fabs(g.time - probe->peak_at) <= 1.0 && g.at == std::max(0.0, double(std::lround(g.time)));
+                if (pattern == 0 && rate == 48000) first_time = g.time;
+                if (rate == 48000 && g.time != first_time) same = false;
+                const char* pat[] = {"1", "64", "1500", "random"};
+                char what[200];
+                std::snprintf(what, sizeof what, "%d Hz, %s-sample blocks: the note on internal sample %.2f (played on %.0f), the click's peak on %.0f",
+                              rate, pat[pattern], g.time, g.at, probe->peak_at);
+                check(one && where, what);
+            }
+        }
+        check(same, "at 48 kHz the note's internal time is the same for every block size");
+
+        // Three events in one block: their times keep their spacing, scaled to the internal rate.
+        {
+            kit::Host h(midiprobe::type(true), {});
+            h.prepare(48000, 1500);
+            auto m = midiprobe::type(true).boot({}, "", nullptr);
+            auto* probe = static_cast<midiprobe::Probe*>(m.get());
+            h.install(std::move(m));
+            std::vector<float> z(1024, 0.0f), l(1024), r(1024);
+            const float* zi[2] = {z.data(), z.data()};
+            h.process(zi, l.data(), r.data(), 1024);
+            const uint8_t a[3] = {0x90, 60, 100}, b[3] = {0x90, 64, 100}, c[3] = {0x80, 60, 0};
+            h.midi(a, 3, 10);
+            h.midi(b, 3, 110);
+            h.midi(c, 3, 1000);
+            for (int k = 0; k < 8; k++) h.process(zi, l.data(), r.data(), 1024);
+            const double ratio = (500000.0 / 23.0) / 48000.0;
+            bool ok = probe->got_n == 3 && std::fabs((probe->got[1].time - probe->got[0].time) - 100 * ratio) < 1e-6 &&
+                      std::fabs((probe->got[2].time - probe->got[0].time) - 990 * ratio) < 1e-6 && probe->got[2].status == 0x80;
+            check(ok, "three events in one block keep their spacing at the internal rate (" + std::to_string(probe->got_n) + " came)");
+        }
+        // A machine without Info::midi_input gets nothing, though the host is handed events.
+        {
+            kit::Host h(midiprobe::type(false), {});
+            h.prepare(48000, 512);
+            auto m = midiprobe::type(false).boot({}, "", nullptr);
+            auto* probe = static_cast<midiprobe::Probe*>(m.get());
+            h.install(std::move(m));
+            std::vector<float> z(512, 0.0f), l(512), r(512);
+            const float* zi[2] = {z.data(), z.data()};
+            const uint8_t on[3] = {0x90, 60, 100};
+            for (int k = 0; k < 20; k++) {
+                h.midi(on, 3, k);
+                h.process(zi, l.data(), r.data(), 512);
+            }
+            check(probe->got_n == 0, "a machine that takes no MIDI gets none (" + std::to_string(probe->got_n) + " came)");
+        }
+        // The check every machine that takes MIDI runs (run_standard_checks "midi"), on this one.
+        fails += kit_test::run_midi_check(midiprobe::type(true), {});
+    }
+
     {
         std::printf("-- what reads as names (the \"names\" check)\n");
         using kit_test::readouts_are_names;
@@ -166,6 +329,75 @@ int main(int argc, char** argv) {
               "levels and frequencies are numbers");
         check(!readouts_are_names({"L30", "C", "R30"}) && !readouts_are_names({"1/4", "1/8 dotted", "1/8 triplet"}),
               "pans and note values are numbers");
+    }
+
+    std::printf("5. kit::Seqlock\n");
+    {
+        // 155 bytes of fields (156 with the padding): not a whole number of 8-byte words
+        struct Probe {
+            uint32_t n = 7;
+            uint32_t copy[37] = {};
+            char tail[3] = {'a', 'b', 'c'};
+        };
+        kit::Seqlock<Probe> lock;
+        const Probe first = lock.read();
+        check(first.n == 7 && first.copy[36] == 0 && first.tail[2] == 'c' && lock.serial() == 0,
+              "before the first write: the struct's defaults, serial 0");
+
+        // write k: every field k, so a copy is whole when its fields agree, and its serial is k. The writer
+        // starts once the reader runs, and after each write waits a moment for a read (a writer that never
+        // stops starves the reader: it retries while a write is going on).
+        constexpr uint32_t kWrites = 100000;
+        std::atomic<bool> started{false}, done{false};
+        std::atomic<long> reads{0};
+        long torn = 0, behind = 0;
+        std::thread reader([&] {
+            uint32_t last = 0;
+            started.store(true, std::memory_order_release);
+            while (!done.load(std::memory_order_acquire)) {
+                Probe p;
+                const uint32_t serial = lock.read(p);
+                // serial 0: the defaults, read before the first write
+                bool whole = p.n == (serial ? serial : 7);
+                for (int i = 0; i < 37; i++) whole = whole && p.copy[i] == serial;
+                whole = whole && (serial ? p.tail[0] == char(serial) && p.tail[1] == char(serial + 1) && p.tail[2] == char(serial + 2)
+                                         : p.tail[0] == 'a' && p.tail[1] == 'b' && p.tail[2] == 'c');
+                torn += !whole;
+                behind += serial < last;
+                last = serial;
+                reads.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+        while (!started.load(std::memory_order_acquire)) std::this_thread::yield();
+        const long allocated = kit_test::allocations.load();
+        kit_test::counting = true;
+        Probe w;
+        for (uint32_t k = 1; k <= kWrites; k++) {
+            w.n = k;
+            std::fill(std::begin(w.copy), std::end(w.copy), k);
+            w.tail[0] = char(k), w.tail[1] = char(k + 1), w.tail[2] = char(k + 2);
+            lock.write(w);
+            const long r = reads.load(std::memory_order_relaxed);
+            for (int spin = 0; spin < 2000 && reads.load(std::memory_order_relaxed) == r; spin++) {}
+        }
+        kit_test::counting = false;
+        done.store(true, std::memory_order_release);
+        reader.join();
+        const Probe last = lock.read();
+        check(torn == 0 && behind == 0 && reads.load() > 0,
+              std::to_string(kWrites) + " writes against " + std::to_string(reads.load()) + " reads on another thread: " +
+                  std::to_string(torn) + " torn copies, " + std::to_string(behind) + " serials going back");
+        check(last.n == kWrites && lock.serial() == kWrites, "the last write is what is read, serial " + std::to_string(lock.serial()));
+        const long writer_allocated = kit_test::allocations.load() - allocated;
+        check(writer_allocated == 0, "the writer allocates nothing (" + std::to_string(writer_allocated) + ")");
+
+        // a RAM image: write_bytes() from the machine's memory, read_bytes() out
+        std::vector<uint8_t> ram(1001), out(1001);
+        for (size_t i = 0; i < ram.size(); i++) ram[i] = uint8_t(i * 37 + 11);
+        kit::SeqlockBytes<1001> bytes;
+        bytes.write_bytes(ram.data());
+        const uint32_t serial = bytes.read_bytes(out.data());
+        check(out == ram && serial == 1, "1001 bytes of memory in and out whole, serial 1");
     }
 
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
