@@ -140,7 +140,14 @@ public:
             {6, 0.01, kBaseZd0}, {6, 0.08, kClk46},   {6, 0.60, kBread},   {7, 0.60, kAread},
         };
         for (auto& s : kSlots) actions[na++] = {s.slot * T + s.frac * T, s.what};
-        std::stable_sort(actions, actions + na, [](const Action& x, const Action& y) { return x.t < y.t; });
+        // Stable sort by time (as the Python's sorted()), by insertion: std::stable_sort asks for a temporary
+        // buffer on every call under libstdc++, and this runs on the audio thread.
+        for (int i = 1; i < na; i++) {
+            const Action a = actions[i];
+            int j = i;
+            for (; j > 0 && actions[j - 1].t > a.t; j--) actions[j] = actions[j - 1];
+            actions[j] = a;
+        }
         bool incb_pending = false;
         for (int k = 0; k < na; k++) {
             const double t = actions[k].t;
