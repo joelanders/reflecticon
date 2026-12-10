@@ -29,6 +29,18 @@
 
 namespace kit {
 
+// The faces the panel lettering is drawn in, bundled with the plugins and the web page (shared/fonts/README.md),
+// each matched to the units' photos at equal cap height.
+enum LegendFace {
+    Geometric = 0,   // Futura (Jost: 500, 600, 700): the AMS units
+    Grotesque = 1,   // Helvetica (Nimbus Sans: 400, 700): most units
+    Extended = 2,    // Eurostile / Helvetica Extended Bold (Archivo Expanded: 700, 800): the H949, the QRS heads
+    Condensed = 3,   // Helvetica Narrow Bold (Nimbus Sans Narrow: 700): the H949's small labels
+};
+// A lettering: a face and a CSS weight (400 regular .. 800 extra bold); the face's nearest cut is drawn,
+// the heavier one on a tie. For PanelElement::font and PanelLayout::key_lettering.
+constexpr int lettering(int face, int weight) { return face * 1000 + weight; }
+
 struct PanelElement {
     enum Kind {
         Frame,    // a printed outline (rounded rectangle), `text` = caption in a gap in its top edge
@@ -49,8 +61,9 @@ struct PanelElement {
         Digit,    // a 7-segment digit: `id` = index into PanelState::digits, `style` = DigitStyle,
                   // `size` = segment width in units of a 12 x 18 cell (0 = 1.55)
         Alpha,    // alphanumeric characters: `id` = first index into PanelState::alpha, `count` chars.
-                  // `style` 1: each cell has a decimal point, lit by a '.' after its character (the '.'
-                  // takes no cell; PanelLayout::alpha then counts the string's room, dots included)
+                  // `style` AlphaDots: each cell has a decimal point, lit by a '.' after its character (the '.'
+                  // takes no cell; PanelLayout::alpha then counts the string's room, dots included).
+                  // 14 segments, upper case. (A character LCD is a Pixels element: shared/core/hd44780.hpp.)
         Pot,      // a knob: `param` (host parameter) or `id` (PanelInput), `text` = dial numerals, or
                   // "low|high" for a label at each end, `size` = their cap height (0 = 2.2 mm), `style` =
                   // DialStyle (with PotStyle bits), `colour` = a coloured cap on a black knurled skirt (0 = the chrome knob)
@@ -63,9 +76,11 @@ struct PanelElement {
         Fader,    // a slide pot: `param` (host parameter) or `id` (PanelInput); vertical when h > w (top = max),
                   // else horizontal (right = max). x/y/w/h = the cap's whole travel; the cap is the short side
                   // by 0.75 of it. Printed scales are separate elements (Path, Text)
-        Pixels,   // a dot-matrix display (a graphic LCD) showing PanelState::pixels, PanelLayout::pixel_w x
-                  // pixel_h dots over x/y/w/h: `colour` = a dark dot, `style` = the backlit glass's colour
-                  // (ARGB as a number; 0 = a green backlight)
+        Pixels,   // a dot-matrix display (an LCD) showing PanelState::pixels, PanelLayout::pixel_w x pixel_h
+                  // dots over x/y/w/h: `colour` = a set dot (darker than the glass: a positive LCD's dark dot;
+                  // brighter: a negative LCD's lit one, with a glow), `style` = the backlit glass's colour (ARGB
+                  // as a number; 0 = a green backlight), `size` = a dot's share of its pitch (0 = 0.84). A
+                  // character LCD's dots come from core/hd44780.hpp
         Encoder,  // an endless knob in detents: one detent counter-clockwise is a press of key `id`, one
                   // clockwise a press of `id` + 1 (Machine::panel_key); `style` EncoderPush = it can be pushed, and
                   // pushing it is key `id` + 2 (EncoderStyle bits). `colour` = a coloured cap (0 = black), `text` = its legend
@@ -79,6 +94,7 @@ struct PanelElement {
                         EncoderFlat = 8 };   // a smooth flat cap (`colour`) on a ribbed skirt, no pointer (the DP/2's data entry)
     enum LedStyle { LedRound = 0, LedBar = 1, LedClear = 2,   // LedClear: round, its lens clear (grey when unlit)
                     LedHidden = 3 };   // LedHidden: a round lamp behind the panel, unseen until it lights (the SP2016's OVERFLOW)
+    enum AlphaStyle { AlphaDots = 1 };   // bits
     enum DigitStyle { Seven = 0, Sign = 1 };   // Sign: a TIL327-style +/- digit (g = minus, b = vertical)
     enum DialStyle { DialTop = 0, Dial300 = 1,     // DialTop: 0 near 12 o'clock over 288 degrees (the AMS
                      DialMask = 3 };               // knobs); Dial300: the usual pot, 7 to 5 o'clock
@@ -96,6 +112,10 @@ struct PanelElement {
     int style = 0;
     int count = 1;
     std::string hotkey;    // e.g. "1", "#", "\\r" (return), "UP" (arrow), "DOWN"
+    int font = 0;          // Text, Frame captions, Key legends, Pot numerals: lettering(face, weight); 0 = the
+                           // layout's (legend_face at legend_weight; on a key, key_lettering)
+    float tracking = 0;    // Text, Frame captions, Pot numerals: extra space after each letter (em), on top of
+                           // the layout's legend_tracking
 };
 
 // A pot or switch the firmware reads that is not a host parameter (e.g. the RMX16's pots).
@@ -110,8 +130,10 @@ struct PanelLayout {
     uint32_t face = 0xff141414;    // panel colour
     uint32_t ink = 0xffd8d8d0;     // printed legends and frames
     float px_per_mm = 0;           // the editor's scale for this panel at its natural size (0 = the kit's 2.4)
-    int legend_weight = 500;       // the printed legends' font weight (CSS: 500 medium, 700 bold); key caps stay medium
-    int legend_face = 0;           // the legends' typeface: 0 a geometric sans (Futura), 1 a grotesque (Helvetica)
+    int legend_face = Geometric;   // the printed legends' face (LegendFace) ...
+    int legend_weight = 500;       // ... and weight (CSS: 400 regular, 500 medium, 600 semibold, 700 bold, 800 extra bold)
+    int key_lettering = 0;         // the key caps' legends: lettering(face, weight); 0 = legend_face at 500
+    float legend_tracking = 0;     // extra space after each letter, in em of the lettering (e.g. 0.04 for wide-set legends)
     std::vector<PanelElement> elements;
     std::vector<PanelInput> inputs;
     int leds = 0, digits = 0, alpha = 0;   // sizes of the PanelState vectors
@@ -125,7 +147,7 @@ struct PanelState {
     std::vector<uint8_t> digits;      // per digit: bit 0 a .. bit 6 g, bit 7 dp (1 = lit)
     std::vector<uint8_t> leds;        // per LED: 0 dark .. 255 fully lit
     std::string alpha;                // alphanumeric display text
-    std::vector<uint8_t> pixels;      // a Pixels display, row by row from the top-left: 0 clear, 1 dark
+    std::vector<uint8_t> pixels;      // a Pixels display, row by row from the top-left: 0 clear, 1 set
     std::vector<int> held;            // keys the machine's own driver (easy mode) is holding now
     std::vector<int> locked;          // keys drawn locked in: a push-on / push-off button that is on, or the
                                       // pressed one of an interlocked row (the machine knows which)

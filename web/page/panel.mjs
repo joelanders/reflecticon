@@ -15,6 +15,9 @@ const NS = 'http://www.w3.org/2000/svg';
 // knobs); Dial300 (1) the usual pot, 7 to 5 o'clock. Read through DialMask (3), as the editor does: the bits
 // above it are PotStyle (PotSpun, the DP/4's knobs)
 const dialArc = (e) => ((e.style & 3) === 1 ? [-150, 300] : [-10, 288]);
+// the lettering's faces (kit::LegendFace): CSS family and cap height / em, as kit_panel.cpp's kCuts
+const FACES = [["'Kit Geometric'", 0.700], ["'Kit Grotesque'", 0.729], ["'Kit Extended'", 0.686], ["'Kit Condensed'", 0.718]];
+
 const ALPHA14 = [
   0x0000, 0x0006, 0x0202, 0x12CE, 0x12ED, 0x0C24, 0x2359, 0x0400, 0x2400, 0x0900, 0x3FC0, 0x12C0, 0x0800, 0x00C0, 0x0000, 0x0C00,
   0x0C3F, 0x0006, 0x00DB, 0x008F, 0x00E6, 0x2069, 0x00FD, 0x0007, 0x00FF, 0x00EF, 0x1200, 0x0A00, 0x2400, 0x00C8, 0x0900, 0x1083,
@@ -118,13 +121,16 @@ export class Panel {
     }
   }
 
-  // cap = cap height (Futura's is 0.76 em, Helvetica's and Arial's 0.715); printed legends use the
-  // layout's weight, key caps medium; lettering 1 = a grotesque instead of the geometric sans
-  font(cap, printed = true) {
-    const grotesque = this.L.lettering === 1;
-    return { 'font-size': (cap / (grotesque ? 0.715 : 0.76)).toFixed(2), 'white-space': 'pre',
-             'font-family': grotesque ? "'Helvetica Neue', Helvetica, Arial, sans-serif" : "Futura, 'Avenir Next', 'Century Gothic', 'Trebuchet MS', sans-serif",
-             'font-weight': printed ? (this.L.weight || 500) : (grotesque ? 400 : 500) };
+  // the lettering, in the faces the plugins carry (shared/fonts, loaded by style.css): code = face * 1000 + weight
+  // (kit::lettering), 0 = the layout's printed legends' (key: its key caps'); cap = cap height in mm; tracking = an
+  // element's extra letter spacing (em), added to the layout's
+  font(cap, code = 0, key = false, tracking = 0) {
+    const L = this.L;
+    if (!code) code = key ? (L.keyLettering || (L.lettering || 0) * 1000 + 500) : (L.lettering || 0) * 1000 + (L.weight || 500);
+    const [family, capRatio] = FACES[Math.min(3, Math.floor(code / 1000))];
+    const f = { 'font-size': (cap / capRatio).toFixed(2), 'white-space': 'pre', 'font-family': family, 'font-weight': code % 1000 };
+    if ((L.tracking || 0) + tracking) f['letter-spacing'] = `${(L.tracking || 0) + tracking}em`;
+    return f;
   }
 
   // a linear gradient from c0 to c1 over the shape's box, top to bottom (diag: top left to bottom right), as a fill
@@ -166,7 +172,7 @@ export class Panel {
           break;
         case 'text': {
           const anchor = e.style === 1 ? 'start' : e.style === 2 ? 'end' : 'middle';
-          const t = el('text', { x: e.x, y: e.y, fill: hex(e.colour, L.ink), 'text-anchor': anchor, 'dominant-baseline': 'central', ...this.font(e.size || 2.1) }, s);
+          const t = el('text', { x: e.x, y: e.y, fill: hex(e.colour, L.ink), 'text-anchor': anchor, 'dominant-baseline': 'central', ...this.font(e.size || 2.1, e.font, false, e.tracking || 0) }, s);
           t.textContent = e.text;
           break;
         }
@@ -220,8 +226,8 @@ export class Panel {
   }
 
   alpha(parent, e) {
-    const g = el('g', { class: 'alpha', style: `--c:${hex(e.colour, 0xff2a1a)}` }, parent);
     const n = Math.max(1, e.count), cw = e.w / n, cells = [];
+    const g = el('g', { class: 'alpha', style: `--c:${hex(e.colour, 0xff2a1a)}` }, parent);
     for (let i = 0; i < n; i++) {
       const x0 = e.x + cw * i + cw * 0.12, w = cw * 0.76, sx = w / 10, sy = e.h / 14;
       const P = (x, y) => [x0 + (x + (14 - y) * 0.1) * sx, e.y + y * sy];
@@ -229,13 +235,13 @@ export class Panel {
         const [x1, y1] = P(a, b), [x2, y2] = P(c, d);
         return el('line', { x1, y1, x2, y2, 'stroke-width': Math.max(0.25, sx * 1.05), 'stroke-linecap': 'round' }, g);
       });
-      if (e.style === 1) {   // a decimal point, lit by a '.' after the cell's character
+      if (e.style & 1) {   // a decimal point, lit by a '.' after the cell's character
         const [cx, cy] = P(10.6, 13);
         segs.dp = el('line', { x1: cx, y1: cy, x2: cx, y2: cy, 'stroke-width': Math.max(0.3, sx * 1.4), 'stroke-linecap': 'round' }, g);
       }
       cells.push(segs);
     }
-    this.alphas.push({ id: Math.max(0, e.id), cells, dots: e.style === 1 });
+    this.alphas.push({ id: Math.max(0, e.id), cells, dots: (e.style & 1) !== 0 });
   }
 
   key(parent, e, leds) {
@@ -248,7 +254,7 @@ export class Panel {
     else el('rect', { x: e.x + 0.25, y: e.y + 0.25, width: e.w - 0.5, height: e.h - 0.5, rx: 0.5, class: 'cap' }, body);
     if (e.style === 0) el('rect', { x: e.x + 0.25, y: e.y + 0.25, width: e.w - 0.5, height: (e.h - 0.5) * 0.42, rx: 0.5, class: 'slope' }, body);
     if (e.text) {
-      const t = el('text', { x: e.x + e.w / 2, y: e.y + e.h / 2 + 0.2, 'text-anchor': 'middle', 'dominant-baseline': 'central', class: 'legend', ...this.font(e.size > 0 ? e.size : e.h * 0.35, false) }, body);
+      const t = el('text', { x: e.x + e.w / 2, y: e.y + e.h / 2 + 0.2, 'text-anchor': 'middle', 'dominant-baseline': 'central', class: 'legend', ...this.font(e.size > 0 ? e.size : e.h * (e.style === 1 ? 0.58 : 0.35), e.font, true) }, body);
       if (printed) t.style.fill = hex(e.colour, 0x1a1a1a);
       t.textContent = e.text;
     }
@@ -288,7 +294,7 @@ export class Panel {
     const [a0, span] = dialArc(e), cap = e.size || 2.2;   // size: numeral cap height
     const legend = (deg, R, s) => {
       const a = deg * Math.PI / 180;
-      const t = el('text', { x: cx + Math.sin(a) * R, y: cy - Math.cos(a) * R, fill: hex(this.L.ink), 'text-anchor': 'middle', 'dominant-baseline': 'central', ...this.font(cap) }, parent);
+      const t = el('text', { x: cx + Math.sin(a) * R, y: cy - Math.cos(a) * R, fill: hex(this.L.ink), 'text-anchor': 'middle', 'dominant-baseline': 'central', ...this.font(cap, e.font, false, e.tracking || 0) }, parent);
       t.textContent = s;
       return t;
     };
