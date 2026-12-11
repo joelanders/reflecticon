@@ -11,10 +11,10 @@
 
 const NS = 'http://www.w3.org/2000/svg';
 // a knob's travel for its DialStyle, [start, span] in degrees clockwise from 12 o'clock, as the JUCE
-// editor's dialStart / dialSpan: DialTop (0) 0 just left of 12 o'clock, 9 at about 10 o'clock (the AMS
-// knobs); Dial300 (1) the usual pot, 7 to 5 o'clock. Read through DialMask (3), as the editor does: the bits
-// above it are PotStyle (PotSpun, the DP/4's knobs)
-const dialArc = (e) => ((e.style & 3) === 1 ? [-150, 300] : [-10, 288]);
+// editor's dialStart / dialSpan: DialTop (0) 0 at 12 o'clock to 9 at 9 o'clock, 30 degrees a numeral (the
+// AMS knobs); Dial300 (1) the usual pot, 7 to 5 o'clock. Read through DialMask (3), as the editor does: the
+// bits above it are PotStyle (PotSpun, the DP/4's knobs)
+const dialArc = (e) => ((e.style & 3) === 1 ? [-150, 300] : [0, 270]);
 // the lettering's faces (kit::LegendFace): CSS family and cap height / em, as kit_panel.cpp's kCuts
 const FACES = [["'Kit Geometric'", 0.700], ["'Kit Grotesque'", 0.729], ["'Kit Extended'", 0.686], ["'Kit Condensed'", 0.718]];
 
@@ -166,6 +166,13 @@ export class Panel {
             const rgb = parseInt(hex(e.colour, 0xb0b0b0).slice(1), 16), dim = (c) => Math.round(((rgb >> c) & 255) * 0.75);
             el('rect', { x: e.x - 0.4, y: e.y - 0.4, width: e.w + 0.8, height: e.h + 0.8, rx: (e.size || 0.5) + 0.3, fill: `rgb(${dim(16)},${dim(8)},${dim(0)})` }, s);
           }
+          if (e.style === 3) {   // a block standing proud of the face: its shadow at the foot, its top edge in the light
+            const rx = e.size || 0.5;
+            el('rect', { x: e.x + 0.5, y: e.y + 1.2, width: e.w, height: e.h, rx, fill: 'rgba(0,0,0,0.55)' }, s);
+            el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx, fill: hex(e.colour, 0xb0b0b0) }, s);
+            el('rect', { x: e.x + 0.4, y: e.y + 0.4, width: e.w - 0.8, height: e.h - 0.8, rx, fill: 'none', stroke: 'rgba(255,255,255,0.12)', 'stroke-width': 0.8 }, s);
+            break;
+          }
           if (e.style === 1 || e.style === 2) el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: e.style === 2 ? (e.size || 0.5) : 0.5, fill: hex(e.colour, 0xb0b0b0) }, s);
           else el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 0.4, fill: 'none', stroke: ink, 'stroke-width': 0.32 }, s);
           break;
@@ -257,6 +264,13 @@ export class Panel {
     if (printed) el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 0.5, class: 'cap' }, body);
     else el('rect', { x: e.x + 0.25, y: e.y + 0.25, width: e.w - 0.5, height: e.h - 0.5, rx: 0.5, class: 'cap' }, body);
     if (e.style === 0) el('rect', { x: e.x + 0.25, y: e.y + 0.25, width: e.w - 0.5, height: (e.h - 0.5) * 0.42, rx: 0.5, class: 'slope' }, body);
+    if (e.style === 6) {   // AmsFunction: the upper face sloping back, its chamfers narrowing to the top edge
+      const x0 = e.x + 0.25, x1 = e.x + e.w - 0.25, y0 = e.y + 0.25, yc = y0 + (e.h - 0.5) * 0.42, y1 = e.y + e.h - 0.25;
+      el('path', { d: `M${x0},${y0}H${x1}L${x1 - 0.9},${yc}H${x0 + 0.9}Z`, class: 'slope' }, body);
+      el('rect', { x: x1 - 0.9, y: yc, width: 0.9, height: y1 - yc, class: 'chamfer' }, body);
+    }
+    if (e.style === 7)   // KeyboardCap: the dished top on the tapered skirt, a little toward the front
+      el('rect', { x: e.x + 3.25, y: e.y + 3.85, width: e.w - 6.5, height: e.h - 6.2, rx: 0.8, class: 'top' }, body);
     if (e.text) {
       const t = el('text', { x: e.x + e.w / 2, y: e.y + e.h / 2 + 0.2, 'text-anchor': 'middle', 'dominant-baseline': 'central', class: 'legend', ...this.font(e.size > 0 ? e.size : e.h * (e.style === 1 ? 0.58 : 0.35), e.font, true) }, body);
       if (printed) t.style.fill = hex(e.colour, 0x1a1a1a);
@@ -312,7 +326,8 @@ export class Panel {
       });
     } else {   // one numeral per character, spread evenly over the travel
       const n = e.text.length;
-      for (let i = 0; n >= 2 && i < n; i++) legend(a0 + span * i / (n - 1), r + 0.75 * cap + 0.8, e.text[i]);
+      const gap = (e.style & 3) === 0 ? 0.5 : 0.75;   // the AMS numerals (DialTop) hug the skirt, as the editor's paintDial
+      for (let i = 0; n >= 2 && i < n; i++) legend(a0 + span * i / (n - 1), r + gap * cap + 0.8, e.text[i]);
     }
     const g = el('g', { class: 'knob' }, parent);
     const turns = [];   // the parts that go round with the knob
@@ -322,6 +337,15 @@ export class Panel {
       turns.push(el('path', { d: spokes(cx, cy, r * 0.9, r * 0.98, 48), stroke: 'rgba(58,58,58,0.5)', 'stroke-width': Math.max(0.1, r * 0.02) }, g));
       el('circle', { cx, cy, r: r * 0.76, fill: this.grad(brighter(e.colour, 0.06), darker(e.colour, 0.12)), stroke: 'rgba(0,0,0,0.35)', 'stroke-width': Math.max(0.1, r * 0.024) }, g);
       turns.push(el('line', { x1: cx, y1: cy - r * 0.1, x2: cx, y2: cy - r * 0.72, stroke: perceived(e.colour) > 0.6 ? '#2a2a2a' : '#f4f4f0', 'stroke-width': Math.max(0.3, r * 0.09), 'stroke-linecap': 'round' }, g));
+    } else if (e.style & 16) {   // PotSkirted, the AMS knob, as the JUCE editor's KnobLook: a light turned skirt with the
+      // index line engraved from its edge 0.2 of the way in, a knurled body 0.76 of the width, a chamfered spun top
+      el('circle', { cx, cy: cy + r * 0.08, r, fill: 'rgba(0,0,0,0.4)' }, g);
+      el('circle', { cx, cy, r, fill: this.grad('#e4e4e0', '#8a8b8c', true) }, g);
+      turns.push(el('line', { x1: cx, y1: cy - r * 0.8, x2: cx, y2: cy - r * 0.99, stroke: '#1a1a1a', 'stroke-width': Math.max(0.15, r * 0.028) }, g));
+      el('circle', { cx, cy, r: r * 0.785, fill: 'none', stroke: 'rgba(0,0,0,0.35)', 'stroke-width': r * 0.05 }, g);
+      el('circle', { cx, cy, r: r * 0.76, fill: this.grad('#f6f6f4', '#9c9d9e', true) }, g);
+      turns.push(el('path', { d: spokes(cx, cy, r * 0.744, r * 0.76, 96), stroke: 'rgba(90,91,92,0.7)', 'stroke-width': Math.max(0.05, r * 0.016) }, g));
+      el('circle', { cx, cy, r: r * 0.695, fill: this.grad('#d4d4d0', '#8e8f91', true), stroke: 'rgba(0,0,0,0.25)', 'stroke-width': Math.max(0.05, r * 0.012) }, g);
     } else {   // the chrome knob
       el('circle', { cx, cy: cy + r * 0.1, r, fill: 'rgba(0,0,0,0.45)' }, g);
       el('circle', { cx, cy, r, fill: 'url(#kitKnobSkirt)', stroke: '#555', 'stroke-width': 0.15 }, g);

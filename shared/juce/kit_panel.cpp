@@ -82,9 +82,10 @@ juce::Typeface::Ptr typeface(const Cut& c) {   // message thread only
     return tf;
 }
 
-// Dial: 0 just left of 12 o'clock, 9 at about 10 o'clock, clockwise (the AMS knobs' printed scale).
-constexpr float kDialStart = -10.0f * juce::MathConstants<float>::pi / 180.0f;
-constexpr float kDialSpan = 288.0f * juce::MathConstants<float>::pi / 180.0f;
+// Dial: 0 at 12 o'clock to 9 at 9 o'clock, clockwise, 30 degrees a numeral (the AMS knobs' printed scale,
+// measured on the DMX 15-80S and RMX16 photos: 3, 6 and 9 sit at 3, 6 and 9 o'clock).
+constexpr float kDialStart = 0.0f;
+constexpr float kDialSpan = 270.0f * juce::MathConstants<float>::pi / 180.0f;
 // a dial's start angle and span (radians, clockwise from 12 o'clock) for its DialStyle
 float dialStart(const E& e) { return (e.style & E::DialMask) == E::Dial300 ? -150.0f * juce::MathConstants<float>::pi / 180.0f : kDialStart; }
 float dialSpan(const E& e) { return (e.style & E::DialMask) == E::Dial300 ? 300.0f * juce::MathConstants<float>::pi / 180.0f : kDialSpan; }
@@ -148,6 +149,31 @@ public:
         const auto c = r.getCentre();
         const float ang = a0 + pos * (a1 - a0);
         if (bool(sl.getProperties()["baked"])) return;   // the baked panel draws it
+        if (bool(sl.getProperties()["skirted"])) {   // the AMS knob: a light turned skirt with the index line, a knurled body, a spun top
+            g.setColour(juce::Colours::black.withAlpha(0.4f));   // shadow
+            g.fillEllipse(r.translated(0.0f, d * 0.04f));
+            juce::ColourGradient sk(juce::Colour(0xffe4e4e0), c.x - d * 0.3f, c.y - d * 0.35f, juce::Colour(0xff8a8b8c), c.x + d * 0.35f,
+                                    c.y + d * 0.45f, true);
+            g.setGradientFill(sk);
+            g.fillEllipse(r);
+            const float s = std::sin(ang), co = -std::cos(ang);
+            g.setColour(juce::Colour(0xff1a1a1a));   // the index line, engraved from the skirt's edge 0.2 of the way in
+            g.drawLine(c.x + s * d * 0.4f, c.y + co * d * 0.4f, c.x + s * d * 0.495f, c.y + co * d * 0.495f, std::max(0.8f, d * 0.014f));
+            const auto body = r.reduced(d * 0.12f);   // 0.76 of the width
+            g.setColour(juce::Colours::black.withAlpha(0.35f));   // the skirt in the body's shade at its foot
+            g.drawEllipse(body.expanded(d * 0.012f), std::max(0.8f, d * 0.024f));
+            juce::ColourGradient cham(juce::Colour(0xfff6f6f4), body.getX(), body.getY(), juce::Colour(0xff9c9d9e), body.getRight(), body.getBottom(), false);
+            g.setGradientFill(cham);   // the top's chamfer, polished
+            g.fillEllipse(body);
+            g.setColour(juce::Colour(0xff5a5b5c).withAlpha(0.7f));   // knurling on the body's rim, turning with it
+            for (int i = 0; i < 96; i++) {
+                const float a = float(i) * juce::MathConstants<float>::twoPi / 96.0f + ang;
+                const float sa = std::sin(a), ca = -std::cos(a);
+                g.drawLine(c.x + sa * d * 0.372f, c.y + ca * d * 0.372f, c.x + sa * d * 0.38f, c.y + ca * d * 0.38f, std::max(0.5f, d * 0.008f));
+            }
+            drawSpunCap(g, body.reduced(d * 0.033f));
+            return;
+        }
         if (bool(sl.getProperties()["spun"])) {   // a spun-aluminium cap on a black knurled skirt, a white line from its centre
             g.setColour(juce::Colours::black.withAlpha(0.45f));   // shadow
             g.fillEllipse(r.translated(0.0f, d * 0.04f));
@@ -279,6 +305,8 @@ public:
             case E::DarkRound: body = juce::Colour(down ? 0xff0c0b0b : 0xff1e1c1c); break;
             case E::KeypadCream: body = juce::Colour(down ? 0xffc9c2a2 : 0xffe9e2c3); edge = juce::Colour(0xff8f8a70); break;
             case E::LightSquare: body = juce::Colour(down ? 0xffb8b8b4 : 0xffdcdcd8); edge = juce::Colour(0xff8a8a86); break;
+            case E::KeyboardCap: body = juce::Colour(down ? 0xffb0b0ac : 0xffd0d0cc); edge = juce::Colour(0xff7a7a76); break;
+            case E::AmsFunction: body = juce::Colour(down ? 0xff111111 : 0xff232323); break;
             // a coloured cap the machine holds in (the SST-282's latching buttons) darkens as a pressed one does: in the
             // SST-282 photo the caps pushed in read ~0.86 of the others' luminance, which darker(0.15) gives
             case E::ColourSquare: body = argb(e_.colour, 0xffdcdcd8).darker(down || driver ? 0.15f : 0.0f); edge = body.darker(0.45f); break;
@@ -292,6 +320,33 @@ public:
             if (e_.style == E::DarkSquare) {   // the sloped upper face of the AMS function keys
                 g.setColour(juce::Colours::white.withAlpha(0.05f));
                 g.fillRoundedRectangle(r.withHeight(r.getHeight() * 0.42f), corner);
+            }
+            if (e_.style == E::AmsFunction) {   // the upper face sloping back, lit, its chamfers narrowing to the top edge
+                const float c = 0.9f * s, yc = r.getY() + 0.42f * r.getHeight();
+                juce::Path up;
+                up.startNewSubPath(r.getX(), r.getY());
+                up.lineTo(r.getRight(), r.getY());
+                up.lineTo(r.getRight() - c, yc);
+                up.lineTo(r.getX() + c, yc);
+                up.closeSubPath();
+                g.setColour(juce::Colours::white.withAlpha(down ? 0.06f : 0.11f));
+                g.fillPath(up);
+                g.setColour(juce::Colours::white.withAlpha(0.06f));   // the side chamfers below the crease
+                g.fillRect(juce::Rectangle<float>(r.getRight() - c, yc, c, r.getBottom() - yc));
+                g.setColour(juce::Colours::black.withAlpha(0.25f));
+                g.fillRect(juce::Rectangle<float>(r.getX(), yc, c, r.getBottom() - yc));
+                g.setColour(juce::Colours::black.withAlpha(0.3f));   // the crease
+                g.drawLine(r.getX() + c, yc, r.getRight() - c, yc, std::max(0.6f, 0.08f * s));
+            }
+            if (e_.style == E::KeyboardCap) {   // the tapered skirt round a dished top, a little toward the front
+                const auto top = juce::Rectangle<float>(r.getX() + 3.0f * s, r.getY() + 3.6f * s, r.getWidth() - 6.0f * s, r.getHeight() - 5.7f * s);
+                juce::ColourGradient dish(body.darker(0.1f), top.getX(), top.getY(), body.brighter(0.15f), top.getX(), top.getBottom(), false);
+                g.setColour(body.darker(0.2f));   // the front of the skirt, in its own shade
+                g.fillRoundedRectangle(r.withTrimmedTop(r.getHeight() * 0.7f), corner);
+                g.setGradientFill(dish);
+                g.fillRoundedRectangle(top, 0.8f * s);
+                g.setColour(body.darker(0.35f).withAlpha(0.6f));
+                g.drawRoundedRectangle(top, 0.8f * s, std::max(0.6f, 0.1f * s));
             }
             if (e_.style == E::DarkRound) {   // the glossy cap's upper edge catches the light (the DP Pro photos)
                 const auto hl = r.reduced(r.getHeight() * 0.3f, r.getHeight() * 0.1f).withHeight(r.getHeight() * 0.2f);
@@ -369,6 +424,7 @@ public:
         setMouseDragSensitivity(220);
         getProperties().set("cap", int(e.colour));
         getProperties().set("spun", (e.style & E::PotSpun) != 0);
+        getProperties().set("skirted", (e.style & E::PotSkirted) != 0);
         auto& proc = v.processor();
         if (!e.param.empty()) {
             if (auto* prm = dynamic_cast<juce::RangedAudioParameter*>(proc.params.getParameter(e.param))) {
@@ -889,9 +945,19 @@ bool PanelView::paintPrinted(juce::Graphics& g, size_t i) {
     const auto r = mm(e.x, e.y, e.w, e.h);
     switch (e.kind) {
     case E::Frame:
-        if (e.style == 1 || e.style == 2) {   // a filled plate; size = its corner radius in mm (default 0.5)
+        if (e.style == 1 || e.style == 2 || e.style == 3) {   // a filled plate; size = its corner radius in mm (default 0.5)
             const auto col = argb(e.colour, 0xffb0b0b0);
             const float rad = (e.size > 0 ? e.size : 0.5f) * s;
+            if (e.style == 3 && !baked_) {   // standing proud: its shadow at the foot, its top edge in the light
+                g.setColour(juce::Colours::black.withAlpha(0.55f));
+                g.fillRoundedRectangle(r.translated(0.5f * s, 1.2f * s), rad);
+                g.setColour(col);
+                g.fillRoundedRectangle(r, rad);
+                juce::ColourGradient rim(col.brighter(0.5f), r.getX(), r.getY(), col.darker(0.3f), r.getX(), r.getBottom(), false);
+                g.setGradientFill(rim);
+                g.drawRoundedRectangle(r.reduced(0.4f * s), rad, std::max(1.0f, 0.8f * s));
+                break;
+            }
             if (e.style == 2 && !baked_) {   // set into the face: the baked finish lights the step, flat ones draw its shadowed rim
                 g.setColour(col.withMultipliedBrightness(0.75f));
                 g.fillRoundedRectangle(r.expanded(0.4f * s), rad + 0.3f * s);
@@ -1352,7 +1418,9 @@ void PanelView::paintDial(juce::Graphics& g, const E& e) {
     }
     const int n = int(e.text.size());
     if (n < 2) return;
-    const float R = r.getWidth() / 2 + (0.75f * cap + 0.8f) * s;
+    // the AMS numerals (DialTop) are printed close round the skirt: centres at about 11.6 mm on a 19 mm knob
+    const float gap = (e.style & E::DialMask) == E::DialTop ? 0.5f : 0.75f;
+    const float R = r.getWidth() / 2 + (gap * cap + 0.8f) * s;
     for (int i = 0; i < n; i++) {
         const float a = dialStart(e) + dialSpan(e) * float(i) / float(n - 1);
         const juce::Point<float> p(c.x + std::sin(a) * R, c.y - std::cos(a) * R);
