@@ -12,6 +12,37 @@
 
 namespace kit {
 
+// A dropdown that steps through its list under the mouse wheel, one item a notch. (JUCE's own
+// ComboBox wheel is off by default, and when on takes about five notches an item on a Mac mouse
+// and one on Windows.) On a trackpad an item is kTrackpadItem of scroll, and the coast after the
+// fingers lift steps nothing, so a flick does not go on loading programs.
+class StepCombo : public juce::ComboBox {
+public:
+    // What a step does, n items on (negative: back); unset, step(n). The presets menu sets it: its
+    // selection does not stay.
+    std::function<void(int)> onStep;
+    // The selection n enabled items on, stopping at either end; listeners and onChange are told at
+    // once. With nothing selected it starts from before the first item (or after the last).
+    void step(int n);
+    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+private:
+    float wheel_ = 0;             // scroll that has not made a whole item yet
+    juce::uint32 wheelAt_ = 0;    // when the wheel last moved here
+};
+
+// A small arrow key beside a long list: one item back (dir -1) or on (+1). It is drawn in its
+// list's colours, so it dims with the list.
+class StepButton : public juce::Button {
+public:
+    StepButton(juce::ComboBox& list, int dir);
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+    const int dir;
+
+private:
+    juce::ComboBox& list_;
+};
+
 class Editor : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer {
 public:
     explicit Editor(Processor& p);
@@ -26,6 +57,14 @@ private:
     struct Row;
     void timerCallback() override;
     void refreshPresets();
+    // The presets menu's arrows and wheel: n presets on from the one shown (or the one last applied),
+    // stopping at either end
+    void stepPreset(int n);
+    void applyPresetAt(int k);
+    int matchingPreset() const;   // the preset the parameters hold now: the one last applied first; -1 none
+    void showPreset(int k);       // its name in the menu box (-1: "Presets"), and the arrows' ends
+    void placePresets(juce::Rectangle<int> r);   // the menu and, when there is room, its arrows
+    void forgetPresets();                        // other ROMs: the list goes until the machine runs
     void chooseRoms();
     void setMode(bool hardware);
     void layoutSize();
@@ -95,14 +134,14 @@ private:
     struct Row {
         juce::Label name, readout;
         std::unique_ptr<juce::Slider> slider;
-        std::unique_ptr<juce::ComboBox> combo;
+        std::unique_ptr<StepCombo> combo;
         std::unique_ptr<juce::ToggleButton> toggle;
         std::unique_ptr<Momentary> momentary;     // push's parameter (outlives push, whose callback uses it)
         std::unique_ptr<juce::TextButton> push;   // Param::momentary
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sa;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> ca;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> ba;
-        std::unique_ptr<juce::ComboBox> sync;   // Param::tempo_sync: off or a note value
+        std::unique_ptr<StepCombo> sync;   // Param::tempo_sync: off or a note value
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> syncA;
         int group = -1;   // index in groups_, or -1: the shared controls under the boxes
         int pos = 0;      // order in its box (Param::group_pos)
@@ -114,10 +153,15 @@ private:
         juce::String name0;    // the table's name, for a soft row the machine gives none
         // Readouts::choices: the machine's names for the values, a list in place of the slider while
         // it gives them; and the slider's range cut to what does anything now
-        std::unique_ptr<juce::ComboBox> named;
+        std::unique_ptr<StepCombo> named;
         std::vector<std::string> namesShown;
         std::vector<float> valuesShown;   // Readouts::Choice::values: the plain value of each name, or empty
         bool useNamed = false;
+        // arrow keys beside the list (combo or named) while it holds kStepItems or more
+        std::unique_ptr<StepButton> prev, next;
+        bool steps = false;
+        bool arrowsRight = false;   // they stand in the readout's column, which is blank: the list keeps its width
+        StepCombo* list() const { return useNamed && named ? named.get() : slider ? nullptr : combo.get(); }   // the list shown, or null
         int topShown = -1;
         juce::NormalisableRange<double> fullRange;
         // drawn dimmed: the name (unused by the program), and the control that is (unused, or
@@ -135,7 +179,11 @@ private:
 
     Processor& proc_;
     juce::Label title_, status_;
-    juce::ComboBox presets_;
+    StepCombo presets_;
+    StepButton presetPrev_{presets_, -1}, presetNext_{presets_, 1};
+    bool presetArrowsFit_ = false;   // the layout left room for them
+    int presetShown_ = -1;           // the preset whose name the menu box shows
+    std::vector<juce::RangedAudioParameter*> paramPtrs_;   // the machine's parameters, in table order
     juce::TextButton romsButton_{"Choose ROMs..."};
     juce::TextButton modeButton_;
     std::unique_ptr<PanelView> panelView_;
