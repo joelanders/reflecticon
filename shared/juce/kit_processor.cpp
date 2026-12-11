@@ -252,6 +252,10 @@ void Processor::adoptPanelSettings() {
             prm->setValueNotifyingHost(v);
             prm->endChangeGesture();
         }
+        // a tempo-synced parameter reaches the host as its synced value, which the timer refreshes: refresh
+        // it now, or the host takes the old value as adopted and the machine is set back to it until the
+        // next tick (the TC 2290 typed its old delay over one set on the panel)
+        updateSynced();
     });
 }
 
