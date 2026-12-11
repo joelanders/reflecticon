@@ -3,9 +3,11 @@
 #   - every machine's JUCE-free code and check tool compile (clang, as the Linux plugin build uses);
 #   - the kit's own check on its test machine (shared/tests/check_kit.cpp): ROM recognition, block
 #     sizes, no allocation in process(), parameters and panel keys reaching the machine, latency;
+#   - the H910's check tool, since the unit has no ROMs (all but its comparison with the research
+#     project's Python model, which needs that project's reference file);
 #   - the same check built with the sanitizers (KIT_SANITIZE): address and undefined-behaviour, and
-#     thread (data races between the audio thread and the Host's worker); every machine's check tool
-#     under them needs its ROMs, so that runs locally (shared/tests/sanitize.sh);
+#     thread (data races between the audio thread and the Host's worker), and the H910's check tool;
+#     every other machine's check tool needs its ROMs, so that runs locally (shared/tests/sanitize.sh);
 #   - every machine's web module builds, and the test machine runs in Node set up as the page's
 #     AudioWorklet is (web/tests/node_check.mjs);
 #   - no ROM or firmware bytes in any machine's folder, shared/ or web/ (shared/tests/no_rom_bytes.py).
@@ -68,7 +70,7 @@ jobs:
         run: |
           cmake -S . -B build-sanitize -G Ninja -DKIT_CHECKS_ONLY=ON -DKIT_SANITIZE=${{ matrix.sanitize }} \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
-          cmake --build build-sanitize --target check_kit vverb_float_check
+          cmake --build build-sanitize --target check_kit vverb_float_check h910_check_machine
       - name: The ROM-free tests under the sanitizers
         run: ctest --test-dir build-sanitize --output-on-failure
 

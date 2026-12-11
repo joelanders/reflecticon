@@ -189,7 +189,7 @@ struct Info {
     int inputs = 2;            // 1 = the host's input mixed to mono
     double tail_seconds = 5;
     std::vector<Param> params;
-    std::vector<RomSpec> roms;
+    std::vector<RomSpec> roms; // empty: the unit has no ROMs (the plugin boots it at once, no ROM button)
     std::string about;         // one or two lines for the editor (what it is, non-affiliation)
     PanelLayout panel;         // the front panel for hardware mode; no elements = easy mode only
     std::vector<std::string> groups;   // the editor's boxes in order (Param::group), two to a row
