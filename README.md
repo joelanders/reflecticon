@@ -46,15 +46,15 @@ The plugin's hardware view (the 224's control head, and the 224XL's LARC):
 
 The other machines:
 
-<img width="750" alt="AMS RMX16" src="https://github.com/user-attachments/assets/0e3b7f7c-77da-4af1-a4b8-95a10f656096" />
+<img width="750" alt="AMS RMX16" src="https://github.com/user-attachments/assets/aa502184-47ad-4d3f-b6a9-ab110889b6e4" />
 
-<img width="750" alt="AMS DMX 15-80s" src="https://github.com/user-attachments/assets/6bcdfb71-bf53-458f-b11c-7f197d64d3c5" />
+<img width="750" alt="AMS DMX 15-80s" src="https://github.com/user-attachments/assets/a40a5d18-6895-49f2-92eb-0377299dd37c" />
 
 <img width="750" alt="Klark Teknik DN780" src="https://github.com/user-attachments/assets/23a9f53b-4052-4ea6-8cf2-a0a3f5a3bfde" />
 
 <img width="750" alt="Ursa Major StarGate 323" src="https://github.com/user-attachments/assets/3927fccf-d8ca-4546-b5b1-eb27a39d312d" />
 
-<img width="750" alt="Quantec QRS" src="https://github.com/user-attachments/assets/f16f7984-24f5-48e2-a9a4-863f0cf09108" />
+<img width="750" alt="Quantec QRS" src="https://github.com/user-attachments/assets/ff6a9852-7f0c-4259-b0ff-0b9231b89bf7" />
 
 <img width="750" alt="Ursa Major Space Station SST-282" src="https://github.com/user-attachments/assets/9ab14f80-dd69-4a79-9d64-def8f04d4755" />
 
@@ -64,7 +64,7 @@ The other machines:
 
 <img width="750" alt="V-Verb, easy controls" src="https://github.com/user-attachments/assets/b861964f-6433-4894-92fc-b4b5433d286c" />
 
-<img width="300" alt="Sony DRE-2000" src="https://github.com/user-attachments/assets/cf82864c-a722-4dd1-8ee6-ee299909c0fe" />
+<img width="300" alt="Sony DRE-2000" src="https://github.com/user-attachments/assets/dc247d5a-a0f9-4e67-96f7-1677f20ab853" />
 
 <img width="750" alt="Ensoniq DP/4" src="https://github.com/user-attachments/assets/32c1996a-475d-4964-9a45-8bfc47cc58fe" />
 
