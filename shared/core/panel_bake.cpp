@@ -119,6 +119,8 @@ KeyShape keyShape(const E& e) {
     case E::AmsFunction: return {2.8f, 0.5f, 0.9f, 0, 0x232323, mBlack};   // bev: the chamfer's width
     case E::KeyboardCap: return {5.5f, 1.0f, 0, 0.5f, 0xd0d0cc, mCream};   // dish: the top's, across it (lower than
         // the real cap, so its shadow leaves the legend under it legible)
+    case E::SquareDisc: return {2.4f, 0.8f, 0.6f, 1.2f, e.colour2 ? e.colour2 & 0xffffff : 0x5c5e64, mColour};   // dish: the
+        // disc's height over the square
     default: return {2.2f, 0.6f, 0.55f, 0, 0x222222, mBlack};
     }
 }
@@ -163,7 +165,7 @@ float plateUnder(const kit::PanelLayout& L, float x, float y) {
 // the highest a moving part rises in any state (mm): how far the shadow march must look
 float partTop(const E& e) {
     switch (e.kind) {
-    case E::Key: return e.style == E::Printed ? 0.0f : keyShape(e).H + 0.65f;
+    case E::Key: return e.style == E::Printed ? 0.0f : keyShape(e).H + (e.style == E::SquareDisc ? keyShape(e).dish : 0.0f) + 0.65f;
     case E::Pot: return std::clamp(0.84f * (std::min(e.w, e.h) / 2 - 0.2f), 3.0f, 8.5f);
     case E::Encoder: return std::clamp(0.8f * std::min(e.w, e.h) / 2.2f, 3.0f, 8.0f);
     case E::Switch: {
@@ -409,7 +411,7 @@ void PanelBaker::drawStatic(const E& e, int index) {
     case E::Pixels: {   // a cutout with the glass set back in it; the cutout's lower wall catches the light
         const bool lcd = e.kind == E::Pixels;
         const uint32_t tint = lcd ? (e.style ? uint32_t(e.style) : 0xff9ccc3c) : (e.colour ? e.colour : 0xff2a0a0a);
-        const float rad = !lcd && e.style == 1 ? hh : 0.15f, bw = 0.6f, depth = 0.6f;
+        const float rad = !lcd && (e.style & E::WindowRound) ? hh : 0.15f, bw = 0.6f, depth = 0.6f;
         const Al glass = lin(tint);
         const Al t = lin(tint & 0xffffff);
         const Al wall = lcd ? lin(0x111111) : Al{t.r * 0.18f, t.g * 0.18f, t.b * 0.18f};   // JUCE's darker(0.8) in light
@@ -418,7 +420,15 @@ void PanelBaker::drawStatic(const E& e, int index) {
             if (co <= 0) return;
             put(i, -depth * ss(0, bw, -dout), wall, mBlack, co);
             const float ci = cov(sdRR(x, y, cx, cy, hw, hh, rad));
-            if (ci > 0) put(i, -depth, glass, mGlass, ci);
+            if (ci <= 0) return;
+            Al g = glass;
+            if (!lcd && (e.style & E::WindowGlassPrint) && caps_[i] >> 24) {   // print laid on the glass: with the legends
+                const uint32_t p = caps_[i];
+                const float al = float(p >> 24) / 255.0f;
+                auto un = [&](int sh) { return lut().s2l[std::min(255, int(std::lround(float(p >> sh & 255) / al)))]; };
+                g = mix(g, {un(16), un(8), un(0)}, al);
+            }
+            put(i, -depth, g, mGlass, ci);
         });
         break;
     }
@@ -476,7 +486,7 @@ void PanelBaker::drawStatic(const E& e, int index) {
 
 // an LED's lens: round (a dome in a dark bezel) or a bar; drawn unlit, as the front end draws it lit
 void PanelBaker::drawLens(const E& l, float oy, float base, bool onKey) {
-    if (l.style == E::LedHidden) return;   // a lamp behind the panel: nothing shows until it lights
+    if (l.style == E::LedHidden || l.style == E::LedHiddenBar) return;   // a lamp behind the panel: nothing shows until it lights
     const uint32_t col = l.colour ? l.colour : 0xffff2a1a;
     const Al lens = l.style == E::LedClear ? lin(0x5e5e5a) : mix(lin(col), lin(0x0e0c0c), 0.85f);
     const Al bez = lin(onKey ? 0x1a0000 : 0x090909);
@@ -551,6 +561,15 @@ void PanelBaker::drawKey(const E& e, int index, bool down) {
             return 0.3f + (Ht - 0.3f) * std::sqrt(t) - dish;   // the skirt bows out a little toward the top
         }
         float top = Ht * ss(0, bev, -dc);
+        if (e.style == E::SquareDisc) {   // the raised disc (the QRS close-ups): a flat top, its edge a quarter round
+            // down to a short wall at the foot
+            const float m = std::min(hw, hh) + 0.25f, rb = 0.77f * m, rt = 0.66f * m, rf = rb - rt, r = hyp(x - cx, y - cy);
+            if (r < rb) {
+                const float u = std::max(0.0f, r - rt);
+                top += std::max(0.0f, k.dish - rf) * clamp01((rb - r) / 0.12f) + std::sqrt(std::max(0.0f, rf * rf - u * u));
+            }
+            return top;
+        }
         if (k.dish > 0) {   // the keypad's caps are dished
             const float u = (x - cx) / hw, v = (y - cy) / hh;
             top -= k.dish * std::max(0.0f, 1 - u * u - v * v) * ss(0, bev, -dc);
@@ -669,6 +688,27 @@ void PanelBaker::drawEncoder(const E& e, float turns) {
             const float rd = hyp(x - dcx, y - dcy);
             if (rd < dr) h -= 0.08f * R * (1 - (rd / dr) * (rd / dr));
             put(i, h, col, mGloss, c);
+        });
+        return;
+    }
+    if (e.style & E::EncoderKnurled) {   // turned aluminium: a flat polished top, its edge chamfered, in a knurled band
+        // that falls away to the rim (the QRS photos: the top 24 mm of a 29.5 mm knob)
+        const float topR = 0.81f * R, ch = std::max(0.25f, 0.04f * R), knurl = std::max(0.1f, 0.018f * R);
+        const Al band = lin(0xb4b4b0), top = lin(0xd8d8d4), chamfer = lin(0xe6e6e2);
+        box(cx - R, cy - R, cx + R, cy + R, [&](float x, float y, size_t i, int, int) {
+            const float dx = x - cx, dy = y - cy, r = hyp(dx, dy);
+            const float ph = std::cos(110.0f * (std::atan2(dx, -dy) - a));   // the knurl turns with it
+            const float Rk = R - knurl * (0.5f + 0.5f * ph), c = cov(r - Rk);
+            if (c <= 0) return;
+            if (r < topR) {
+                const float t = ss(topR - ch, topR, r);
+                rd_[2 * i] = int8_t(std::lround(127 * dx / std::max(r, 1e-4f))), rd_[2 * i + 1] = int8_t(std::lround(127 * dy / std::max(r, 1e-4f)));
+                put(i, H - ch * t, mix(top, chamfer, t), t > 0.5f ? mSatin : mSpun, c);
+                return;
+            }
+            const float u = clamp01((r - topR) / (Rk - topR));   // across the band, from the top's edge to the rim
+            const float h = H - ch - 0.35f * H * u - 0.08f * H * (0.5f - 0.5f * ph) - 0.4f * H * ss(0.85f, 1.0f, u);
+            put(i, h, band, mSatin, c);
         });
         return;
     }

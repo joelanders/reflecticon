@@ -328,9 +328,8 @@ int main(int argc, char** argv) {
             }
             check(shown > 0 && other == 0, "the room display shows 10.4");
         }
-        h->panel_input(qrsplug::kKnobInput, 0.5f);
-        h->panel_input(qrsplug::kKnobInput, 0.6f);   // the knob, now on room size: +6 steps, held at 10^6
-        kit_test::run_audio(*h, 0.1);
+        // the knob, now on room size: three detents up, held at 10^6
+        kit_test::press(*h, {qrsplug::KeyKnob + 1, qrsplug::KeyKnob + 1, qrsplug::KeyKnob + 1});
         check(kit_test::adopt(*h, p) && std::lround(p.v[Room].load()) == 6, "the knob follows the last key: room size up to 10^6 m3");
         // * 8 * 6: File mode, file 8, File mode off, location 6 ("*" toggles, as on the unit)
         kit_test::press(*h, {qrsplug::KeyStar, qrsplug::KeyMem1 + 7, qrsplug::KeyStar, qrsplug::KeyMem1 + 5});

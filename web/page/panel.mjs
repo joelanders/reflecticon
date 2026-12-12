@@ -202,6 +202,12 @@ export class Panel {
   }
 
   led(parent, e) {
+    if (e.style === 4) {   // a bar behind a window: unseen until it lights (the QRS meters)
+      const g = el('g', { class: 'led hidden', style: `--c:${hex(e.colour, 0xff2a1a)}` }, parent);
+      el('rect', { x: e.x - e.h * 0.6, y: e.y - e.h * 0.6, width: e.w + e.h * 1.2, height: e.h * 2.2, rx: e.h * 0.6, class: 'glow' }, g);
+      el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 0.25, class: 'lens' }, g);
+      return g;
+    }
     if (e.style === 1) {   // a bar: its lens fills the rectangle
       el('rect', { x: e.x - 0.25, y: e.y - 0.25, width: e.w + 0.5, height: e.h + 0.5, rx: 0.25, fill: '#080808' }, parent);
       const g = el('g', { class: 'led', style: `--c:${hex(e.colour, 0xff2a1a)}` }, parent);
@@ -258,6 +264,7 @@ export class Panel {
   key(parent, e, leds) {
     const g = el('g', { class: `key k${e.style}`, tabindex: -1 }, parent);
     if (e.style === 3) g.style.setProperty('--cap', hex(e.colour, 0xdcdcd8));
+    if (e.style === 8) g.style.setProperty('--cap', hex(e.colour2, 0x5c5e64)), g.style.setProperty('--ink', hex(e.colour, 0xe9e3c9));
     const printed = e.style === 4;   // a flat membrane key: the layout's artwork under it is its face
     if (!printed) el('rect', { x: e.x + 0.25, y: e.y + 0.65, width: e.w - 0.5, height: e.h - 0.5, rx: 0.5, class: 'shadow' }, g);
     const body = el('g', { class: 'body' }, g);
@@ -271,6 +278,12 @@ export class Panel {
     }
     if (e.style === 7)   // KeyboardCap: the dished top on the tapered skirt, a little toward the front
       el('rect', { x: e.x + 3.25, y: e.y + 3.85, width: e.w - 6.5, height: e.h - 6.2, rx: 0.8, class: 'top' }, body);
+    if (e.style === 8) {   // SquareDisc: a raised disc, its shadow on the square, its rounded edge lit above and in shade below
+      const c2 = e.colour2 || 0xff5c5e64, m = Math.min(e.w, e.h), cx = e.x + e.w / 2, cy = e.y + e.h / 2;
+      el('circle', { cx, cy: cy + 0.35, r: 0.385 * m, class: 'disc-shadow' }, body);
+      el('circle', { cx, cy, r: 0.385 * m, fill: this.grad(brighter(c2, 0.3), darker(c2, 0.4)) }, body);
+      el('circle', { cx, cy, r: 0.33 * m, class: 'disc-top' }, body);
+    }
     if (e.text) {
       const t = el('text', { x: e.x + e.w / 2, y: e.y + e.h / 2 + 0.2, 'text-anchor': 'middle', 'dominant-baseline': 'central', class: 'legend', ...this.font(e.size > 0 ? e.size : e.h * (e.style === 1 ? 0.58 : 0.35), e.font, true) }, body);
       if (printed) t.style.fill = hex(e.colour, 0x1a1a1a);
@@ -386,7 +399,14 @@ export class Panel {
     const g = el('g', { class: 'encoder' }, parent);
     el('title', {}, g).textContent = e.text + (push ? ': drag or scroll to turn, click to push' : ': drag or scroll to turn');
     let pos = 0, show;   // detents turned; drawn as 24 a turn
-    if (e.style & 2) {
+    if (e.style & 16) {   // EncoderKnurled: a polished top in a knurled aluminium band
+      el('circle', { cx, cy: cy + d * 0.035, r, fill: 'rgba(0,0,0,0.5)' }, g);
+      el('circle', { cx, cy, r, fill: this.grad('#c8c8c4', '#6c6c68') }, g);
+      const t = el('g', {}, g);
+      el('path', { d: spokes(cx, cy, d * 0.41, d * 0.497, 110), stroke: 'rgba(40,40,38,0.5)', 'stroke-width': Math.max(0.08, d * 0.006) }, t);
+      el('circle', { cx, cy, r: r * 0.81, fill: this.grad('#eeeeec', '#9c9d9e', true), stroke: 'rgba(255,255,255,0.35)', 'stroke-width': Math.max(0.1, d * 0.01) }, g);
+      show = () => t.setAttribute('transform', `rotate(${pos * 15} ${cx} ${cy})`);
+    } else if (e.style & 2) {
       el('circle', { cx, cy: cy + d * 0.03, r, fill: 'rgba(0,0,0,0.5)' }, g);
       el('circle', { cx, cy, r, fill: this.grad(brighter(col, 0.7), darker(col, 0.6), true) }, g);
       el('circle', { cx, cy, r: r - d * 0.045, fill: this.grad(brighter(col, 0.15), darker(col, 0.45)) }, g);
