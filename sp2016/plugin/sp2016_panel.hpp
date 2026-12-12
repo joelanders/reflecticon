@@ -119,17 +119,20 @@ inline kit::PanelLayout sp2016_layout() {
     text(54.6f, 20.2f, "MAX", 1.7f), text(103.2f, 20.4f, "MAX", 1.7f);
     text(54.6f, 74.6f, "OFF", 1.7f), text(103.2f, 74.6f, "OFF", 1.7f);
     text(47.1f, 82.1f, "1", 2.0f), text(111.4f, 82.1f, "2", 2.0f);
-    {
-        E w;
-        w.kind = E::Window, w.x = 66.9f, w.y = 34.0f, w.w = 25.9f, w.h = 26.0f, w.colour = 0xff200606;
-        add(w);
+    {   // two red strips, one per channel (the straight photo: 66.8-71.8 and 87.7-92.7 mm), the scale printed on the
+        // face between them
+        for (float x0 : {66.8f, 87.7f}) {
+            E w;
+            w.kind = E::Window, w.x = x0, w.y = 34.8f, w.w = 5.0f, w.h = 25.3f, w.colour = 0xff200606;
+            add(w);
+        }
         const char* marks[] = {"48", "24", "12", "6", "0", "LIMIT"};
         const float my[] = {59.2f, 54.0f, 49.0f, 43.8f, 38.8f, 35.4f};
         for (int i = 0; i < 6; i++) text(79.85f, my[i], marks[i], i == 5 ? 1.5f : 1.7f);
         for (int i = 0; i < NumMeterLeds; i++) {
             const float y = 59.0f - 23.0f * float(i) / float(NumMeterLeds - 1);
-            led(70.0f, y, LedMeter1 + i, 0xffff2a1a, 1.7f);
-            led(89.7f, y, LedMeter2 + i, 0xffff2a1a, 1.7f);
+            led(69.3f, y, LedMeter1 + i, 0xffff2a1a, 1.7f);   // centred on the strips
+            led(90.2f, y, LedMeter2 + i, 0xffff2a1a, 1.7f);
         }
     }
     {   // OVERFLOW: a lamp behind the panel, centred over the meter

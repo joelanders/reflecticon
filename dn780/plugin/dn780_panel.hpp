@@ -99,10 +99,10 @@ inline kit::PanelLayout dn780_layout() {
         std::snprintf(buf, sizeof buf, "M%.2f %.2f H%.2f V%.2f H%.2f Z", x0, y0, x1, y1, x0);
         path(buf, x0, y0, x1, y1, col);
     };
-    auto window = [&](float x0, float y0, float x1, float y1, uint32_t tint) {
+    auto window = [&](float x0, float y0, float x1, float y1, uint32_t tint, int style = 0) {
         E e;
         e.kind = E::Window;
-        e.x = x0, e.y = y0, e.w = x1 - x0, e.h = y1 - y0, e.colour = tint;
+        e.x = x0, e.y = y0, e.w = x1 - x0, e.h = y1 - y0, e.colour = tint, e.style = style;
         add(e);
     };
     auto led = [&](float cx, float cy, int id, uint32_t col, float d = 1.8f) {
@@ -197,7 +197,7 @@ inline kit::PanelLayout dn780_layout() {
     key(82.7f, 63.6f, KeyRev, "REV", "v");
 
     // the display window: 16 digits, the parameter LEDs, a b c, Store
-    window(109.5f, 20.9f, 358.9f, 51.7f, 0xff0c0c0d);
+    window(109.5f, 20.9f, 358.9f, 51.7f, 0xff0c0c0d, E::WindowGlassPrint);   // the units and Store - are printed on its glass
     const uint32_t green = 0xffa8e83a, red = 0xffff3434, white = 0xfff4f4f0, lred = 0xffff3424;
     digit(125.6f, 13, green), digit(135.6f, 14, green), digit(145.3f, 15, green);
     digit(166.1f, 12, green);

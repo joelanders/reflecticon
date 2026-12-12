@@ -101,7 +101,8 @@ inline kit::PanelLayout sg323_layout() {
 
     // the display window: smoked glass with round ends, the red filters behind it. The room, ms and sec
     // displays stay centred over their knobs, as on the unit, each frame 3.3 mm from the next
-    window(101.6f, 13.1f, 432.7f, 36.5f, 0xff141617, 1);
+    // the level scale, the displays' frames and override are printed on the long window's glass
+    window(101.6f, 13.1f, 432.7f, 36.5f, 0xff141617, E::WindowRound | E::WindowGlassPrint);
     const float fw = (kx(1) - kx(0) - 3.3f) / 2;   // half a frame
     window(kx(5) - 5.45f, 20.8f, kx(5) + 5.45f, 31.0f, 0xff2a0a0a, 0);
     window(kx(6) - 15.3f, 20.8f, kx(6) + 15.3f, 31.0f, 0xff2a0a0a, 0);

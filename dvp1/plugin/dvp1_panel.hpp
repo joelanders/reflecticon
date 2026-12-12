@@ -250,7 +250,7 @@ inline kit::PanelLayout dvp1_layout() {
     text(338.9f, 6.55f, "VALUE", 1.6f, E::Centre, kBlue);
     {
         E w;
-        w.kind = E::Window;
+        w.kind = E::Window, w.style = E::WindowGlassPrint;   // the MIDI grid and the digit packages show through it
         w.x = 222.9f, w.y = 11.2f, w.w = 137.5f, w.h = 18.4f, w.colour = 0xff170b0b;
         add(w);
     }

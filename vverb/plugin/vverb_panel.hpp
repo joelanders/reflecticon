@@ -116,10 +116,11 @@ inline kit::PanelLayout vverb_layout() {
     text(16.0f, 27.4f, "DUAL-ENGINE", 1.05f, E::Left);
     text(16.0f, 29.6f, "REVERB MODELER", 1.05f, E::Left);
 
-    // the black window: the input meter, the LCD, the status LEDs
+    // the black window: the input meter, the LCD, the status LEDs; the meter scale and the status legends are
+    // printed on its glass
     {
         E w;
-        w.kind = E::Window;
+        w.kind = E::Window, w.style = E::WindowGlassPrint;
         w.x = 38.0f, w.y = 3.5f, w.w = 136.0f, w.h = 38.5f, w.colour = kBlack;
         add(w);
     }

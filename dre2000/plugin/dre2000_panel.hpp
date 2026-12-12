@@ -249,7 +249,7 @@ inline kit::PanelLayout dre2000_layout() {
     bracket(91.6f, 152.9f, 118.5f, "DELAY TIME");
     auto window = [&](float x0, float x1) {
         E e;
-        e.kind = E::Window;
+        e.kind = E::Window, e.style = E::WindowGlassPrint;   // the LED modules show through it; SEC and m SEC are printed on it
         e.x = x0, e.y = wy, e.w = x1 - x0, e.h = wh, e.colour = 0xff2a2a2a;
         add(e);
     };

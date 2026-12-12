@@ -453,7 +453,8 @@ inline kit::PanelLayout h949_layout() {
     text(298.0f, 16.0f, "PITCH RATIO", 2.7f);
     {
         E w;
-        w.kind = E::Window, w.x = 259.5f, w.y = 23.7f, w.w = 74.0f, w.h = 23.8f;
+        w.kind = E::Window, w.style = E::WindowGlassPrint, w.x = 259.5f, w.y = 23.7f, w.w = 74.0f, w.h = 23.8f;   // the paths
+        // over it (the bezel's lit edge, the screws' crosses) are drawn on its glass
         L.elements.push_back(w);
         Pen p;   // the bezel's lighter edge
         p.rrect(259.5f, 23.7f, 74.0f, 23.8f, 0.3f, 0.3f, 0.3f, 0.3f);
