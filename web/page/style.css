@@ -80,6 +80,15 @@ footer { max-width: 760px; margin: 0 auto; padding: 8px 16px 32px; }
 .hwpanel .key.k2 .cap { fill: #d4d4cf; stroke: #6d6d68; stroke-width: 0.2; }
 .hwpanel .key.k2 .legend { fill: #1a1a1a; }
 .hwpanel .key.k0 .legend { fill: #d6d6cf; }
+.hwpanel .key.k6 .cap { fill: #1f1f1f; stroke: #050505; stroke-width: 0.25; }
+.hwpanel .key.k6 .slope { fill: #343436; }
+.hwpanel .key.k6 .chamfer { fill: #2c2c2e; }
+.hwpanel .key.k7 .cap { fill: #a9a9a5; stroke: #6d6d68; stroke-width: 0.2; }
+.hwpanel .key.k7 .top { fill: #d6d6d2; stroke: #8a8a86; stroke-width: 0.15; }
+.hwpanel .key.k8 .cap { fill: var(--cap); stroke: #000; stroke-opacity: 0.6; stroke-width: 0.2; }
+.hwpanel .key.k8 .disc-shadow { fill: rgba(0, 0, 0, 0.3); }
+.hwpanel .key.k8 .disc-top { fill: var(--cap); }
+.hwpanel .key.k8 .legend { fill: var(--ink); }
 .hwpanel .key.down .cap, .hwpanel .key.latched .cap, .hwpanel .key.locked .cap { filter: brightness(0.82); }
 .hwpanel .key.driver .cap { stroke: var(--accent); stroke-width: 0.45; }
 .hwpanel .knob, .hwpanel .encoder, .hwpanel .switch.live { cursor: ns-resize; }

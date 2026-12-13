@@ -61,6 +61,7 @@ public:
     bool hardwareMode() const { return hasPanel() && hardware_; }
     float editorScale = 1.0f;   // the editor window's size against its native layout (saved)
     int editorPage = 0;         // the editor's page (Info::pages; saved)
+    int lastPreset = -1;        // the preset the editor last applied (index into host().presets()), or -1; not saved
     void setHardwareMode(bool on) { hardware_ = on; }
     // Take settings the panel put the machine in into the host parameters (PanelState::adopt).
     // Called by the timer; public for tools that run without a message loop.

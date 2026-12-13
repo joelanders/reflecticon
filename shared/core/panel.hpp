@@ -46,8 +46,11 @@ struct PanelElement {
         Frame,    // a printed outline (rounded rectangle), `text` = caption in a gap in its top edge.
                   // `style` 1: a filled plate in `colour`, `size` = its corner radius (0 = 0.5 mm); `style` 2:
                   // the same plate set into the face (the face round it stands 1.6 mm proud, so the parts
-                  // on the plate belong inside it; flat renderers draw a darker rim round it instead)
-        Window,   // a display window (filter glass): `colour` = its tint (0 = dark red), `style` 1 = round ends
+                  // on the plate belong inside it; flat renderers draw a darker rim round it instead); `style`
+                  // 3: the plate a block standing 2.4 mm proud of the face, its edge rounded, the keys on it
+                  // standing on it (the AMS keypad's moulding; flat renderers light its top edge and shade
+                  // its foot)
+        Window,   // a display window (filter glass): `colour` = its tint (0 = dark red), `style` WindowStyle bits
         Text,     // a printed legend: `text`, `size` = cap height (mm, 0 = 2.1), `style` = Justify
         Key,      // a momentary key: `id` = key id for Machine::panel_key, `text` = legend on the cap
                   // (`size` = its cap height in mm, 0 = 35 % of the key's height)
@@ -92,21 +95,39 @@ struct PanelElement {
     };
     enum Justify { Centre = 0, Left = 1, Right = 2 };
     enum KeyStyle { DarkSquare = 0, KeypadCream = 1, LightSquare = 2, ColourSquare = 3, Printed = 4,
-                    DarkRound = 5 };   // DarkRound: a glossy dark cap with round ends (the DP Pro)
+                    DarkRound = 5,     // DarkRound: a glossy dark cap with round ends (the DP Pro)
+                    AmsFunction = 6,   // a matte black cap, its sides chamfered, the upper 0.42 of its top sloping
+                                       // back to the top edge (the AMS function keys; an LED on it sits in the slope)
+                    KeyboardCap = 7,   // a tall light grey keyboard keycap, tapered, its dished top inset 3 mm at the
+                                       // sides, 3.6 at the back, 2.1 at the front (the DMX 15-80's nudge keys)
+                    SquareDisc = 8 };  // a matte square cap with a raised disc on it, 0.77 of its width at the foot and
+                                       // 0.66 across its flat top, the edge rounded between, the legend centred on
+                                       // its own outline; `colour2` = the cap's colour (0 = slate grey), `colour` =
+                                       // the legend's (the QRS keys)
     enum EncoderStyle { EncoderPush = 1,     // it can be pushed
                         EncoderDimple = 2,   // a smooth dome with a finger dimple, no pointer (the DP Pro's Value knob)
                         EncoderSpun = 4,     // a spun-aluminium cap on a dark knurled skirt, no pointer (the DP/4's Data Entry)
-                        EncoderFlat = 8 };   // a smooth flat cap (`colour`) on a ribbed skirt, no pointer (the DP/2's data entry)
+                        EncoderFlat = 8,     // a smooth flat cap (`colour`) on a ribbed skirt, no pointer (the DP/2's data entry)
+                        EncoderKnurled = 16 };   // turned aluminium: a flat polished top 0.8 of the width in a knurled
+                                                 // band, no pointer (the QRS's knob)
     enum LedStyle { LedRound = 0, LedBar = 1, LedClear = 2,   // LedClear: round, its lens clear (grey when unlit)
-                    LedHidden = 3 };   // LedHidden: a round lamp behind the panel, unseen until it lights (the SP2016's OVERFLOW)
+                    LedHidden = 3,     // LedHidden: a round lamp behind the panel, unseen until it lights (the SP2016's OVERFLOW)
+                    LedHiddenBar = 4 };   // a bar filling w x h behind a window, unseen until it lights (the QRS meters' segments)
+    enum WindowStyle { WindowRound = 1,        // round ends
+                       WindowGlassPrint = 2 };  // print listed after it (a Text, Path or filled Frame) whose middle is
+                                                // on it is printed on its glass, the baked finish included (the QRS's
+                                                // units and filters); without it that print is hidden there
     enum AlphaStyle { AlphaDots = 1 };   // bits
     enum DigitStyle { Seven = 0, Sign = 1 };   // Sign: a TIL327-style +/- digit (g = minus, b = vertical)
-    enum DialStyle { DialTop = 0, Dial300 = 1,     // DialTop: 0 near 12 o'clock over 288 degrees (the AMS
-                     DialMask = 3 };               // knobs); Dial300: the usual pot, 7 to 5 o'clock
+    enum DialStyle { DialTop = 0, Dial300 = 1,     // DialTop: 0 at 12 o'clock to 9 at 9 o'clock, numerals close
+                     DialMask = 3 };               // round the skirt (the AMS knobs); Dial300: the usual pot, 7 to 5 o'clock
     enum PotStyle { PotSpun = 4,      // bits over the DialStyle: a spun-aluminium cap with a pointer line on a
                                       // black knurled skirt (the DP/4's level knobs); `colour` is then unused
-                    PotWideCap = 8 }; // a coloured cap nearly the knob's width on a thin knurled rim (the Ursa
+                    PotWideCap = 8,   // a coloured cap nearly the knob's width on a thin knurled rim (the Ursa
                                       // Majors'); without it a coloured cap is about three quarters of the width
+                    PotSkirted = 16 };// turned aluminium: a wide shallow skirt carrying an engraved index line, a
+                                      // knurled body about three quarters of the width, a chamfered spun top (the
+                                      // AMS knobs); `colour` is then unused
 
     Kind kind = Text;
     float x = 0, y = 0, w = 0, h = 0;
@@ -114,7 +135,8 @@ struct PanelElement {
     std::string param;
     std::string text;
     uint32_t colour = 0;   // ARGB; 0 = the renderer's default for the kind
-    uint32_t colour2 = 0;  // Led: a two-colour LED's second colour (lit by leds[id + 1]); 0 = one colour
+    uint32_t colour2 = 0;  // Led: a two-colour LED's second colour (lit by leds[id + 1]); 0 = one colour.
+                           // Key (SquareDisc): the cap's colour
     float size = 0;
     int style = 0;
     int count = 1;

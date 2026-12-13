@@ -11,10 +11,10 @@
 
 const NS = 'http://www.w3.org/2000/svg';
 // a knob's travel for its DialStyle, [start, span] in degrees clockwise from 12 o'clock, as the JUCE
-// editor's dialStart / dialSpan: DialTop (0) 0 just left of 12 o'clock, 9 at about 10 o'clock (the AMS
-// knobs); Dial300 (1) the usual pot, 7 to 5 o'clock. Read through DialMask (3), as the editor does: the bits
-// above it are PotStyle (PotSpun, the DP/4's knobs)
-const dialArc = (e) => ((e.style & 3) === 1 ? [-150, 300] : [-10, 288]);
+// editor's dialStart / dialSpan: DialTop (0) 0 at 12 o'clock to 9 at 9 o'clock, 30 degrees a numeral (the
+// AMS knobs); Dial300 (1) the usual pot, 7 to 5 o'clock. Read through DialMask (3), as the editor does: the
+// bits above it are PotStyle (PotSpun, the DP/4's knobs)
+const dialArc = (e) => ((e.style & 3) === 1 ? [-150, 300] : [0, 270]);
 // the lettering's faces (kit::LegendFace): CSS family and cap height / em, as kit_panel.cpp's kCuts
 const FACES = [["'Kit Geometric'", 0.700], ["'Kit Grotesque'", 0.729], ["'Kit Extended'", 0.686], ["'Kit Condensed'", 0.718]];
 
@@ -43,6 +43,29 @@ function spokes(cx, cy, r0, r1, n) {
   }
   return d;
 }
+// puts SVG text `t` (font attributes f, as Panel.font gives them) with its ink's middle at (cx, cy), as the
+// plugin draws a SquareDisc legend: the font's line box would set a '*' high. Measured on a canvas now and
+// again once the face has loaded.
+let inkCtx = null;
+function inkCentre(t, cx, cy, f) {
+  const font = `${f['font-weight']} 100px ${f['font-family']}`, k = +f['font-size'] / 100;
+  const place = () => {
+    inkCtx ||= document.createElement('canvas').getContext('2d');
+    if (!inkCtx) return;
+    inkCtx.font = font;
+    inkCtx.textAlign = 'center';
+    inkCtx.textBaseline = 'alphabetic';
+    if ('letterSpacing' in inkCtx) inkCtx.letterSpacing = f['letter-spacing'] ? `${parseFloat(f['letter-spacing']) * 100}px` : '0px';
+    const m = inkCtx.measureText(t.textContent);
+    if (!(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent > 0)) return;
+    t.setAttribute('x', cx - (m.actualBoundingBoxRight - m.actualBoundingBoxLeft) / 2 * k);
+    t.setAttribute('y', cy + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2 * k);
+    t.setAttribute('dominant-baseline', 'alphabetic');
+  };
+  place();
+  document.fonts?.load(font).then(place, () => {});
+}
+
 function el(tag, attrs, parent) {
   const e = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -166,14 +189,23 @@ export class Panel {
             const rgb = parseInt(hex(e.colour, 0xb0b0b0).slice(1), 16), dim = (c) => Math.round(((rgb >> c) & 255) * 0.75);
             el('rect', { x: e.x - 0.4, y: e.y - 0.4, width: e.w + 0.8, height: e.h + 0.8, rx: (e.size || 0.5) + 0.3, fill: `rgb(${dim(16)},${dim(8)},${dim(0)})` }, s);
           }
+          if (e.style === 3) {   // a block standing proud of the face: its shadow at the foot, its top edge in the light
+            const rx = e.size || 0.5;
+            el('rect', { x: e.x + 0.5, y: e.y + 1.2, width: e.w, height: e.h, rx, fill: 'rgba(0,0,0,0.55)' }, s);
+            el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx, fill: hex(e.colour, 0xb0b0b0) }, s);
+            el('rect', { x: e.x + 0.4, y: e.y + 0.4, width: e.w - 0.8, height: e.h - 0.8, rx, fill: 'none', stroke: 'rgba(255,255,255,0.12)', 'stroke-width': 0.8 }, s);
+            break;
+          }
           if (e.style === 1 || e.style === 2) el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: e.style === 2 ? (e.size || 0.5) : 0.5, fill: hex(e.colour, 0xb0b0b0) }, s);
           else el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 0.4, fill: 'none', stroke: ink, 'stroke-width': 0.32 }, s);
           break;
         case 'path': el('path', { d: e.text, fill: hex(e.colour, L.ink) }, s); break;
-        case 'window':
-          el('rect', { x: e.x - 0.6, y: e.y - 0.6, width: e.w + 1.2, height: e.h + 1.2, rx: 0.4, fill: '#070303' }, s);
-          el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, fill: '#1e0707' }, s);
+        case 'window': {   // colour = its tint (the wall darker, the glass shaded down, as the plugin draws it); style 1 = round ends
+          const rad = (e.style & 1) ? e.h / 2 : 0;
+          el('rect', { x: e.x - 0.6, y: e.y - 0.6, width: e.w + 1.2, height: e.h + 1.2, rx: rad ? rad + 0.6 : 0.4, fill: e.colour ? darker(e.colour, 0.8) : '#070303' }, s);
+          el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: rad, fill: e.colour ? this.grad(hex(e.colour), darker(e.colour, 0.55)) : '#1e0707' }, s);
           break;
+        }
         case 'text': {
           const anchor = e.style === 1 ? 'start' : e.style === 2 ? 'end' : 'middle';
           const t = el('text', { x: e.x, y: e.y, fill: hex(e.colour, L.ink), 'text-anchor': anchor, 'dominant-baseline': 'central', ...this.font(e.size || 2.1, e.font, false, e.tracking || 0) }, s);
@@ -195,6 +227,12 @@ export class Panel {
   }
 
   led(parent, e) {
+    if (e.style === 4) {   // a bar behind a window: unseen until it lights (the QRS meters)
+      const g = el('g', { class: 'led hidden', style: `--c:${hex(e.colour, 0xff2a1a)}` }, parent);
+      el('rect', { x: e.x - e.h * 0.6, y: e.y - e.h * 0.6, width: e.w + e.h * 1.2, height: e.h * 2.2, rx: e.h * 0.6, class: 'glow' }, g);
+      el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 0.25, class: 'lens' }, g);
+      return g;
+    }
     if (e.style === 1) {   // a bar: its lens fills the rectangle
       el('rect', { x: e.x - 0.25, y: e.y - 0.25, width: e.w + 0.5, height: e.h + 0.5, rx: 0.25, fill: '#080808' }, parent);
       const g = el('g', { class: 'led', style: `--c:${hex(e.colour, 0xff2a1a)}` }, parent);
@@ -251,16 +289,32 @@ export class Panel {
   key(parent, e, leds) {
     const g = el('g', { class: `key k${e.style}`, tabindex: -1 }, parent);
     if (e.style === 3) g.style.setProperty('--cap', hex(e.colour, 0xdcdcd8));
+    if (e.style === 8) g.style.setProperty('--cap', hex(e.colour2, 0x5c5e64)), g.style.setProperty('--ink', hex(e.colour, 0xe9e3c9));
     const printed = e.style === 4;   // a flat membrane key: the layout's artwork under it is its face
     if (!printed) el('rect', { x: e.x + 0.25, y: e.y + 0.65, width: e.w - 0.5, height: e.h - 0.5, rx: 0.5, class: 'shadow' }, g);
     const body = el('g', { class: 'body' }, g);
     if (printed) el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 0.5, class: 'cap' }, body);
     else el('rect', { x: e.x + 0.25, y: e.y + 0.25, width: e.w - 0.5, height: e.h - 0.5, rx: 0.5, class: 'cap' }, body);
     if (e.style === 0) el('rect', { x: e.x + 0.25, y: e.y + 0.25, width: e.w - 0.5, height: (e.h - 0.5) * 0.42, rx: 0.5, class: 'slope' }, body);
+    if (e.style === 6) {   // AmsFunction: the upper face sloping back, its chamfers narrowing to the top edge
+      const x0 = e.x + 0.25, x1 = e.x + e.w - 0.25, y0 = e.y + 0.25, yc = y0 + (e.h - 0.5) * 0.42, y1 = e.y + e.h - 0.25;
+      el('path', { d: `M${x0},${y0}H${x1}L${x1 - 0.9},${yc}H${x0 + 0.9}Z`, class: 'slope' }, body);
+      el('rect', { x: x1 - 0.9, y: yc, width: 0.9, height: y1 - yc, class: 'chamfer' }, body);
+    }
+    if (e.style === 7)   // KeyboardCap: the dished top on the tapered skirt, a little toward the front
+      el('rect', { x: e.x + 3.25, y: e.y + 3.85, width: e.w - 6.5, height: e.h - 6.2, rx: 0.8, class: 'top' }, body);
+    if (e.style === 8) {   // SquareDisc: a raised disc, its shadow on the square, its rounded edge lit above and in shade below
+      const c2 = e.colour2 || 0xff5c5e64, m = Math.min(e.w, e.h), cx = e.x + e.w / 2, cy = e.y + e.h / 2;
+      el('circle', { cx, cy: cy + 0.35, r: 0.385 * m, class: 'disc-shadow' }, body);
+      el('circle', { cx, cy, r: 0.385 * m, fill: this.grad(brighter(c2, 0.3), darker(c2, 0.4)) }, body);
+      el('circle', { cx, cy, r: 0.33 * m, class: 'disc-top' }, body);
+    }
     if (e.text) {
-      const t = el('text', { x: e.x + e.w / 2, y: e.y + e.h / 2 + 0.2, 'text-anchor': 'middle', 'dominant-baseline': 'central', class: 'legend', ...this.font(e.size > 0 ? e.size : e.h * (e.style === 1 ? 0.58 : 0.35), e.font, true) }, body);
+      const f = this.font(e.size > 0 ? e.size : e.h * (e.style === 1 ? 0.58 : 0.35), e.font, true);
+      const t = el('text', { x: e.x + e.w / 2, y: e.y + e.h / 2 + 0.2, 'text-anchor': 'middle', 'dominant-baseline': 'central', class: 'legend', ...f }, body);
       if (printed) t.style.fill = hex(e.colour, 0x1a1a1a);
       t.textContent = e.text;
+      if (e.style === 8) inkCentre(t, e.x + e.w / 2, e.y + e.h / 2, f);
     }
     for (const l of leds) this.leds.push({ e: this.led(body, l), id: l.id, c2: l.colour2 ? [hex(l.colour, 0xff2a1a), hex(l.colour2, 0x3fbf4a)] : null });
     if (e.hotkey) el('title', {}, g).textContent = 'key: ' + e.hotkey.replace('\r', 'Return');
@@ -312,7 +366,8 @@ export class Panel {
       });
     } else {   // one numeral per character, spread evenly over the travel
       const n = e.text.length;
-      for (let i = 0; n >= 2 && i < n; i++) legend(a0 + span * i / (n - 1), r + 0.75 * cap + 0.8, e.text[i]);
+      const gap = (e.style & 3) === 0 ? 0.5 : 0.75;   // the AMS numerals (DialTop) hug the skirt, as the editor's paintDial
+      for (let i = 0; n >= 2 && i < n; i++) legend(a0 + span * i / (n - 1), r + gap * cap + 0.8, e.text[i]);
     }
     const g = el('g', { class: 'knob' }, parent);
     const turns = [];   // the parts that go round with the knob
@@ -322,6 +377,15 @@ export class Panel {
       turns.push(el('path', { d: spokes(cx, cy, r * 0.9, r * 0.98, 48), stroke: 'rgba(58,58,58,0.5)', 'stroke-width': Math.max(0.1, r * 0.02) }, g));
       el('circle', { cx, cy, r: r * 0.76, fill: this.grad(brighter(e.colour, 0.06), darker(e.colour, 0.12)), stroke: 'rgba(0,0,0,0.35)', 'stroke-width': Math.max(0.1, r * 0.024) }, g);
       turns.push(el('line', { x1: cx, y1: cy - r * 0.1, x2: cx, y2: cy - r * 0.72, stroke: perceived(e.colour) > 0.6 ? '#2a2a2a' : '#f4f4f0', 'stroke-width': Math.max(0.3, r * 0.09), 'stroke-linecap': 'round' }, g));
+    } else if (e.style & 16) {   // PotSkirted, the AMS knob, as the JUCE editor's KnobLook: a light turned skirt with the
+      // index line engraved from its edge 0.2 of the way in, a knurled body 0.76 of the width, a chamfered spun top
+      el('circle', { cx, cy: cy + r * 0.08, r, fill: 'rgba(0,0,0,0.4)' }, g);
+      el('circle', { cx, cy, r, fill: this.grad('#e4e4e0', '#8a8b8c', true) }, g);
+      turns.push(el('line', { x1: cx, y1: cy - r * 0.8, x2: cx, y2: cy - r * 0.99, stroke: '#1a1a1a', 'stroke-width': Math.max(0.15, r * 0.028) }, g));
+      el('circle', { cx, cy, r: r * 0.785, fill: 'none', stroke: 'rgba(0,0,0,0.35)', 'stroke-width': r * 0.05 }, g);
+      el('circle', { cx, cy, r: r * 0.76, fill: this.grad('#f6f6f4', '#9c9d9e', true) }, g);
+      turns.push(el('path', { d: spokes(cx, cy, r * 0.744, r * 0.76, 96), stroke: 'rgba(90,91,92,0.7)', 'stroke-width': Math.max(0.05, r * 0.016) }, g));
+      el('circle', { cx, cy, r: r * 0.695, fill: this.grad('#d4d4d0', '#8e8f91', true), stroke: 'rgba(0,0,0,0.25)', 'stroke-width': Math.max(0.05, r * 0.012) }, g);
     } else {   // the chrome knob
       el('circle', { cx, cy: cy + r * 0.1, r, fill: 'rgba(0,0,0,0.45)' }, g);
       el('circle', { cx, cy, r, fill: 'url(#kitKnobSkirt)', stroke: '#555', 'stroke-width': 0.15 }, g);
@@ -362,7 +426,14 @@ export class Panel {
     const g = el('g', { class: 'encoder' }, parent);
     el('title', {}, g).textContent = e.text + (push ? ': drag or scroll to turn, click to push' : ': drag or scroll to turn');
     let pos = 0, show;   // detents turned; drawn as 24 a turn
-    if (e.style & 2) {
+    if (e.style & 16) {   // EncoderKnurled: a polished top in a knurled aluminium band
+      el('circle', { cx, cy: cy + d * 0.035, r, fill: 'rgba(0,0,0,0.5)' }, g);
+      el('circle', { cx, cy, r, fill: this.grad('#c8c8c4', '#6c6c68') }, g);
+      const t = el('g', {}, g);
+      el('path', { d: spokes(cx, cy, d * 0.41, d * 0.497, 110), stroke: 'rgba(40,40,38,0.5)', 'stroke-width': Math.max(0.08, d * 0.006) }, t);
+      el('circle', { cx, cy, r: r * 0.81, fill: this.grad('#eeeeec', '#9c9d9e', true), stroke: 'rgba(255,255,255,0.35)', 'stroke-width': Math.max(0.1, d * 0.01) }, g);
+      show = () => t.setAttribute('transform', `rotate(${pos * 15} ${cx} ${cy})`);
+    } else if (e.style & 2) {
       el('circle', { cx, cy: cy + d * 0.03, r, fill: 'rgba(0,0,0,0.5)' }, g);
       el('circle', { cx, cy, r, fill: this.grad(brighter(col, 0.7), darker(col, 0.6), true) }, g);
       el('circle', { cx, cy, r: r - d * 0.045, fill: this.grad(brighter(col, 0.15), darker(col, 0.45)) }, g);

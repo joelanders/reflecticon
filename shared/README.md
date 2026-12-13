@@ -84,7 +84,14 @@ Optional parts of `kit::Machine`, each with what goes wrong if it is left out:
   `run_standard_checks` holds every machine to it with two checks: "word sliders" sets each slider
   with a readout to six values across its range and fails where four or more readouts are words (no
   digit, or letters then digits alone); "names" sets each to twelve, the soft slots in use among
-  them, and fails where the readouts are words or numbers carrying names.
+  them, and fails where the readouts are words or numbers carrying names. The editor steps any list
+  with the mouse wheel, one item a notch, and gives a list of 20 or more items arrow keys for the
+  item above and below; the presets menu shows the preset the parameters hold (`Preset::values` all
+  matched) and steps through the presets the same way. A long list's menu goes in columns as the
+  unit groups the items (its user and ROM banks, banks of 8, octaves): a heading per name in
+  `Readouts::Choice::columns`, `Param::choice_columns` or `Preset::column` (`kit::Columns`, a column
+  wherever the heading changes), fitted to the screen when it opens; a list without them that is too
+  long for the screen gets JUCE's even columns.
 - `Readouts::choices`: per parameter, what the editor offers now, where the machine knows better
   than the fixed range: `names` (a name per value from the parameter's minimum) turns a slider into
   a list of them, and `top` cuts the slider to the values that do anything now. The host parameter

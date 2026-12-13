@@ -56,6 +56,13 @@ const float kOutMax = float(20.0 * std::log10(2.80 / (1.27 + 2.80) * par(50e3, 1
 constexpr float kInMin = -60.0f, kOutMin = -60.0f;
 float pot_gain(float db, float lo) { return db <= lo + 1e-3f ? 0.0f : std::pow(10.0f, db / 20.0f); }
 
+// The menu column of a program, 1U preset or configuration number: the unit's four banks of 50
+// (Engine::record), the battery RAM's then the EPROM's, twice
+std::string bank_heading(int n) {
+    static const char* const kBanks[] = {"User 00-49", "ROM 50-99", "User 100-149", "ROM 150-199"};
+    return kBanks[std::clamp(n / 50, 0, 3)];
+}
+
 std::string trim(const char* s, size_t n) {
     std::string t(s, n);
     while (!t.empty() && t.back() == ' ') t.pop_back();
@@ -347,7 +354,7 @@ public:
         for (int n = 0; n < int(names.size()); n++) {
             char b[40];
             std::snprintf(b, sizeof b, "%02d %s", n, names[size_t(n)].c_str());
-            out.push_back({b, {float(n)}});
+            out.push_back({b, {float(n)}, -1, bank_heading(n)});
         }
         return out;
     }
@@ -596,6 +603,9 @@ private:
             (*ch)[i].meter = meter[i];   // the readout alone, no control
             if (names[i].empty()) continue;
             if (i == size_t(Program) || i == size_t(Config) || i == size_t(PresetA) || i == size_t(PresetB)) {   // Ints: name k is value min + k
+                // what -1 stands for, then the unit's four banks of 50 (Engine::record), a column each
+                kit::Columns& c = (*ch)[i].columns;
+                for (size_t k = 0; k < names[i].size(); k++) c.push_back(bank_heading(std::max(0, int(k) - 1)));
                 (*ch)[i].names = std::move(names[i]);
                 continue;
             }
