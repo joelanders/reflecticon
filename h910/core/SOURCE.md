@@ -22,6 +22,18 @@ every sampled output within 3e-14 V of the Python model, the sums of squares equ
 counts (FIN events, INCB, DECB, pointer wraps, ramps, the pointer and CHP at the end) and the readout equal. Both
 are built without fused multiply-adds (the kit's `-ffp-contract=off`); with them the two part by up to 2e-6 V.
 
+**Checked gate by gate (2026-12-12).** The project transcribed the HD910 sheets (T15-T18) into netlists and
+simulated the drawn board in Icarus Verilog, one module per chip, against the Python model: 156 of 156 cases agree
+word for word (RAM writes, LTCH and the REFA code). That found three things the model had wrong, now fixed in both
+(the reference changed in its `af` and `changes` cases; the core matches the new one within 2.3e-14 V):
+- ZD falling while running steps the base once more (IC49 makes the base clock ZD xor DECA);
+- AFST holds IC34 in load for about 7 ms (.1 uF into 100K: 232 sample periods), so a borrow or carry out of
+  pointer bits 7:0 is lost meanwhile; deselecting A-F ends the hold;
+- a DECB while DLY is high still toggles CHP and trips the ramp (DLY only clears the 74C193s).
+
+Not changed: the drawn converter clips at 1014, the model at 1016 (two counts, set by propagation delays the
+sheets don't give).
+
 ## What is read off the pages, and what is assumed
 
 **CONFIRMED** (read off the technical manual's pages):
