@@ -692,7 +692,7 @@ void PanelBaker::drawEncoder(const E& e, float turns) {
         return;
     }
     if (e.style & E::EncoderKnurled) {   // turned aluminium: a flat polished top, its edge chamfered, in a knurled band
-        // that falls away to the rim (the QRS photos: the top 24 mm of a 29.5 mm knob)
+        // that falls away to the rim (the QRS photos: a top 0.81 of the width, 23.5 mm on its 29 mm knob)
         const float topR = 0.81f * R, ch = std::max(0.25f, 0.04f * R), knurl = std::max(0.1f, 0.018f * R);
         const Al band = lin(0xb4b4b0), top = lin(0xd8d8d4), chamfer = lin(0xe6e6e2);
         box(cx - R, cy - R, cx + R, cy + R, [&](float x, float y, size_t i, int, int) {

@@ -7,9 +7,9 @@
 // face: black anodised aluminium, a violet printed overlay over the controls with its frames drawn as
 // abutting rounded outlines (where two meet, their corners make the small notches the unit shows), grey
 // plates under the displays, the meters and the knob. Slate-grey parameter keys, dark brown EFFECTS keys,
-// black MEMORY keys, each a square cap with a raised disc on it. The meters are bar-graph LEDs behind a black window, seen
-// as lavender strips until they light. The knob is an endless knurled encoder. Left out: the maker's logo
-// on the badge above the power switch.
+// black MEMORY keys, each a square cap with a raised disc on it. The meters are bar-graph LEDs behind a
+// black window, seen as lavender strips until they light. The knob is an endless knurled encoder. Left
+// out: the maker's logo on the badge above the power switch.
 //
 // Two panels behind one drawing. With the COP PROMs (card 1, U308 / U309) the keys, knob, displays and
 // LEDs are the unit's controller and panel boards at gate level (qrs/core/cop_panel.hpp): its memories,
@@ -179,7 +179,7 @@ inline kit::PanelLayout qrs_layout() {
     text(53.6f, 15.05f, "INPUTS", 1.8f), text(87.1f, 15.05f, "OUTPUTS", 1.8f);
     const float bx[6] = {47.9f, 57.17f, 72.14f, 81.48f, 90.86f, 100.2f};
     const char* bl[6] = {"L", "R", "1", "2", "3", "4"};
-    const float bar0 = 19.05f, bar1 = 69.78f, pitch = (bar1 - bar0) / NumMeterLeds;
+    const float bar0 = 19.05f, bar1 = 69.78f, pitch = (bar1 - bar0) / float(NumMeterLeds);
     for (int b = 0; b < 6; b++) {
         plate(bx[b] - 2.75f, bar0, bx[b] + 2.75f, bar1, 0xff574e78, 0.2f);
         for (int i = 0; i < NumMeterLeds; i++)

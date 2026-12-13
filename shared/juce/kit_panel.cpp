@@ -10,8 +10,6 @@ namespace {
 using E = PanelElement;
 juce::Colour argb(uint32_t c, uint32_t fallback) { return juce::Colour(c ? c : fallback); }
 
-// The baked finish's lit LED, over the lens the baker drew dark: a hot core going to the lens's own
-// colour at its edge, and a soft bloom around it. Nothing when dark (the baked lens is the dark LED).
 bool barLed(const E& e) { return e.style == E::LedBar || e.style == E::LedHiddenBar; }   // a lens filling w x h
 
 // A key's legend in r: centred on its line box as type sets it, or (ink) on the glyphs' own outline, for the caps whose
@@ -29,6 +27,8 @@ void drawLegend(juce::Graphics& g, const juce::String& text, juce::Rectangle<flo
     g.fillPath(p, juce::AffineTransform::translation(r.getCentreX() - b.getCentreX(), r.getCentreY() - b.getCentreY()));
 }
 
+// The baked finish's lit LED, over the lens the baker drew dark: a hot core going to the lens's own
+// colour at its edge, and a soft bloom around it. Nothing when dark (the baked lens is the dark LED).
 void paintLit(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour col, float lv, bool bar) {
     if (lv <= 0) return;
     lv = std::min(1.0f, lv);

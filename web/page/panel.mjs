@@ -43,6 +43,29 @@ function spokes(cx, cy, r0, r1, n) {
   }
   return d;
 }
+// puts SVG text `t` (font attributes f, as Panel.font gives them) with its ink's middle at (cx, cy), as the
+// plugin draws a SquareDisc legend: the font's line box would set a '*' high. Measured on a canvas now and
+// again once the face has loaded.
+let inkCtx = null;
+function inkCentre(t, cx, cy, f) {
+  const font = `${f['font-weight']} 100px ${f['font-family']}`, k = +f['font-size'] / 100;
+  const place = () => {
+    inkCtx ||= document.createElement('canvas').getContext('2d');
+    if (!inkCtx) return;
+    inkCtx.font = font;
+    inkCtx.textAlign = 'center';
+    inkCtx.textBaseline = 'alphabetic';
+    if ('letterSpacing' in inkCtx) inkCtx.letterSpacing = f['letter-spacing'] ? `${parseFloat(f['letter-spacing']) * 100}px` : '0px';
+    const m = inkCtx.measureText(t.textContent);
+    if (!(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent > 0)) return;
+    t.setAttribute('x', cx - (m.actualBoundingBoxRight - m.actualBoundingBoxLeft) / 2 * k);
+    t.setAttribute('y', cy + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2 * k);
+    t.setAttribute('dominant-baseline', 'alphabetic');
+  };
+  place();
+  document.fonts?.load(font).then(place, () => {});
+}
+
 function el(tag, attrs, parent) {
   const e = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -285,9 +308,11 @@ export class Panel {
       el('circle', { cx, cy, r: 0.33 * m, class: 'disc-top' }, body);
     }
     if (e.text) {
-      const t = el('text', { x: e.x + e.w / 2, y: e.y + e.h / 2 + 0.2, 'text-anchor': 'middle', 'dominant-baseline': 'central', class: 'legend', ...this.font(e.size > 0 ? e.size : e.h * (e.style === 1 ? 0.58 : 0.35), e.font, true) }, body);
+      const f = this.font(e.size > 0 ? e.size : e.h * (e.style === 1 ? 0.58 : 0.35), e.font, true);
+      const t = el('text', { x: e.x + e.w / 2, y: e.y + e.h / 2 + 0.2, 'text-anchor': 'middle', 'dominant-baseline': 'central', class: 'legend', ...f }, body);
       if (printed) t.style.fill = hex(e.colour, 0x1a1a1a);
       t.textContent = e.text;
+      if (e.style === 8) inkCentre(t, e.x + e.w / 2, e.y + e.h / 2, f);
     }
     for (const l of leds) this.leds.push({ e: this.led(body, l), id: l.id, c2: l.colour2 ? [hex(l.colour, 0xff2a1a), hex(l.colour2, 0x3fbf4a)] : null });
     if (e.hotkey) el('title', {}, g).textContent = 'key: ' + e.hotkey.replace('\r', 'Return');
