@@ -1,6 +1,7 @@
 # The Ensoniq cores the DP/4 and DP/2 share
 
-Two emulator cores used by both `dp4/` and `dp2/`. No machine-specific code is here, and no ROM bytes.
+Two emulator cores used by both `dp4/` and `dp2/`. No machine-specific code is here, and no ROM bytes. The
+TC 2290 (`tc2290/`) runs its MC68B03 on the 6303 core too, unchanged.
 
 | Here | What | Licence |
 |---|---|---|

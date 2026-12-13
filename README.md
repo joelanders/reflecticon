@@ -2,7 +2,7 @@
 
 This started as an emulation of one reverb machine from the service manual schematics: the 1978 Lexicon 224 (and 224x and 224xl).
 
-I've since added fifteen more early reverbs and delay units:
+I've since added sixteen more early reverbs and delay units:
 * AMS RMX16
 * AMS DMX 15-80s
 * Klark Teknik DN780
@@ -18,6 +18,7 @@ I've since added fifteen more early reverbs and delay units:
 * Korg DVP-1 (a voice processor)
 * Eventide H949 Harmonizer
 * Eventide H910 Harmonizer
+* TC Electronic TC 2290
 
 The Lexicon 224 has a web demo (you still need to supply the ROMs): https://joelanders.github.io/reflecticon/
 
@@ -92,14 +93,14 @@ The other machines:
   isa-level-cpp        The fast version
   schematics
   web-demo
-rmx16/  dmx1580/  dn780/  sg323/  qrs/  sst282/  sp2016/  vverb/  dre2000/  dp4/  dp2/  dppro/  dvp1/  h949/  h910/
+rmx16/  dmx1580/  dn780/  sg323/  qrs/  sst282/  sp2016/  vverb/  dre2000/  dp4/  dp2/  dppro/  dvp1/  h949/  h910/  tc2290/
   core/         the emulator
   plugin/       the plugin's machine definition and front panel
   tests/        check_machine: the machine against its ROMs
-ensoniq/        the ES5510 and 6303 cores dp4/ and dp2/ share
+ensoniq/        the ES5510 and 6303 cores dp4/ and dp2/ share (tc2290/ runs on the 6303 too)
 shared/         code the machines above share: the plugin framework (JUCE), ROM recognition,
                 threading, the hardware-panel API, host checks
-web/            one web page for rmx16, dmx1580, dn780, sg323, qrs, sst282, sp2016, dre2000, dp4, dp2 and h949
+web/            one web page for rmx16, dmx1580, dn780, sg323, qrs, sst282, sp2016, dre2000, dp4, dp2, h949 and tc2290
 ```
 
 
