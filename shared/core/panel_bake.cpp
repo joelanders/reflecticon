@@ -101,8 +101,8 @@ std::vector<float> grain(int W, int H, float s) {
     return n;
 }
 
-float dialStart(const E& e) { return (e.style & E::DialMask) == E::Dial300 ? -150.0f * kPi / 180.0f : -10.0f * kPi / 180.0f; }
-float dialSpan(const E& e) { return (e.style & E::DialMask) == E::Dial300 ? 300.0f * kPi / 180.0f : 288.0f * kPi / 180.0f; }
+float dialStart(const E& e) { return (e.style & E::DialMask) == E::Dial300 ? -150.0f * kPi / 180.0f : 0.0f; }
+float dialSpan(const E& e) { return (e.style & E::DialMask) == E::Dial300 ? 300.0f * kPi / 180.0f : 270.0f * kPi / 180.0f; }
 
 struct KeyShape {
     float H, rad, bev, dish;
@@ -116,6 +116,11 @@ KeyShape keyShape(const E& e) {
     case E::LightSquare: return {2.8f, 0.6f, 0.6f, 0, 0xdcdcd8, mCream};
     case E::ColourSquare: return {2.8f, 0.6f, 0.55f, 0, e.colour ? e.colour : 0xdcdcd8, mColour};
     case E::DarkRound: return {2.4f, 0.9f * hh, 0.75f * hh, 0, 0x1e1c1c, mGloss};
+    case E::AmsFunction: return {2.8f, 0.5f, 0.9f, 0, 0x232323, mBlack};   // bev: the chamfer's width
+    case E::KeyboardCap: return {5.5f, 1.0f, 0, 0.5f, 0xd0d0cc, mCream};   // dish: the top's, across it (lower than
+        // the real cap, so its shadow leaves the legend under it legible)
+    case E::SquareDisc: return {2.4f, 0.8f, 0.6f, 1.2f, e.colour2 ? e.colour2 & 0xffffff : 0x5c5e64, mColour};   // dish: the
+        // disc's height over the square
     default: return {2.2f, 0.6f, 0.55f, 0, 0x222222, mBlack};
     }
 }
@@ -146,10 +151,21 @@ Bat bat(const E& e) {
     return b;
 }
 
+// the height of the raised plates (Frame style 3) under a point: what a key there stands on
+float plateUnder(const kit::PanelLayout& L, float x, float y) {
+    float h = 0;
+    for (const E& f : L.elements)
+        if (f.kind == E::Frame && f.style == 3) {
+            const float hw = f.w / 2, hh = f.h / 2, rad = f.size > 0 ? f.size : 0.5f;
+            h += PanelBaker::kRaisedMm * ss(0, 0.9f, -sdRR(x, y, f.x + hw, f.y + hh, hw, hh, rad));
+        }
+    return h;
+}
+
 // the highest a moving part rises in any state (mm): how far the shadow march must look
 float partTop(const E& e) {
     switch (e.kind) {
-    case E::Key: return e.style == E::Printed ? 0.0f : keyShape(e).H + 0.65f;
+    case E::Key: return e.style == E::Printed ? 0.0f : keyShape(e).H + (e.style == E::SquareDisc ? keyShape(e).dish : 0.0f) + 0.65f;
     case E::Pot: return std::clamp(0.84f * (std::min(e.w, e.h) / 2 - 0.2f), 3.0f, 8.5f);
     case E::Encoder: return std::clamp(0.8f * std::min(e.w, e.h) / 2.2f, 3.0f, 8.0f);
     case E::Switch: {
@@ -286,7 +302,10 @@ void PanelBaker::bake(const PanelLayout& L, int w, int h, const uint32_t* print,
     hS_ = h_, alS_ = al_, mtS_ = mt_;
     maxH_ = 0;   // the highest anything gets in any state, so a part's state never changes how far the march looks
     for (float v : hS_) maxH_ = std::max(maxH_, v);
-    for (auto& p : parts_) maxH_ = std::max(maxH_, partTop(L.elements[size_t(p.el)]));
+    for (auto& p : parts_) {
+        const E& e = L.elements[size_t(p.el)];
+        maxH_ = std::max(maxH_, partTop(e) + plateUnder(L, e.x + e.w / 2, e.y + e.h / 2));
+    }
     maxH_ += 0.3f;
     for (auto& p : parts_) {
         p.shown = want_[size_t(p.el)];
@@ -381,13 +400,18 @@ void PanelBaker::drawStatic(const E& e, int index) {
                 if (h_[i] < -0.5f) return;   // past the face's rounded corners
                 h_[i] += kSunkMm * ss(0, 0.7f, sdRR(x, y, cx, cy, hw, hh, rad));
             });
+        } else if (e.style == 3) {   // a block standing proud of the face, its edge rounded; the print colours it
+            const float rad = e.size > 0 ? e.size : 0.5f;
+            box(e.x, e.y, e.x + e.w, e.y + e.h, [&](float x, float y, size_t i, int, int) {
+                h_[i] += kRaisedMm * ss(0, 0.9f, -sdRR(x, y, cx, cy, hw, hh, rad));
+            });
         }
         break;
     case E::Window:
     case E::Pixels: {   // a cutout with the glass set back in it; the cutout's lower wall catches the light
         const bool lcd = e.kind == E::Pixels;
         const uint32_t tint = lcd ? (e.style ? uint32_t(e.style) : 0xff9ccc3c) : (e.colour ? e.colour : 0xff2a0a0a);
-        const float rad = !lcd && e.style == 1 ? hh : 0.15f, bw = 0.6f, depth = 0.6f;
+        const float rad = !lcd && (e.style & E::WindowRound) ? hh : 0.15f, bw = 0.6f, depth = 0.6f;
         const Al glass = lin(tint);
         const Al t = lin(tint & 0xffffff);
         const Al wall = lcd ? lin(0x111111) : Al{t.r * 0.18f, t.g * 0.18f, t.b * 0.18f};   // JUCE's darker(0.8) in light
@@ -396,7 +420,15 @@ void PanelBaker::drawStatic(const E& e, int index) {
             if (co <= 0) return;
             put(i, -depth * ss(0, bw, -dout), wall, mBlack, co);
             const float ci = cov(sdRR(x, y, cx, cy, hw, hh, rad));
-            if (ci > 0) put(i, -depth, glass, mGlass, ci);
+            if (ci <= 0) return;
+            Al g = glass;
+            if (!lcd && (e.style & E::WindowGlassPrint) && caps_[i] >> 24) {   // print laid on the glass: with the legends
+                const uint32_t p = caps_[i];
+                const float al = float(p >> 24) / 255.0f;
+                auto un = [&](int sh) { return lut().s2l[std::min(255, int(std::lround(float(p >> sh & 255) / al)))]; };
+                g = mix(g, {un(16), un(8), un(0)}, al);
+            }
+            put(i, -depth, g, mGlass, ci);
         });
         break;
     }
@@ -407,9 +439,10 @@ void PanelBaker::drawStatic(const E& e, int index) {
         if (e.style != E::Printed) {   // the hole the cap moves in
             const KeyShape k = keyShape(e);
             const float chw = hw - 0.25f, chh = hh - 0.25f, rad = std::min(k.rad, std::min(chw, chh)) + 0.35f;
+            const float base = plateUnder(*L_, cx, cy);
             box(e.x - 0.2f, e.y - 0.2f, e.x + e.w + 0.2f, e.y + e.h + 0.2f, [&](float x, float y, size_t i, int, int) {
                 const float d = sdRR(x, y, cx, cy, chw + 0.35f, chh + 0.35f, rad), c = cov(d);
-                if (c > 0) put(i, -1.4f * ss(0, 0.12f, -d), hole, mHole, c);
+                if (c > 0) put(i, base - 1.4f * ss(0, 0.12f, -d), hole, mHole, c);
             });
         }
         break;
@@ -453,7 +486,7 @@ void PanelBaker::drawStatic(const E& e, int index) {
 
 // an LED's lens: round (a dome in a dark bezel) or a bar; drawn unlit, as the front end draws it lit
 void PanelBaker::drawLens(const E& l, float oy, float base, bool onKey) {
-    if (l.style == E::LedHidden) return;   // a lamp behind the panel: nothing shows until it lights
+    if (l.style == E::LedHidden || l.style == E::LedHiddenBar) return;   // a lamp behind the panel: nothing shows until it lights
     const uint32_t col = l.colour ? l.colour : 0xffff2a1a;
     const Al lens = l.style == E::LedClear ? lin(0x5e5e5a) : mix(lin(col), lin(0x0e0c0c), 0.85f);
     const Al bez = lin(onKey ? 0x1a0000 : 0x090909);
@@ -503,16 +536,50 @@ void PanelBaker::drawKey(const E& e, int index, bool down) {
     const float Ht = down ? std::max(0.5f, k.H - 1.2f) : k.H, oy = down ? kPressMm : 0.0f;
     const float hw = e.w / 2 - 0.25f, hh = e.h / 2 - 0.25f, cy = e.y + e.h / 2 + oy;
     const float rad = std::min(k.rad, std::min(hw, hh)), bev = std::min(k.bev, 0.45f * std::min(hw, hh));
+    const float base = plateUnder(*L_, cx, e.y + e.h / 2);   // a raised plate it stands on
     const int dyPx = int(std::lround(oy * s_));
     const Al cap = lin(k.col);
-    box(cx - hw, cy - hh, cx + hw, cy + hh, [&](float x, float y, size_t i, int X, int Y) {
-        const float dc = sdRR(x, y, cx, cy, hw, hh, rad), cc = cov(dc);
-        if (cc <= 0) return;
+    // the cap's height over its base at (x, y), dc being the outline's distance there
+    auto face = [&](float x, float y, float dc) {
+        if (e.style == E::AmsFunction) {   // vertical walls, a 0.9 mm chamfer; the top's upper part slopes 1.1 mm back
+            const float v = (y - (cy - hh)) / (2 * hh), crease = 0.42f, cH = 0.9f;
+            const float t = Ht - 1.1f * std::max(0.0f, (crease - v) / crease);
+            return std::min(t, Ht - cH + cH * clamp01(-dc / bev));
+        }
+        if (e.style == E::KeyboardCap) {   // tapered: the top face inset 3 mm at the sides, 3.6 at the back, 2.1 at the front
+            const float inL = 3.0f, inT = 3.6f, inB = 2.1f;
+            auto smin = [](float a, float b, float kk) {
+                const float h = clamp01(0.5f + 0.5f * (b - a) / kk);
+                return b + (a - b) * h - kk * h * (1 - h);
+            };
+            const float tx = std::min(x - (cx - hw), cx + hw - x) / inL;
+            const float ty = std::min((y - (cy - hh)) / inT, (cy + hh - y) / inB);
+            const float t = clamp01(smin(tx, ty, 0.3f));
+            const float tcx = cx, thw = hw - inL;   // the top face's centre and half width, for its dish
+            const float u = (x - tcx) / thw;
+            const float dish = t >= 1 ? k.dish * std::max(0.0f, 1 - u * u) : 0.0f;
+            return 0.3f + (Ht - 0.3f) * std::sqrt(t) - dish;   // the skirt bows out a little toward the top
+        }
         float top = Ht * ss(0, bev, -dc);
+        if (e.style == E::SquareDisc) {   // the raised disc (the QRS close-ups): a flat top, its edge a quarter round
+            // down to a short wall at the foot
+            const float m = std::min(hw, hh) + 0.25f, rb = 0.77f * m, rt = 0.66f * m, rf = rb - rt, r = hyp(x - cx, y - cy);
+            if (r < rb) {
+                const float u = std::max(0.0f, r - rt);
+                top += std::max(0.0f, k.dish - rf) * clamp01((rb - r) / 0.12f) + std::sqrt(std::max(0.0f, rf * rf - u * u));
+            }
+            return top;
+        }
         if (k.dish > 0) {   // the keypad's caps are dished
             const float u = (x - cx) / hw, v = (y - cy) / hh;
             top -= k.dish * std::max(0.0f, 1 - u * u - v * v) * ss(0, bev, -dc);
         }
+        return top;
+    };
+    box(cx - hw, cy - hh, cx + hw, cy + hh, [&](float x, float y, size_t i, int X, int Y) {
+        const float dc = sdRR(x, y, cx, cy, hw, hh, rad), cc = cov(dc);
+        if (cc <= 0) return;
+        const float top = base + face(x, y, dc);
         Al a = cap;
         if (const int ys = Y - dyPx; ys >= 0 && ys < H_) {   // the legend rides on the cap
             const uint32_t p = caps_[size_t(ys) * size_t(W_) + size_t(X)];
@@ -525,13 +592,44 @@ void PanelBaker::drawKey(const E& e, int index, bool down) {
         put(i, top, a, k.m, cc);
     });
     for (size_t j = 0; j < keyOf_.size(); j++)
-        if (keyOf_[j] == index) drawLens(L_->elements[j], oy, Ht, true);
+        if (keyOf_[j] == index) {   // its LEDs sit on the face where they are
+            const E& l = L_->elements[j];
+            const float lx = l.x + l.w / 2, ly = l.y + l.h / 2 + oy;
+            drawLens(l, oy, base + face(lx, ly, sdRR(lx, ly, cx, cy, hw, hh, rad)), true);
+        }
 }
 
 void PanelBaker::drawPot(const E& e, float p) {
     const float cx = e.x + e.w / 2, cy = e.y + e.h / 2, R = std::min(e.w, e.h) / 2 - 0.2f;
     const float a = dialStart(e) + clamp01(p) * dialSpan(e), ps = std::sin(a), pc = -std::cos(a);
     const float H = std::clamp(0.84f * R, 3.0f, 8.5f);
+    if (e.style & E::PotSkirted) {   // the AMS knob, in the DMX 15-80S photos' proportions: a 19.1 mm skirt, the index
+        // line engraved from its edge 1.9 mm in, a 14.5 mm knurled body, a 0.9 mm chamfer round a spun top
+        const float Rs = std::min(e.w, e.h) / 2 - 0.05f, Rb = 0.76f * Rs, ch = 0.065f * Rs;
+        const float lip = 0.35f, skirtTop = std::min(2.2f, 0.3f * H), knurl = std::max(0.08f, 0.012f * Rs);
+        const float lineIn = 0.8f * Rs, lineOut = Rs - 0.1f, lineW = 0.16f;   // half its width (a touch over the photo's, to show on screen)
+        // the skirt and chamfer are satin-turned and read light from any side (a mirror metal's would go dark facing away)
+        const Al skirt = lin(0xc4c4c0), top = lin(0xd6d6d2), chamfer = lin(0xe2e2de), engraved = lin(0x141416);
+        box(cx - Rs, cy - Rs, cx + Rs, cy + Rs, [&](float x, float y, size_t i, int, int) {
+            const float dx = x - cx, dy = y - cy, r = hyp(dx, dy), c = cov(r - Rs);
+            if (c <= 0) return;
+            rd_[2 * i] = int8_t(std::lround(127 * dx / std::max(r, 1e-4f))), rd_[2 * i + 1] = int8_t(std::lround(127 * dy / std::max(r, 1e-4f)));
+            const float Rk = Rb - knurl * (0.5f + 0.5f * std::cos(96.0f * (std::atan2(dx, -dy) - a)));   // the knurl turns with it
+            const float cb = cov(r - Rk);   // the body's share of the pixel
+            // the skirt: a shallow turned cone from a small lip, the index line engraved in it
+            float hs = lip + (skirtTop - lip) * clamp01((Rs - r) / (Rs - Rb));
+            Al cs = skirt;
+            uint8_t ms = mSatin;
+            const float along = dx * ps + dy * pc, across = std::abs(dx * pc - dy * ps);
+            const float cl = clamp01(0.5f - (across - lineW) * s_) * ss(lineIn - 0.05f, lineIn + 0.05f, along) * (1 - ss(lineOut - 0.05f, lineOut + 0.05f, along));
+            if (cl > 0) cs = mix(cs, engraved, cl), hs -= 0.12f * cl, ms = cl > 0.5f ? mBlack : ms;
+            // the body's top: the chamfer, then the spun face
+            const float t = clamp01((r - (Rb - ch)) / ch), ht = H - ch * t;
+            const uint8_t mt = t > 0.5f ? mSatin : mSpun;
+            put(i, hs + (ht - hs) * cb, mix(cs, mix(top, chamfer, t), cb), cb > 0.5f ? mt : ms, c);
+        });
+        return;
+    }
     const bool spun = (e.style & E::PotSpun) != 0, coloured = !spun && e.colour != 0;
     const Al black = lin(0x161616), silver = lin(0xc8c8c4), alu = lin(0xd6d6d2), groove = lin(0x141416);
     const Al capCol = coloured ? lin(e.colour) : alu;
@@ -590,6 +688,27 @@ void PanelBaker::drawEncoder(const E& e, float turns) {
             const float rd = hyp(x - dcx, y - dcy);
             if (rd < dr) h -= 0.08f * R * (1 - (rd / dr) * (rd / dr));
             put(i, h, col, mGloss, c);
+        });
+        return;
+    }
+    if (e.style & E::EncoderKnurled) {   // turned aluminium: a flat polished top, its edge chamfered, in a knurled band
+        // that falls away to the rim (the QRS photos: a top 0.81 of the width, 23.5 mm on its 29 mm knob)
+        const float topR = 0.81f * R, ch = std::max(0.25f, 0.04f * R), knurl = std::max(0.1f, 0.018f * R);
+        const Al band = lin(0xb4b4b0), top = lin(0xd8d8d4), chamfer = lin(0xe6e6e2);
+        box(cx - R, cy - R, cx + R, cy + R, [&](float x, float y, size_t i, int, int) {
+            const float dx = x - cx, dy = y - cy, r = hyp(dx, dy);
+            const float ph = std::cos(110.0f * (std::atan2(dx, -dy) - a));   // the knurl turns with it
+            const float Rk = R - knurl * (0.5f + 0.5f * ph), c = cov(r - Rk);
+            if (c <= 0) return;
+            if (r < topR) {
+                const float t = ss(topR - ch, topR, r);
+                rd_[2 * i] = int8_t(std::lround(127 * dx / std::max(r, 1e-4f))), rd_[2 * i + 1] = int8_t(std::lround(127 * dy / std::max(r, 1e-4f)));
+                put(i, H - ch * t, mix(top, chamfer, t), t > 0.5f ? mSatin : mSpun, c);
+                return;
+            }
+            const float u = clamp01((r - topR) / (Rk - topR));   // across the band, from the top's edge to the rim
+            const float h = H - ch - 0.35f * H * u - 0.08f * H * (0.5f - 0.5f * ph) - 0.4f * H * ss(0.85f, 1.0f, u);
+            put(i, h, band, mSatin, c);
         });
         return;
     }

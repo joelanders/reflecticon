@@ -17,6 +17,24 @@ constexpr int kPagesH = 30, kPageW = 120;   // the page buttons (Info::pages)
 // leaves the rest for the Dock's edge. Three columns of kBoxW3 fit its 1512 width.
 constexpr int kMaxEditorH = 900, kBoxW3 = 482;
 
+// The arrow keys: beside a list of at least kStepItems (shorter lists are quick to open), kStepW
+// wide each
+constexpr int kStepItems = 20, kStepW = 22;
+// The mouse wheel over a list (StepCombo): what JUCE reports for one notch, where its size is fixed
+// (Windows: WHEEL_DELTA; Linux: a wheel button press); macOS scales a notch from a tenth of a
+// line to several by the wheel's speed, so there each notch is one item. A trackpad: an item
+// every 48 points of scroll (JUCE reports 0.5/256 a point).
+#if JUCE_WINDOWS
+constexpr float kWheelNotch = 0.5f * 120.0f / 256.0f;
+#else
+constexpr float kWheelNotch = 50.0f / 256.0f;
+#endif
+constexpr float kTrackpadItem = 48.0f * 0.5f / 256.0f;
+// A list's menu: in its columns (StepCombo::arrange), rows no shorter than kDenseRow, so a bank of 50 and
+// its heading fit a 14-inch MacBook Pro's screen above the Dock; a list without columns too long for the
+// screen in up to kMaxColumns even ones of JUCE's (ListLook)
+constexpr int kDenseRow = 16, kMaxColumns = 7;
+
 // Dims a control a program does not use, by its colours. Not Component::setAlpha: that paints the
 // component through a transparency layer of its own, and the SP2016's 80 unused rows made one full
 // repaint of the window take seconds.
@@ -39,9 +57,200 @@ void dimControl(juce::Component& c, bool dim) {
 }
 }  // namespace
 
+void StepCombo::step(int n) {
+    const int count = getNumItems();
+    if (count == 0 || n == 0) return;
+    const int dir = n > 0 ? 1 : -1;
+    int at = getSelectedItemIndex();
+    if (at < 0) at = dir > 0 ? -1 : count;
+    for (int left = std::abs(n); left > 0; left--) {
+        int k = at + dir;
+        while (k >= 0 && k < count && !isItemEnabled(getItemId(k))) k += dir;
+        if (k < 0 || k >= count) break;   // the end: no further, and no wrapping round
+        at = k;
+    }
+    if (at >= 0 && at < count && at != getSelectedItemIndex()) setSelectedItemIndex(at, juce::sendNotificationSync);
+}
+
+void StepCombo::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w) {
+    if (isPopupActive() || !isEnabled() || e.eventComponent != this || w.deltaY == 0.0f) {
+        juce::ComboBox::mouseWheelMove(e, w);   // its own wheel is off: this hands the event on
+        return;
+    }
+    if (w.isInertial) return;   // a trackpad coasting on
+    const auto now = juce::Time::getMillisecondCounter();
+    if (now - wheelAt_ > 400 || (wheel_ != 0.0f && (wheel_ > 0.0f) != (w.deltaY > 0.0f))) wheel_ = 0.0f;   // a new turn, or back
+    wheelAt_ = now;
+    int n = 0;   // items on; turning the wheel down (deltaY < 0) goes down the list, as JUCE's own does
+#if JUCE_MAC
+    if (!w.isSmooth) n = w.deltaY < 0.0f ? 1 : -1;
+    else
+#endif
+    {
+        wheel_ += w.deltaY;
+        const float item = w.isSmooth ? kTrackpadItem : kWheelNotch;
+        while (wheel_ >= item * 0.999f) wheel_ -= item, n--;
+        while (wheel_ <= -item * 0.999f) wheel_ += item, n++;
+    }
+    if (n != 0) onStep ? onStep(n) : step(n);
+}
+
+void StepCombo::fill(const std::vector<std::string>& names, const Columns& columns, int tail) {
+    clear(juce::dontSendNotification);
+    groups_.clear();
+    widths_.clear();
+    tail_ = tail, row_ = 0;
+    const bool cols = columns.size() == names.size() && !names.empty();
+    for (size_t k = 0; k < names.size(); k++) {
+        if (cols && (k == 0 || columns[k] != columns[k - 1])) {   // a group starts, under its heading
+            groups_.push_back({getNumItems(), 0, juce::String::fromUTF8(columns[k].c_str())});
+            if (groups_.back().heading.isNotEmpty()) getRootMenu()->addSectionHeader(groups_.back().heading);
+        }
+        if (names[k].empty()) continue;   // as ComboBox::addItem leaves it out
+        addItem(juce::String::fromUTF8(names[k].c_str()), int(k) + 1);
+        if (cols) groups_.back().count++;
+    }
+}
+
+void StepCombo::arrange(int free_w, int free_h) {
+    row_ = 0;
+    const int count = getNumItems();
+    // groups left from an earlier fill (clear() keeps them) no longer describe the items: drop them
+    if (count == 0 || (!groups_.empty() && groups_.back().first + groups_.back().count > count)) groups_.clear(), widths_.clear();
+    int normal = getHeight() - 2;   // as the look sizes a row: the box's text label (LookAndFeel_V4::positionComboBoxText)
+    for (auto* c : getChildren())
+        if (auto* l = dynamic_cast<juce::Label*>(c)) normal = l->getHeight();
+    const int room_h = free_h - 24 - 2 * 2, room_w = free_w - 24;   // JUCE's margin; the menu's border, 2 pt a side
+    const int dense = std::min(kDenseRow, normal);
+    std::vector<Group> even;   // a list without columns too tall for the screen: even ones, no headings
+    if (groups_.empty()) {
+        if (count == 0 || (count + tail_) * normal <= room_h) {   // one column, as JUCE lays it out
+            for (juce::PopupMenu::MenuItemIterator it(*getRootMenu()); it.next();) it.getItem().shouldBreakAfter = false;
+            return;
+        }
+        const int cols = ((count + tail_) * normal + room_h - 1) / room_h, per = (count + cols - 1) / cols;
+        for (int k = 0; k < count; k += per) even.push_back({k, std::min(per, count - k), {}});
+    }
+    auto& gs = even.empty() ? groups_ : even;
+    auto font = getLookAndFeel().getPopupMenuFont();
+    const float full = font.getHeight();
+    if (int(widths_.size()) != count) {   // measured once: widths scale with the font's height
+        widths_.clear();
+        for (int k = 0; k < count; k++) widths_.push_back(juce::GlyphArrangement::getStringWidth(font, getItemText(k)));
+    }
+    for (auto& g : gs)
+        if (g.text < 0) {
+            g.text = 0;
+            for (int k = g.first; k < g.first + g.count; k++) g.text = std::max(g.text, widths_[size_t(k)]);
+            g.head = juce::GlyphArrangement::getStringWidth(font.boldened(), g.heading);
+        }
+    auto rows = [&](const Group& g) { return g.count + (g.heading.isNotEmpty() ? 1 : 0); };
+    // the menu's width with rows h tall, its columns starting at the groups `starts` marks
+    auto width = [&](int h, const std::vector<bool>& starts) {
+        const float scale = std::min(full, float(h) / 1.3f) / full;   // the font the look shrinks to fit the row
+        float total = 0, col = 0;
+        for (size_t g = 0; g < gs.size(); g++) {
+            if (starts[g]) total += col, col = 0;
+            const float item = gs[g].text * scale + float(2 * h), head = (gs[g].head * scale + float(2 * h)) * 1.125f;
+            col = std::max({col, item + 4.0f, gs[g].heading.isNotEmpty() ? head + 4.0f : 0.0f});
+        }
+        return std::max(float(getWidth()), total + col);   // no narrower than the box
+    };
+    std::vector<bool> starts(gs.size(), true), best;
+    int tallest = 0;
+    for (size_t g = 0; g < gs.size(); g++) tallest = std::max(tallest, rows(gs[g]) + (g + 1 == gs.size() ? tail_ : 0));
+    // a group to a column, at the tallest rows that fit the screen's height and width
+    for (int h = normal; h >= dense && best.empty(); h--)
+        if (tallest * h <= room_h && width(h, starts) <= float(room_w)) best = starts, row_ = h;
+    // else groups stacked: as many to a column as its height takes, at the tallest rows that fit the width
+    for (int h = normal; h >= dense && best.empty(); h--) {
+        const int cap = room_h / h;
+        int used = 0;
+        for (size_t g = 0; g < gs.size(); g++) {
+            const int r = rows(gs[g]) + (g + 1 == gs.size() ? tail_ : 0);
+            starts[g] = g == 0 || used + r > cap;
+            used = starts[g] ? r : used + r;
+        }
+        if (width(h, starts) <= float(room_w) || h == dense) best = starts, row_ = h;
+    }
+    // the breaks: after each column's last item
+    std::vector<bool> breakAfter(size_t(getNumItems()), false);
+    for (size_t g = 1; g < gs.size(); g++)
+        if (best[g] && gs[g].first > 0) breakAfter[size_t(gs[g].first - 1)] = true;
+    int k = 0;
+    for (juce::PopupMenu::MenuItemIterator it(*getRootMenu()); it.next();) {
+        auto& item = it.getItem();
+        item.shouldBreakAfter = false;
+        if (item.itemID != 0 && !item.isSectionHeader && !item.isSeparator && k < int(breakAfter.size())) item.shouldBreakAfter = breakAfter[size_t(k++)];
+    }
+}
+
+void StepCombo::showPopup() {
+    if (const auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds())) {
+        // the screen's free area in the menu's own points, as JUCE lays it out (scaled with the window)
+        const float scale = juce::Component::getApproximateScaleFactorForComponent(this);
+        arrange(juce::roundToInt(float(d->userArea.getWidth()) / scale), juce::roundToInt(float(d->userArea.getHeight()) / scale));
+    }
+    juce::ComboBox::showPopup();
+}
+
+juce::PopupMenu::Options ListLook::getOptionsForComboBoxPopupMenu(juce::ComboBox& box, juce::Label& label) {
+    auto o = LookAndFeel_V4::getOptionsForComboBoxPopupMenu(box, label).withMaximumNumColumns(kMaxColumns);
+    // laid out in columns: the menu placed whole on the screen, not slid to line its ticked item up with the box
+    // (as JUCE does for one column, scrolling the rest)
+    if (auto* list = dynamic_cast<StepCombo*>(&box); list && list->menuRow() > 0)
+        o = o.withStandardItemHeight(list->menuRow()).withItemThatMustBeVisible(0);
+    return o;
+}
+
+void ListLook::getIdealPopupMenuSectionHeaderSizeWithOptions(const juce::String& text, int standardMenuItemHeight, int& idealWidth,
+                                                             int& idealHeight, const juce::PopupMenu::Options& options) {
+    // JUCE passes -1 here, so the heading sized at the full font; one row tall, as arrange() counts it
+    (void)standardMenuItemHeight;
+    getIdealPopupMenuItemSizeWithOptions(text, false, options.getStandardItemHeight(), idealWidth, idealHeight, options);
+    idealWidth += idealWidth / 8;   // bold
+}
+
+void ListLook::drawPopupMenuSectionHeaderWithOptions(juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& name,
+                                                     const juce::PopupMenu::Options&) {
+    // the font and left edge LookAndFeel_V4 gives an item's text in a row this tall, bold
+    const float h = float(area.getHeight() - 2) / 1.3f;
+    auto font = getPopupMenuFont();
+    if (font.getHeight() > h) font.setHeight(h);
+    g.setFont(font.boldened());
+    g.setColour(findColour(juce::PopupMenu::headerTextColourId));
+    const int left = 1 + std::min(5, area.getWidth() / 20) + juce::roundToInt(h);
+    g.drawFittedText(name, area.withTrimmedLeft(left).withTrimmedRight(4), juce::Justification::centredLeft, 1);
+}
+
+StepButton::StepButton(juce::ComboBox& list, int d) : juce::Button(d < 0 ? "previous" : "next"), dir(d), list_(list) {
+    setWantsKeyboardFocus(false);
+}
+
+void StepButton::paintButton(juce::Graphics& g, bool over, bool down) {
+    // the list's box and arrow, as LookAndFeel_V4 draws a ComboBox (3 pt corners, a 2 pt chevron)
+    const auto r = getLocalBounds().toFloat();
+    auto bg = list_.findColour(juce::ComboBox::backgroundColourId);
+    if (isEnabled() && (over || down)) bg = bg.brighter(down ? 0.35f : 0.18f);
+    g.setColour(bg);
+    g.fillRoundedRectangle(r, 3.0f);
+    g.setColour(list_.findColour(juce::ComboBox::outlineColourId));
+    g.drawRoundedRectangle(r.reduced(0.5f), 3.0f, 1.0f);
+    const float cx = r.getCentreX(), cy = r.getCentreY(), dx = 2.5f * float(dir), dy = 3.5f;
+    juce::Path p;
+    p.startNewSubPath(cx - dx, cy - dy);
+    p.lineTo(cx + dx, cy);
+    p.lineTo(cx - dx, cy + dy);
+    auto arrow = list_.findColour(juce::ComboBox::arrowColourId);
+    g.setColour(isEnabled() ? arrow : arrow.withMultipliedAlpha(0.3f));
+    g.strokePath(p, juce::PathStrokeType(2.0f));
+}
+
 Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
     const auto& info = proc_.info();
-    auto& lf = getLookAndFeel();
+    setLookAndFeel(&look_);
+    auto& lf = look_;
+    lf.setColour(juce::PopupMenu::headerTextColourId, kAccent);
     lf.setColour(juce::Slider::thumbColourId, kAccent);
     lf.setColour(juce::Slider::trackColourId, kAccent.withAlpha(0.6f));
     lf.setColour(juce::Slider::backgroundColourId, juce::Colour(0xff34373c));
@@ -76,9 +285,10 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
         addAndMakeVisible(r->name);
         addAndMakeVisible(r->readout);
         if (prm.kind == Param::Choice) {
-            r->combo = std::make_unique<juce::ComboBox>();
-            for (size_t i = 0; i < prm.choices.size(); i++) r->combo->addItem(prm.choices[i], int(i) + 1);
+            r->combo = std::make_unique<StepCombo>();
+            r->combo->fill(prm.choices, prm.choice_columns);
             r->ca = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(proc_.params, prm.id, *r->combo);
+            r->steps = r->combo->getNumItems() >= kStepItems;
         } else if (prm.kind == Param::Bool && prm.momentary) {
             r->push = std::make_unique<juce::TextButton>(prm.button.empty() ? prm.name : prm.button);
             r->momentary = std::make_unique<Momentary>();
@@ -92,7 +302,7 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
             r->sa = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(proc_.params, prm.id, *r->slider);
             if (prm.no_default) r->slider->setDoubleClickReturnValue(false, 0.0);   // after the attachment, which sets it
             r->fullRange = r->slider->getNormalisableRange();
-            r->named = std::make_unique<juce::ComboBox>();
+            r->named = std::make_unique<StepCombo>();
             r->named->setTooltip(prm.help);
             r->named->onChange = [this, row = r.get(), id = prm.id, lo = prm.min] {
                 auto* p = dynamic_cast<juce::RangedAudioParameter*>(proc_.params.getParameter(id));
@@ -109,8 +319,18 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
             addChildComponent(*r->named);
         }
         addAndMakeVisible(r->control());
+        if (StepCombo* list = r->combo ? r->combo.get() : r->named.get()) {   // its arrow keys, shown while it is long
+            r->prev = std::make_unique<StepButton>(*list, -1);
+            r->next = std::make_unique<StepButton>(*list, 1);
+            for (auto* b : {r->prev.get(), r->next.get()}) {
+                b->onClick = [list, d = b->dir] { list->step(d); };
+                b->setTooltip(b->dir < 0 ? "The item above in the list (the mouse wheel over the list steps too)"
+                                         : "The item below in the list (the mouse wheel over the list steps too)");
+                addChildComponent(*b);
+            }
+        }
         if (prm.tempo_sync) {
-            r->sync = std::make_unique<juce::ComboBox>();
+            r->sync = std::make_unique<StepCombo>();
             r->sync->addItemList(Processor::syncChoices(), 1);
             r->syncA = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(proc_.params, Processor::syncId(prm), *r->sync);
             r->sync->setTooltip(prm.unit == "Hz"
@@ -179,6 +399,8 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
 
     presets_.setTextWhenNothingSelected("Presets");
     presets_.setTextWhenNoChoicesAvailable("(load the ROMs first)");
+    // The menu applies a preset and keeps no selection (the same one can be chosen again); its box
+    // shows the name of the preset the parameters hold, which its arrows and wheel step from.
     presets_.onChange = [this] {
         const int id = presets_.getSelectedId();
         presets_.setSelectedId(0, juce::dontSendNotification);
@@ -186,9 +408,17 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
             chooseRoms();
             return;
         }
-        if (id >= 1 && id <= int(presetList_.size())) proc_.applyPreset(presetList_[size_t(id - 1)]);
+        if (id >= 1 && id <= int(presetList_.size())) applyPresetAt(id - 1);
     };
+    presets_.onStep = [this](int n) { stepPreset(n); };
     addAndMakeVisible(presets_);
+    for (auto* b : {&presetPrev_, &presetNext_}) {
+        b->onClick = [this, d = b->dir] { stepPreset(d); };
+        b->setTooltip(b->dir < 0 ? "The preset before (the mouse wheel over the menu steps too)"
+                                 : "The next preset (the mouse wheel over the menu steps too)");
+        addChildComponent(*b);
+    }
+    for (auto& prm : info.params) paramPtrs_.push_back(dynamic_cast<juce::RangedAudioParameter*>(proc_.params.getParameter(prm.id)));
     romsButton_.onClick = [this] { chooseRoms(); };
     addAndMakeVisible(romsButton_);
     status_.setColour(juce::Label::textColourId, kDim);
@@ -244,6 +474,11 @@ void Editor::showRows() {
         r->control()->setVisible(show && !r->meter);
         if (r->named) (r->useNamed ? (juce::Component*)r->slider.get() : r->named.get())->setVisible(false);
         if (r->sync) r->sync->setVisible(show && !proc_.hardwareMode());
+        if (r->prev) {
+            const bool steps = show && !r->meter && r->steps && r->list() && !proc_.hardwareMode();
+            r->prev->setVisible(steps);
+            r->next->setVisible(steps);
+        }
     }
     const bool hideEmpty = proc_.info().hide_unused;
     for (size_t k = 0; k < pageButtons_.size(); k++)
@@ -485,7 +720,10 @@ int Editor::easyHeight() const {
     return h;
 }
 
-Editor::~Editor() { stopTimer(); }
+Editor::~Editor() {
+    stopTimer();
+    setLookAndFeel(nullptr);
+}
 
 void Editor::paint(juce::Graphics& g) {
     g.fillAll(kBg);
@@ -544,7 +782,7 @@ void Editor::layoutNative() {
         // the slider takes what is left.
         auto* m = mixRow();
         const bool narrow = m && bar.getWidth() < 48 + 280 + 10 + 96 + 12 + 320;
-        presets_.setBounds(bar.removeFromRight(!narrow ? 320 : romsShown_ ? 0 : 120));
+        placePresets(bar.removeFromRight(!narrow ? 320 : romsShown_ ? 0 : 120));
         if (m) {
             const int readW = narrow ? 80 : 96;
             m->name.setBounds(bar.removeFromLeft(48));
@@ -573,6 +811,17 @@ void Editor::layoutNative() {
         auto c = row.reduced(6, 3);
         if (r.toggle) c = c.withWidth(40);
         if (r.push) c = c.withWidth(140);
+        if (r.prev && r.prev->isVisible()) {   // a long list (showRows): its arrow keys just right of it
+            juce::Rectangle<int> a;
+            if (r.arrowsRight) a = {c.getRight() + 4, c.getY(), 2 * kStepW + 2, c.getHeight()};   // over the blank readout
+            else {
+                a = c.removeFromRight(2 * kStepW + 2);
+                c.removeFromRight(4);
+            }
+            r.prev->setBounds(a.removeFromLeft(kStepW));
+            a.removeFromLeft(2);
+            r.next->setBounds(a);
+        }
         r.control()->setBounds(c);
     };
     boxes_.clear();
@@ -646,9 +895,25 @@ void Editor::layoutNative() {
         romsButton_.setBounds(bar.removeFromRight(140));
         bar.removeFromRight(8);
     }
-    presets_.setBounds(bar);
+    placePresets(bar);
     b.removeFromTop(8);
     status_.setBounds(b.removeFromTop(20));
+}
+
+// The arrows at the menu's right end, while it is wide enough to keep a name readable beside them
+// (under the DRE-2000's narrow panel it is not: the menu keeps its whole width).
+void Editor::placePresets(juce::Rectangle<int> r) {
+    presetArrowsFit_ = r.getWidth() >= 200;
+    if (presetArrowsFit_) {
+        presetNext_.setBounds(r.removeFromRight(kStepW));
+        r.removeFromRight(2);
+        presetPrev_.setBounds(r.removeFromRight(kStepW));
+        r.removeFromRight(4);
+    }
+    presets_.setBounds(r);
+    const bool show = presetArrowsFit_ && !presetList_.empty();
+    presetPrev_.setVisible(show);
+    presetNext_.setVisible(show);
 }
 
 void Editor::timerCallback() {
@@ -698,11 +963,11 @@ void Editor::timerCallback() {
             const bool want = ch && !ch->names.empty();
             static const std::vector<float> kNone;   // values that do not match the names are not used
             const auto& vals = want && ch->values.size() == ch->names.size() ? ch->values : kNone;
-            if (want && (row.namesShown != ch->names || row.valuesShown != vals)) {
-                row.named->clear(juce::dontSendNotification);
-                for (size_t k = 0; k < ch->names.size(); k++) row.named->addItem(juce::String::fromUTF8(ch->names[k].c_str()), int(k) + 1);
+            if (want && (row.namesShown != ch->names || row.valuesShown != vals || row.columnsShown != ch->columns)) {
+                row.named->fill(ch->names, ch->columns);
                 row.namesShown = ch->names;
                 row.valuesShown = vals;
+                row.columnsShown = ch->columns;
             }
             if (want != row.useNamed) row.useNamed = want, relayout = true;
             if (want && !row.named->isPopupActive()) {
@@ -726,12 +991,26 @@ void Editor::timerCallback() {
                 row.slider->setValue(v, juce::dontSendNotification);
             }
         }
+        if (row.prev) {   // arrow keys while the list shown is long; each greyed at its end
+            auto* list = row.list();
+            const bool want = list && list->getNumItems() >= kStepItems;
+            if (want != row.steps) row.steps = want, relayout = true;
+            if (want) {
+                const int at = list->getSelectedItemIndex();
+                row.prev->setEnabled(at != 0);
+                row.next->setEnabled(at != list->getNumItems() - 1);
+            }
+        }
         const int sc = row.sync ? proc_.syncChoice(i) : 0;
         if (sc > 0 && used) text = Processor::syncChoices()[sc] + juce::String(juce::CharPointer_UTF8(" \xc2\xb7 ")) + text;
         // a dropdown's readout that only says what the dropdown says ("Room 3", "1 AMBIENCE") is left blank
         auto* list = row.useNamed ? row.named.get() : row.combo.get();
         if (used && list && list->getText().isNotEmpty() && text.endsWith(list->getText())) text = {};
         row.readout.setText(used ? text : juce::String(juce::CharPointer_UTF8("\xe2\x80\x94")), juce::dontSendNotification);
+        if (row.prev) {   // a list's arrows go in the readout's column while it says nothing (it seldom does)
+            const bool right = !row.sync && row.readout.getText().isEmpty();
+            if (right != row.arrowsRight) row.arrowsRight = right, relayout = relayout || row.steps;
+        }
         const bool nameDim = !used;
         if (nameDim != row.nameDim) {
             row.nameDim = nameDim;
@@ -742,6 +1021,7 @@ void Editor::timerCallback() {
             if (row.dimmed) dimControl(*row.dimmed, false);
             if (dim) dimControl(*dim, true);
             row.dimmed = dim;
+            if (row.prev) row.prev->repaint(), row.next->repaint();   // drawn in the list's colours
         }
         // with no machine nothing says what is used: the paged boxes (one engine's, one
         // algorithm's...) go, the rest stays, so the window is the ROM button and a few controls
@@ -782,6 +1062,7 @@ void Editor::timerCallback() {
     status_.setText(st, juce::dontSendNotification);
     romsButton_.setTooltip(proc_.statusOk() ? "In use: " + proc_.status() : juce::String("Choose the ROM files or their folder, or drop them on the window"));
     if (have && presets_.getNumItems() == 0) refreshPresets();
+    if (!presets_.isPopupActive()) showPreset(matchingPreset());
     // Once a full ROM set runs, the button goes: choosing other ROMs is the presets menu's last item
     // (or a drop on the window).
     if (romsShown_ != !proc_.statusOk()) {
@@ -797,10 +1078,68 @@ Editor::Row* Editor::mixRow() const {
 
 void Editor::refreshPresets() {
     presetList_ = proc_.host().presets();
-    presets_.clear(juce::dontSendNotification);
-    for (size_t i = 0; i < presetList_.size(); i++) presets_.addItem(presetList_[i].name, int(i) + 1);
-    if (!presetList_.empty()) presets_.addSeparator();
-    presets_.addItem("Choose other ROMs...", kChooseRomsItem);
+    std::vector<std::string> names;
+    Columns columns;
+    for (const auto& pr : presetList_) names.push_back(pr.name), columns.push_back(pr.column);
+    bool any = false;   // in columns only if a preset has one
+    for (const auto& c : columns) any = any || !c.empty();
+    const bool chooser = !proc_.info().roms.empty();   // a unit with no ROMs has no ROM chooser
+    presets_.fill(names, any ? columns : Columns{}, chooser ? 2 : 0);   // and the separator and ROM chooser below
+    if (chooser) {
+        if (!presetList_.empty()) presets_.addSeparator();
+        presets_.addItem("Choose other ROMs...", kChooseRomsItem);
+    }
+    const bool arrows = presetArrowsFit_ && !presetList_.empty();
+    presetPrev_.setVisible(arrows);
+    presetNext_.setVisible(arrows);
+    showPreset(matchingPreset());
+}
+
+// A preset's values are the plain values of the machine's first parameters (Preset::values); it is
+// held while each parameter is within a hair of its value. The kit's Mix is left out: it blends the
+// machine with the dry signal and is not one of the machine's settings.
+int Editor::matchingPreset() const {
+    auto holds = [this](const Preset& p) {
+        if (p.values.empty()) return false;
+        for (size_t i = 0; i < p.values.size() && i < paramPtrs_.size(); i++) {
+            auto* prm = paramPtrs_[i];
+            if (!prm || std::abs(prm->convertTo0to1(p.values[i]) - prm->getValue()) > 1e-4f) return false;
+        }
+        return true;
+    };
+    const int last = proc_.lastPreset, count = int(presetList_.size());
+    if (last >= 0 && last < count && holds(presetList_[size_t(last)])) return last;
+    for (int k = 0; k < count; k++)
+        if (holds(presetList_[size_t(k)])) return k;
+    return -1;
+}
+
+void Editor::showPreset(int k) {
+    const int count = int(presetList_.size());
+    presetShown_ = k >= 0 && k < count ? k : -1;
+    const juce::String text = presetShown_ >= 0 ? juce::String::fromUTF8(presetList_[size_t(presetShown_)].name.c_str()) : juce::String("Presets");
+    if (presets_.getTextWhenNothingSelected() != text) presets_.setTextWhenNothingSelected(text);
+    const int from = presetShown_ >= 0 ? presetShown_ : proc_.lastPreset;   // where the arrows step from
+    presetPrev_.setEnabled(count > 0 && from != 0);
+    presetNext_.setEnabled(count > 0 && from != count - 1);
+}
+
+void Editor::applyPresetAt(int k) {
+    if (k < 0 || k >= int(presetList_.size())) return;
+    proc_.applyPreset(presetList_[size_t(k)]);
+    proc_.lastPreset = k;
+    showPreset(k);   // the timer confirms it once the parameters are read again
+}
+
+// From the preset shown, else the one last applied (its settings since changed), else from before
+// the first (or after the last).
+void Editor::stepPreset(int n) {
+    const int count = int(presetList_.size());
+    if (count == 0 || n == 0) return;
+    int from = presetShown_ >= 0 ? presetShown_ : proc_.lastPreset;
+    if (from < 0 || from >= count) from = n > 0 ? -1 : count;
+    const int to = std::clamp(from + n, 0, count - 1);
+    if (to != from) applyPresetAt(to);
 }
 
 void Editor::chooseRoms() {
@@ -813,16 +1152,24 @@ void Editor::chooseRoms() {
                               for (auto& f : fc.getResults()) paths.add(f.getFullPathName());
                               if (!paths.isEmpty()) {
                                   proc_.loadRoms(paths);
-                                  presetList_.clear();
-                                  presets_.clear(juce::dontSendNotification);
+                                  forgetPresets();
                               }
                           });
 }
 
 void Editor::filesDropped(const juce::StringArray& files, int, int) {
     proc_.loadRoms(files);
+    forgetPresets();
+}
+
+// Other ROMs: another preset list, read again once the machine runs (the timer)
+void Editor::forgetPresets() {
     presetList_.clear();
     presets_.clear(juce::dontSendNotification);
+    proc_.lastPreset = -1;
+    presetPrev_.setVisible(false);
+    presetNext_.setVisible(false);
+    showPreset(-1);
 }
 
 }  // namespace kit

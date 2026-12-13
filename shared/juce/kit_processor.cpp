@@ -106,6 +106,11 @@ juce::PropertiesFile& Processor::settings() {
 }
 
 void Processor::findRomsAtStart() {
+    if (type_.info.roms.empty()) {   // a unit with no ROMs
+        roms_ = recognise({}, {});
+        boot({});
+        return;
+    }
     juce::StringArray tries;
     if (const char* env = std::getenv(type_.info.rom_env.c_str()); env && *env) tries.add(env);
     juce::StringArray remembered;
@@ -148,6 +153,7 @@ bool Processor::readRoms(const juce::StringArray& paths, RomSet& out) {
 }
 
 void Processor::loadRoms(const juce::StringArray& paths) {
+    if (type_.info.roms.empty()) return;   // nothing to load (a drop on the window does nothing)
     RomSet set;
     if (!readRoms(paths, set) || !set.complete()) {
         status_ = "not loaded: " + juce::String(set.describe(type_.info.roms));

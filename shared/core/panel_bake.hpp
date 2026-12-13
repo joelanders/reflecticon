@@ -26,6 +26,7 @@ public:
     };
     static constexpr float kPressMm = 0.2f;   // how far down the panel a pressed key's cap moves in the picture
     static constexpr float kSunkMm = 1.6f;    // how far the face stands above a set-in plate (Frame style 2)
+    static constexpr float kRaisedMm = 2.4f;  // how far a raised plate stands above the face (Frame style 3)
     struct Light {   // the one light, from above the panel; the defaults are the house look
         float elevation = 51.2f;   // degrees above the panel: lower throws longer shadows
         float azimuth = 11.3f;     // degrees left of straight up that it comes from

@@ -40,6 +40,7 @@ struct Param {
     bool no_default = false;            // no value is a fitting default (a setting whose meaning is the loaded program's): double-click does not reset it
     bool listed = false;                // Int: its values are names the machine gives (Readouts::choices), such
                                         // as programs by name: a list, left out while there are none to show
+    std::vector<std::string> choice_columns;   // Choice: its menu's columns, a heading per name (Columns)
 };
 
 // A box in the editor for related controls (a channel's), two boxes to a row in Info::groups order,
@@ -88,10 +89,29 @@ inline void describe(std::vector<Param>& params, std::initializer_list<std::pair
             if (p.id == id) p.help = text;
 }
 
+// A long list's menu in columns, as the unit groups its items (user and ROM banks, banks of 8, octaves):
+// a heading per item, as many as there are items. A column starts wherever the heading changes, under
+// it ("" = no heading). Empty: the editor's own columns, as even as the screen's height needs.
+using Columns = std::vector<std::string>;
+
+// Columns for n items, each column given by its first item and heading: columns(201, {{0, "User 00-49"},
+// {51, "ROM 50-99"}, ...}), in item order.
+inline Columns columns(size_t n, std::initializer_list<std::pair<size_t, std::string>> heads) {
+    Columns c(n);
+    std::string at;
+    auto h = heads.begin();
+    for (size_t k = 0; k < n; k++) {
+        while (h != heads.end() && h->first <= k) at = h->second, ++h;
+        c[k] = at;
+    }
+    return c;
+}
+
 struct Preset {
     std::string name;
     std::vector<float> values;   // plain values for the first values.size() params, in table order
     float mix = -1;              // the kit's wet/dry in % (e.g. 30 for an echo), < 0 = leave it
+    std::string column;          // the presets menu's column it goes in, as Columns (a heading per preset)
 };
 
 // What the machine shows besides its parameters, refreshed after each set_params().
@@ -115,6 +135,7 @@ struct Readouts {
                                           // slot whose range the setting maps onto: soft parameters)
         std::optional<std::string> section;   // the sub-heading over it now, in place of Param::section
         bool meter = false;   // a value the unit measures (a compressor's gain change): its readout alone, no control
+        Columns columns;      // its menu's columns: a heading per name, or empty
     };
     std::shared_ptr<const std::vector<Choice>> choices;
 };
@@ -189,7 +210,7 @@ struct Info {
     int inputs = 2;            // 1 = the host's input mixed to mono
     double tail_seconds = 5;
     std::vector<Param> params;
-    std::vector<RomSpec> roms;
+    std::vector<RomSpec> roms; // empty: the unit has no ROMs (the plugin boots it at once, no ROM button)
     std::string about;         // one or two lines for the editor (what it is, non-affiliation)
     PanelLayout panel;         // the front panel for hardware mode; no elements = easy mode only
     std::vector<std::string> groups;   // the editor's boxes in order (Param::group), two to a row

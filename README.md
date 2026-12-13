@@ -2,7 +2,7 @@
 
 This started as an emulation of one reverb machine from the service manual schematics: the 1978 Lexicon 224 (and 224x and 224xl).
 
-I've since added fifteen more early reverbs and delay units:
+I've since added sixteen more early reverbs and delay units:
 * AMS RMX16
 * AMS DMX 15-80s
 * Klark Teknik DN780
@@ -17,6 +17,7 @@ I've since added fifteen more early reverbs and delay units:
 * Ensoniq DP/Pro
 * Korg DVP-1 (a voice processor)
 * Eventide H949 Harmonizer
+* Eventide H910 Harmonizer
 * TC Electronic TC 2290
 
 The Lexicon 224 has a web demo (you still need to supply the ROMs): https://joelanders.github.io/reflecticon/
@@ -47,15 +48,15 @@ The plugin's hardware view (the 224's control head, and the 224XL's LARC):
 
 The other machines:
 
-<img width="750" alt="AMS RMX16" src="https://github.com/user-attachments/assets/0e3b7f7c-77da-4af1-a4b8-95a10f656096" />
+<img width="750" alt="AMS RMX16" src="https://github.com/user-attachments/assets/aa502184-47ad-4d3f-b6a9-ab110889b6e4" />
 
-<img width="750" alt="AMS DMX 15-80s" src="https://github.com/user-attachments/assets/6bcdfb71-bf53-458f-b11c-7f197d64d3c5" />
+<img width="750" alt="AMS DMX 15-80s" src="https://github.com/user-attachments/assets/a40a5d18-6895-49f2-92eb-0377299dd37c" />
 
 <img width="750" alt="Klark Teknik DN780" src="https://github.com/user-attachments/assets/23a9f53b-4052-4ea6-8cf2-a0a3f5a3bfde" />
 
 <img width="750" alt="Ursa Major StarGate 323" src="https://github.com/user-attachments/assets/3927fccf-d8ca-4546-b5b1-eb27a39d312d" />
 
-<img width="750" alt="Quantec QRS" src="https://github.com/user-attachments/assets/f16f7984-24f5-48e2-a9a4-863f0cf09108" />
+<img width="750" alt="Quantec QRS" src="https://github.com/user-attachments/assets/ff6a9852-7f0c-4259-b0ff-0b9231b89bf7" />
 
 <img width="750" alt="Ursa Major Space Station SST-282" src="https://github.com/user-attachments/assets/9ab14f80-dd69-4a79-9d64-def8f04d4755" />
 
@@ -65,7 +66,7 @@ The other machines:
 
 <img width="750" alt="V-Verb, easy controls" src="https://github.com/user-attachments/assets/b861964f-6433-4894-92fc-b4b5433d286c" />
 
-<img width="300" alt="Sony DRE-2000" src="https://github.com/user-attachments/assets/cf82864c-a722-4dd1-8ee6-ee299909c0fe" />
+<img width="300" alt="Sony DRE-2000" src="https://github.com/user-attachments/assets/dc247d5a-a0f9-4e67-96f7-1677f20ab853" />
 
 <img width="750" alt="Ensoniq DP/4" src="https://github.com/user-attachments/assets/32c1996a-475d-4964-9a45-8bfc47cc58fe" />
 
@@ -92,7 +93,7 @@ The other machines:
   isa-level-cpp        The fast version
   schematics
   web-demo
-rmx16/  dmx1580/  dn780/  sg323/  qrs/  sst282/  sp2016/  vverb/  dre2000/  dp4/  dp2/  dppro/  dvp1/  h949/  tc2290/
+rmx16/  dmx1580/  dn780/  sg323/  qrs/  sst282/  sp2016/  vverb/  dre2000/  dp4/  dp2/  dppro/  dvp1/  h949/  h910/  tc2290/
   core/         the emulator
   plugin/       the plugin's machine definition and front panel
   tests/        check_machine: the machine against its ROMs
