@@ -418,6 +418,17 @@ public:
     // ---- hardware panel ----
     void panel_key(int id, bool down) override {
         if (v_.size() < NumParams) return;
+        if (id == KeyKnob || id == KeyKnob + 1) {   // the knob, an endless encoder: a press is a detent
+            if (!down) return;
+            knob_acc_ += id == KeyKnob ? -1.0f : 1.0f;
+            if (cop_) {   // detents as the knob's contacts give them, a few per event (the rest in panel())
+                turn_cop_knob(kKnobDetentsPerCall);
+                return;
+            }
+            while (knob_acc_ >= 1.0f) step(knob_, +1), knob_acc_ -= 1.0f;
+            while (knob_acc_ <= -1.0f) step(knob_, -1), knob_acc_ += 1.0f;
+            return;
+        }
         if (cop_) {   // the unit's own panel: the key's switch, held for at least 30 ms of machine time
             const int s = cop_switch(id);
             if (!s) return;
@@ -458,23 +469,6 @@ public:
         }
     }
 
-    void panel_input(int id, float value) override {
-        if (id != kKnobInput) return;
-        if (!knob_seen_) {
-            knob_seen_ = true;
-            knob_at_ = value;
-            return;
-        }
-        knob_acc_ += (value - knob_at_) * kKnobSteps;
-        knob_at_ = value;
-        if (cop_) {   // detents as the knob's contacts give them, a few per event (the rest in panel())
-            turn_cop_knob(kKnobDetentsPerCall);
-            return;
-        }
-        while (knob_acc_ >= 1.0f) step(knob_, +1), knob_acc_ -= 1.0f;
-        while (knob_acc_ <= -1.0f) step(knob_, -1), knob_acc_ += 1.0f;
-    }
-
     bool adopt_through_params() const override { return true; }   // a key's setting is taken in set_params()
     kit::PanelState panel() const override {
         kit::PanelState s;
@@ -504,7 +498,9 @@ public:
         // the meters: peak since the last look, falling 20 dB/s of audio processed (no wall clock: the
         // web worklet has none); 0 dB = 12 dB below full scale
         const float dt = float(meter_frames_.exchange(0, std::memory_order_relaxed) / qrs::FS4);
-        static const float thr[NumMeterLeds] = {-0.2f, -2, -6, -12, -24, -36, -48, -60, -72, -84};   // dBFS
+        // dBFS, top segment first: CLIP twice, then the printed marks (+12 .. -72 re nominal) on every other
+        static const float thr[NumMeterLeds] = {-0.2f, -1, -2, -4, -6, -9, -12, -18, -24, -30,
+                                                -36, -42, -48, -54, -60, -66, -72, -78, -84, -90};
         for (int b = 0; b < 6; b++) {
             const float pk = meter_[b].exchange(0.0f, std::memory_order_relaxed);
             const float db = pk > 0 ? 20.0f * std::log10(pk) : -120.0f;
@@ -820,11 +816,9 @@ private:
     bool mute_held_ = false;
 
     // the panel (control thread)
-    static constexpr float kKnobSteps = 60.0f;   // steps per full turn of the drawn knob
     mutable kit::PanelSettings panel_;   // what the keys asked for (kit: panel.hpp)
     int knob_ = PTime;
-    bool knob_seen_ = false;
-    float knob_at_ = 0.5f, knob_acc_ = 0;
+    float knob_acc_ = 0;
     int file_ = 7, loc_ = 1;
     bool star_ = false;
     mutable std::atomic<long> meter_frames_{0};   // 80 kHz frames since the panel last looked
