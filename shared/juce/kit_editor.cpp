@@ -1083,9 +1083,12 @@ void Editor::refreshPresets() {
     for (const auto& pr : presetList_) names.push_back(pr.name), columns.push_back(pr.column);
     bool any = false;   // in columns only if a preset has one
     for (const auto& c : columns) any = any || !c.empty();
-    presets_.fill(names, any ? columns : Columns{}, 2);   // and the separator and ROM chooser below
-    if (!presetList_.empty()) presets_.addSeparator();
-    presets_.addItem("Choose other ROMs...", kChooseRomsItem);
+    const bool chooser = !proc_.info().roms.empty();   // a unit with no ROMs has no ROM chooser
+    presets_.fill(names, any ? columns : Columns{}, chooser ? 2 : 0);   // and the separator and ROM chooser below
+    if (chooser) {
+        if (!presetList_.empty()) presets_.addSeparator();
+        presets_.addItem("Choose other ROMs...", kChooseRomsItem);
+    }
     const bool arrows = presetArrowsFit_ && !presetList_.empty();
     presetPrev_.setVisible(arrows);
     presetNext_.setVisible(arrows);
