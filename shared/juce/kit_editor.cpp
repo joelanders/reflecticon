@@ -115,6 +115,8 @@ void StepCombo::fill(const std::vector<std::string>& names, const Columns& colum
 void StepCombo::arrange(int free_w, int free_h) {
     row_ = 0;
     const int count = getNumItems();
+    // groups left from an earlier fill (clear() keeps them) no longer describe the items: drop them
+    if (count == 0 || (!groups_.empty() && groups_.back().first + groups_.back().count > count)) groups_.clear(), widths_.clear();
     int normal = getHeight() - 2;   // as the look sizes a row: the box's text label (LookAndFeel_V4::positionComboBoxText)
     for (auto* c : getChildren())
         if (auto* l = dynamic_cast<juce::Label*>(c)) normal = l->getHeight();
@@ -203,7 +205,9 @@ juce::PopupMenu::Options ListLook::getOptionsForComboBoxPopupMenu(juce::ComboBox
 
 void ListLook::getIdealPopupMenuSectionHeaderSizeWithOptions(const juce::String& text, int standardMenuItemHeight, int& idealWidth,
                                                              int& idealHeight, const juce::PopupMenu::Options& options) {
-    getIdealPopupMenuItemSizeWithOptions(text, false, standardMenuItemHeight, idealWidth, idealHeight, options);
+    // JUCE passes -1 here, so the heading sized at the full font; one row tall, as arrange() counts it
+    (void)standardMenuItemHeight;
+    getIdealPopupMenuItemSizeWithOptions(text, false, options.getStandardItemHeight(), idealWidth, idealHeight, options);
     idealWidth += idealWidth / 8;   // bold
 }
 
