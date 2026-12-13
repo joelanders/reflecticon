@@ -865,6 +865,13 @@ inline int run_names_check(const kit::MachineType& t, const kit::RomSet& roms, d
                         r0.param[i].c_str());
             fails++;
         }
+    for (size_t i = 0; r0.choices && i < r0.choices->size() && i < n; i++) {   // a list's menu columns: a heading per name
+        const auto& c = (*r0.choices)[i];
+        if (!c.columns.empty() && c.columns.size() != c.names.size()) {
+            std::printf("  FAIL %s: %zu column headings for %zu names\n", t.info.params[i].id.c_str(), c.columns.size(), c.names.size());
+            fails++;
+        }
+    }
     for (size_t i = 0; i < n; i++) {
         if (!slider(i) || t.info.params[i].soft) continue;
         if (listed(r0, i)) {
@@ -1080,6 +1087,12 @@ inline int run_standard_checks(const kit::MachineType& t, const kit::RomSet& rom
         std::printf("  %s parameter ids distinct, none the kit's own (mix)%s\n", dup.empty() ? "ok  " : "FAIL",
                     dup.empty() ? "" : (": " + dup).c_str());
         if (!dup.empty()) fails++;
+        std::string cols;   // a Choice's menu columns: a heading per name
+        for (auto& p : t.info.params)
+            if (!p.choice_columns.empty() && p.choice_columns.size() != p.choices.size()) cols += " " + p.id;
+        std::printf("  %s menu columns a heading per name (Param::choice_columns)%s\n", cols.empty() ? "ok  " : "FAIL",
+                    cols.empty() ? "" : (": " + cols).c_str());
+        if (!cols.empty()) fails++;
     }
     if (section("host", "host: block sizes, allocation, a parameter change, bad input, two instances")) {
         if (s.change_param < 0) missing("host", "parameter to change");

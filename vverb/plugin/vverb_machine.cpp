@@ -189,6 +189,11 @@ constexpr int kMaxNrpn = 133;
 // if under it (shared/README.md, Tails). Settings pushed to their extremes
 // ring longer (check_machine --extremes); the arrangement is extended for those.
 constexpr double kTailSeconds = 30;
+// A memory or combi number's menu column: fifty to a column
+std::string fifty(const char* what, int n) {
+    const int from = (std::clamp(n, 1, 200) - 1) / 50 * 50 + 1;
+    return std::string(what) + " " + std::to_string(from) + "-" + std::to_string(from + 49);
+}
 constexpr int NumAll = NumParams + 2 * NumSettings;
 constexpr size_t pidx(int e, size_t i) { return size_t(NumParams) + size_t(e) * size_t(NumSettings) + i; }
 
@@ -496,14 +501,14 @@ public:
         for (int n = 1; n <= 200; n++) {
             const std::string& name = names_[0][size_t(n)];
             if (name.empty()) continue;
-            out.push_back({std::to_string(n) + " " + name, {float(n), float(n), 0, float(InA), float(OutA)}});
+            out.push_back({std::to_string(n) + " " + name, {float(n), float(n), 0, float(InA), float(OutA)}, -1, fifty("Memories", n)});
         }
         for (int n = 1; n <= 200; n++) {
             const std::string& name = names_[1][size_t(n)];
             const CombiRec& r = combi_[size_t(n)];
             if (name.empty() || r.a < 1 || r.a > 200 || r.b < 1 || r.b > 200) continue;
             out.push_back({"Combi " + std::to_string(n) + " " + name,
-                           {float(r.a), float(r.b), float(n), float(InAB), float(OutAB)}});
+                           {float(r.a), float(r.b), float(n), float(InAB), float(OutAB)}, -1, fifty("Combis", n)});
         }
         return out;
     }
@@ -622,10 +627,15 @@ public:
             const std::string name = std::to_string(n) + " " + names_[0][size_t(n)];
             (*c)[ProgA].names.push_back(name);
             (*c)[ProgB].names.push_back(name);
+            (*c)[ProgA].columns.push_back(fifty("Memories", n));
         }
+        (*c)[ProgB].columns = (*c)[ProgA].columns;
         (*c)[Combi].names.push_back("none");
-        for (int n = 1; n <= 200; n++)
+        (*c)[Combi].columns.push_back(fifty("Combis", 1));
+        for (int n = 1; n <= 200; n++) {
             (*c)[Combi].names.push_back(std::to_string(n) + " " + (names_[1][size_t(n)].empty() ? std::string("(empty)") : names_[1][size_t(n)]));
+            (*c)[Combi].columns.push_back(fifty("Combis", n));
+        }
         for (int e = 0; e < 2; e++) {
             for (size_t i = 0; i < size_t(NumSettings); i++) (*c)[pidx(e, i)].top = top_pub_[e][i].load(std::memory_order_relaxed);
             // low cut, high freq and high gain filter the early reflections' input on V-Verb (the

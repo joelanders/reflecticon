@@ -51,6 +51,12 @@ std::vector<std::string> note_names() {   // C1 (24) .. C6 (84), as the unit sho
     for (int k = 24; k <= 84; k++) v.push_back(std::string(n[k % 12]) + std::to_string(k / 12 - 1));
     return v;
 }
+kit::Columns note_columns() {   // note_names() by octave, C6 at the foot of the fifth
+    kit::Columns v;
+    for (int k = 24; k <= 84; k++) v.push_back("Octave " + std::to_string(std::min(k, 83) / 12 - 1));
+    return v;
+}
+std::string bank_heading(int slot) { return "Bank " + std::to_string(slot / 8 + 1); }   // the programs' banks of 8 (11-88)
 std::vector<std::string> interval_names() {
     std::vector<std::string> v{"off"};
     for (int k = -12; k <= 12; k++) v.push_back(k > 0 ? "+" + std::to_string(k) : std::to_string(k));
@@ -296,6 +302,7 @@ public:
             char name[48];
             std::snprintf(name, sizeof name, "%d%d %s (factory)", slot / 8 + 1, slot % 8 + 1, kModeNames[s.mode & 3]);
             p.name = name;
+            p.column = bank_heading(slot);
             p.values.assign(size_t(FirstNum + kNumProgParams), 0.0f);
             p.values[Program] = float(slot);
             p.values[Mode] = float(s.mode);
@@ -411,6 +418,7 @@ private:
             names_ = names;
             auto c = std::make_shared<std::vector<kit::Readouts::Choice>>(size_t(NumParams));
             (*c)[Program].names = names_;
+            for (int slot = 0; slot < 64; slot++) (*c)[Program].columns.push_back(bank_heading(slot));
             choices_ = c;
         }
     }
@@ -481,6 +489,7 @@ kit::Info make_info() {
             p.kind = K::Choice;
             p.choices = u.choices;
             p.min = 0, p.max = float(u.choices.size() - 1);
+            if (p.choices == note_names()) p.choice_columns = note_columns();   // the keys, an octave a column
         }
         p.def = to_host(k, kDefault[k]);
         p.help = u.help;
