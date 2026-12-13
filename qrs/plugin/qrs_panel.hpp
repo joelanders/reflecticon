@@ -162,7 +162,7 @@ inline kit::PanelLayout qrs_layout() {
     // frames: the tops at 8.5, the bottoms at 81.2
     const float top = 8.5f, bot = 81.2f;
     outline(38.7f, top, 110.0f, bot);                              // meters
-    outline(116.2f, top, 142.6f, bot, 117.6f, 141.2f);             // EFFECTS
+    outline(116.2f, top, 142.6f, bot, 118.9f, 140.0f);             // EFFECTS: both corners whole
     outline(149.35f, top, 222.2f, 44.8f);                          // 1st reflection
     outline(149.35f, 44.8f, 222.2f, bot);                          // reverb
     outline(222.2f, top, 267.4f, bot, 225.0f, 264.6f);             // PARAMETERS: the knob
@@ -245,7 +245,8 @@ inline kit::PanelLayout qrs_layout() {
     {
         E k;
         k.kind = E::Encoder;
-        k.x = 244.5f - 14.5f, k.y = 45.5f - 14.5f, k.w = k.h = 29.0f, k.id = KeyKnob, k.style = E::EncoderKnurled;
+        const float d = 29.0f * 1.1f;   // the knob 29 mm across, with room for its shadow
+        k.x = 244.5f - d / 2, k.y = 45.5f - d / 2, k.w = k.h = d, k.id = KeyKnob, k.style = E::EncoderKnurled;
         add(k);
     }
 
@@ -268,8 +269,10 @@ inline kit::PanelLayout qrs_layout() {
             key(mx[1 + c], row[r], KeyMem1 + n - 1, lg[n], lg[n], coal, 6.0f);
         }
 
-    // the badge above the power switch, set into the face (the maker's logo on it left off)
-    plate(420.6f, 9.4f, 446.4f, 37.2f, 0xff222226, 0.8f, 2);
+    // the badge above the power switch, set into the face (the maker's logo on it left off): printed, its
+    // top and left lip in shadow (a set-in Frame would raise the whole face round it in the baked finish)
+    plate(420.6f, 9.4f, 446.4f, 37.2f, 0xff141417, 0.8f);
+    plate(421.3f, 10.1f, 446.2f, 37.0f, 0xff222226, 0.6f);
     // power (drawn only): the red lit rocker in its white bezel, with the white "o" low on its face
     // (qrs_front_straight_retrogear-437 and the soundgas photos; a black variant exists). Artwork under a
     // Printed key, since a coloured key cap draws its legend dark

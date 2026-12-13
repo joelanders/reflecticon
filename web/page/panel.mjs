@@ -200,10 +200,12 @@ export class Panel {
           else el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 0.4, fill: 'none', stroke: ink, 'stroke-width': 0.32 }, s);
           break;
         case 'path': el('path', { d: e.text, fill: hex(e.colour, L.ink) }, s); break;
-        case 'window':
-          el('rect', { x: e.x - 0.6, y: e.y - 0.6, width: e.w + 1.2, height: e.h + 1.2, rx: 0.4, fill: '#070303' }, s);
-          el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, fill: '#1e0707' }, s);
+        case 'window': {   // colour = its tint (the wall darker, the glass shaded down, as the plugin draws it); style 1 = round ends
+          const rad = (e.style & 1) ? e.h / 2 : 0;
+          el('rect', { x: e.x - 0.6, y: e.y - 0.6, width: e.w + 1.2, height: e.h + 1.2, rx: rad ? rad + 0.6 : 0.4, fill: e.colour ? darker(e.colour, 0.8) : '#070303' }, s);
+          el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: rad, fill: e.colour ? this.grad(hex(e.colour), darker(e.colour, 0.55)) : '#1e0707' }, s);
           break;
+        }
         case 'text': {
           const anchor = e.style === 1 ? 'start' : e.style === 2 ? 'end' : 'middle';
           const t = el('text', { x: e.x, y: e.y, fill: hex(e.colour, L.ink), 'text-anchor': anchor, 'dominant-baseline': 'central', ...this.font(e.size || 2.1, e.font, false, e.tracking || 0) }, s);

@@ -328,9 +328,13 @@ int main(int argc, char** argv) {
             }
             check(shown > 0 && other == 0, "the room display shows 10.4");
         }
-        // the knob, now on room size: three detents up, held at 10^6
+        // the knob, now on room size: a step a detent (10^4 -> 10^5), then held at the top (10^6), then one down
+        kit_test::press(*h, {qrsplug::KeyKnob + 1});
+        check(kit_test::adopt(*h, p) && std::lround(p.v[Room].load()) == 5, "the knob follows the last key: one detent, room size 10^4 -> 10^5 m3");
         kit_test::press(*h, {qrsplug::KeyKnob + 1, qrsplug::KeyKnob + 1, qrsplug::KeyKnob + 1});
-        check(kit_test::adopt(*h, p) && std::lround(p.v[Room].load()) == 6, "the knob follows the last key: room size up to 10^6 m3");
+        check(kit_test::adopt(*h, p) && std::lround(p.v[Room].load()) == 6, "three more detents: held at 10^6 m3");
+        kit_test::press(*h, {qrsplug::KeyKnob});
+        check(kit_test::adopt(*h, p) && std::lround(p.v[Room].load()) == 5, "one detent down: 10^5 m3");
         // * 8 * 6: File mode, file 8, File mode off, location 6 ("*" toggles, as on the unit)
         kit_test::press(*h, {qrsplug::KeyStar, qrsplug::KeyMem1 + 7, qrsplug::KeyStar, qrsplug::KeyMem1 + 5});
         check(kit_test::adopt(*h, p) && std::lround(p.v[Room].load()) == 2 && std::lround(p.v[Time].load()) == 32,
