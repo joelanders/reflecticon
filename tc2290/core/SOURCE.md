@@ -20,6 +20,21 @@ No ROM bytes are here. The plugin knows the 28.12 firmware image (32 KB, a 27256
 SHA-256 (`8519fd39...a490`) and refuses any other at boot. The 27.04 image is not supported yet: none of
 the RAM addresses below were checked in it.
 
+**Checked gate by gate (2026-12-12).** The private project transcribed main-board sheets 1-3 into netlists and
+simulated them in Icarus Verilog, one module per chip, running the 28.12 firmware on the drawn bus and
+comparing the delay memory's bit stream with this core's. That found three things the core had wrong, now fixed
+in `unit.hpp`:
+- **F1**: the address counter (IC19) is held clear while PA4 (nNEXTADR) is high, so there is no page end and no
+  NMI until the firmware drives PA4 low (0.733 s into boot);
+- **F2**: the S&H strobe: CB1 is the stretched strobe itself, so CB2 comes back high after each ORB write and the
+  4051 samples once;
+- **F3**: the board writes each nibble before it reads one at the same address, so at a 0 ms delay (read page =
+  write page) it plays what it has just written. The core read first and played audio about 1 s old.
+  `tc2290_check_machine` now tests it (DELAY 0 ms, fully wet).
+
+With the three fixed, the core and the gate sim agree except for one memory page at boot; two more changes (F4, F5)
+in the project's notes would cover that, and are not made here.
+
 ## The documents
 
 All by TC Electronic, read from scans (no text layer; the schematics at 300-330 ppi):

@@ -231,6 +231,21 @@ int main(int argc, char** argv) {
         measure(TotalVol, 0, d1, w1);
         std::snprintf(b, sizeof b, "TOTAL 0: dry %.1f dB, repeat %.1f dB (silence)", lvl(d1), lvl(w1));
         check(lvl(d1) < -60 && lvl(w1) < -60, b);
+        {
+            // DELAY 0 ms, fully wet: the board writes each nibble before it reads one at the same address, so with
+            // the read page = the write page it plays what it has just written (the gate-level check's F3; reading
+            // first gave the ring's oldest bits, about 1 s old)
+            Params p(t.info);
+            p.v[Delay].store(0.0f);
+            p.v[DirectVol].store(0.0f);
+            kit::Host* hp = nullptr;
+            render(t, roms, p, 48000, 0.2, [](int) { return 256; }, &hp);
+            std::unique_ptr<kit::Host> h(hp);
+            run_audio(*h, 0.5);
+            const Echo e = echo_at(*h, 0.0);
+            std::snprintf(b, sizeof b, "DELAY 0 ms, DIRECT 0: the wet signal %.1f dB at no delay (not a second late)", lvl(e));
+            check(lvl(e) > -12, b);
+        }
     }
 
     std::printf("4. the kit's checks\n");

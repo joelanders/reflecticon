@@ -69,6 +69,8 @@ struct Bus {
 
     uint8_t pb() const { return uint8_t(orb & ddrb) | uint8_t(~ddrb); }
     uint8_t pa_out() const { return uint8_t(ora & ddra); }
+    // IC19, the address counter, runs only while PA4 (nNEXTADR) is driven low (RA301-D pulls it up)
+    bool counting() const { return (ddra & 0x10) && !(ora & 0x10); }
     uint8_t pa_in() const {
         const uint8_t dac = pb();
         uint8_t v = 0;
@@ -144,7 +146,13 @@ struct Bus {
             case 2:
                 if (crb & 4) {
                     orb = v;
-                    if ((crb & 0x38) == 0x20) cb2 = false;   // write strobe: low until a CB1 edge (none)
+                    // write strobe with CB1 restore; CB1 is the stretched strobe itself (sheet 3), so the
+                    // 4051 samples once, 2-6 us after this write, and CB2 is high again
+                    if ((crb & 0x38) == 0x20) {
+                        cb2 = false;
+                        sh_track();
+                        cb2 = true;
+                    }
                     else if ((crb & 0x38) == 0x28) {
                         cb2 = false;
                         sh_track();
@@ -289,14 +297,19 @@ public:
                 bitacc_ -= 1.0;
                 const int b = enc_.encode(xs);
                 const uint32_t ra = rpage_ * kPageBits + bitpos_, wa = wpage_ * kPageBits + bitpos_;
-                const int rb = int((mem_[ra >> 6] >> (ra & 63)) & 1);
                 if (record) {
                     if (b) mem_[wa >> 6] |= uint64_t(1) << (wa & 63);
                     else mem_[wa >> 6] &= ~(uint64_t(1) << (wa & 63));
                 }
+                // the board writes the nibble (RWSEL = 0) before it reads (RWSEL = 1) at the same nibble
+                // address: with the read page = the write page (0 ms) it reads back what it just wrote
+                const int rb = int((mem_[ra >> 6] >> (ra & 63)) & 1);
                 ysum += dec_.bit(rb);
                 ny++;
-                if (++bitpos_ == kPageBits) {
+                // held clear: no page end, no NMI; the counter's nibble 0 is bit 256 of a page, so the
+                // first NMI (FAST6, its bit 7) comes 256 bits after PA4 falls
+                if (!bus.counting()) bitpos_ = kPageBits / 2;
+                else if (++bitpos_ == kPageBits) {
                     bitpos_ = 0;
                     // the page words the firmware wrote since the last NMI take effect at the page's end
                     wpage_ = uint32_t((bus.page[0] << 8 | bus.page[1]) & (kPages - 1));
