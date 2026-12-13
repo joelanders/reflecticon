@@ -127,7 +127,8 @@ public:
         }
         derive();
         const bool af_now = s_.control == AF && !s_.delay_only, af_was = was.control == AF && !was.delay_only;
-        if (af_now && !af_was) board_.afst();   // AFST: selecting A-F loads pointer bits 9:8 with 01
+        if (af_now && !af_was) board_.afst();            // AFST: selecting A-F loads pointer bits 9:8 with 01 (held ~7 ms)
+        else if (af_was && !af_now) board_.afst_end();   // deselecting it lifts AFST again
     }
     const Settings& settings() const { return s_; }
 

@@ -85,19 +85,36 @@ public:
         sync_delay_ = sync_delay;
         ref_target_ = ref_code_volts();
         n_ = 0;
+        afst_hold_ = 0;
         stats_ = Stats{};
         n_carry_flags_ = n_carry_ltch_ = 0;
     }
 
     // Board inputs that can change while running.
     void set_lines(const Lines& l) {
+        const int zd_was = ln_.zd;
         ln_ = l;
+        if (n_ > 0 && zd_was && !ln_.zd) {
+            // IC49 (T16) makes the base clock ZD xor DECA. Lines change here, between periods, where DECA (ADB) is
+            // high, so ZD falling gives DOWN a rising edge: one extra base step. ZD rising gives a falling edge (no
+            // step). Checked against the gate-level sim of the drawn boards (with DECA = Q5 and the ZD polarity
+            // flipped it is the same).
+            base_step();
+        }
         if (ln_.dly) p_ = 0;
         if (n_ == 0) m_ = 2 * (1 - ln_.d) + ln_.c;   // before the first period: as if powered up with these lines
                                                      // (later the mod-3 counter takes D, C at its next LD only)
         ref_target_ = ref_code_volts();
     }
-    void afst() { p_ = (p_ & 0xFF) | 0x100; }   // A.F. selected: IC34 loads 01 into pointer bits 9:8
+    // A.F. selected: IC34 loads 01 into pointer bits 9:8 and is held in load while AFST is low: .1 uF into 100K
+    // to +12 V stays under the CMOS threshold (VDD / 2) for 100K x .1 uF x ln 2 = 6.93 ms = 232 sample periods.
+    // Meanwhile a borrow or carry out of bits 7:0 is lost (the gate-level sim shows it).
+    static constexpr int kAfstHold = 232;
+    void afst(int hold = kAfstHold) {
+        p_ = (p_ & 0xFF) | 0x100;
+        afst_hold_ = hold;
+    }
+    void afst_end() { afst_hold_ = 0; }   // A.F. deselected: N_AF_STB goes back high and lifts AFST, ending any hold
 
     // Slots 0..7 of the next sample period. adc_word: the converter word written in slot 5 (the input held at
     // the start of this period). edges: FIN rising-edge times within this period, seconds from its start
@@ -204,6 +221,7 @@ public:
         n_carry_flags_ = 0;
         for (; fi < nf; fi++) carry_flags_[n_carry_flags_++] = flags[fi] - kTs;
         n_++;
+        if (afst_hold_) afst_hold_--;
     }
 
     int pointer() const { return p_; }
@@ -260,7 +278,14 @@ private:
         ramp_run_ = true;   // IC45 cleared (a run in progress continues)
     }
     void decb() {
-        if (ln_.dly) return;
+        if (ln_.dly) {
+            // DLY only holds the three 74C193s cleared (T16). Their borrow outputs depend on the count and DOWN
+            // alone, so a DECB still toggles CHP (IC32 borrow) and trips the through-zero detector (IC20 / IC19:
+            // RMP); the count stays 0. In DELAY ONLY FIN = FREF, so this only happens around the switch-over.
+            chp_ ^= 1;
+            rmp();
+            return;
+        }
         stats_.dec++;
         if ((p_ & 0xF) == 0) chp_ ^= 1;   // IC45 FF1 toggles on the IC32 borrow
         if (p_ == 0) {
@@ -269,6 +294,7 @@ private:
         } else {
             p_ -= 1;
         }
+        if (afst_hold_) p_ = (p_ & 0xFF) | 0x100;   // IC34 in load: the borrow out of bits 7:0 is lost
     }
     void incb() {
         if (ln_.dly) return;
@@ -280,6 +306,7 @@ private:
         } else {
             p_ += 1;
         }
+        if (afst_hold_) p_ = (p_ & 0xFF) | 0x100;   // IC34 in load: the carry out of bits 7:0 is lost
     }
     void base_step() {
         const int old = base_;
@@ -297,6 +324,7 @@ private:
 
     int mem_[4096] = {};
     int base_ = 0xBFF, m_ = 2, p_ = 0;
+    int afst_hold_ = 0;   // sample periods IC34 stays in load (AFST low)
     Lines ln_;
     bool flag_ = false, q46_ = false, ic18b_ = false;
     int latch_a1_ = 512, latch_b1_ = 512, latch_a2_ = 512, latch_b2_ = 512;
