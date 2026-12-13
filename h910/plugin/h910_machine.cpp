@@ -363,7 +363,7 @@ std::vector<kit::Preset> H910Machine::presets() const {
     add("Reverb: 112.5 ms with feedback", {{DelayOnly, 1}, {Addl75, 1}, {Addl15, 1}, {Addl30, 1}, {Addl60, 1}, {Feedback, 8.0f}});
     add("Progression: fifth up, 30 + 30, feedback", {{Manual, knob_for(1.4983)}, {Addl30, 1}, {Addl60, 1}, {Feedback, 7.0f}});
     add("Robot: tone up, feedback, no added delay", {{Manual, knob_for(1.1225)}, {Feedback, 7.0f}});
-    add("Alignment: feedback full at zero delay", {{DelayOnly, 1}, {Feedback, 10.0f}});
+    add("Alignment: feedback full at zero delay", {{DelayOnly, 1}, {Feedback, 10.0f}, {InputLevel, 9.0f}});   // 9.0 keeps a loud input under full scale
     return out;
 }
 
