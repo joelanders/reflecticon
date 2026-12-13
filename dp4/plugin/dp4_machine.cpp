@@ -293,21 +293,22 @@ public:
     }
 
     // The menu: the 50 configurations, then the 4U presets (configuration 50 with the preset on unit A)
-    // and the 2U presets (configuration 51, unit A), 0-49 the user's and 50-99 the ROM's. Names as the
-    // unit holds them now (RAM and the data EPROM).
+    // and the 2U presets (configuration 51, unit A), 0-49 the user's and 50-99 the ROM's, a column each.
+    // Names as the unit holds them now (RAM and the data EPROM).
     std::vector<kit::Preset> presets() const override {
         refresh();
         std::vector<kit::Preset> out;
         char nm[17];
         for (int c = 0; c < 50; c++)
             if (dp4::config_name(ram_.data(), data_.data(), c, nm))
-                out.push_back({num2(c) + " " + tidy(nm, 16), {float(c), -1, -1, -1, -1}});
+                out.push_back({num2(c) + " " + tidy(nm, 16), {float(c), -1, -1, -1, -1}, -1, "Configurations 00-49"});
         const struct { const char* tag; dp4::PresetKind kind; int config; } sets[] = {
             {"4U", dp4::PresetKind::U4, 50}, {"2U", dp4::PresetKind::U2, 51}};
         for (auto& s : sets)
             for (int n = 0; n < 100; n++)
                 if (dp4::preset_name(ram_.data(), data_.data(), s.kind, n, nm))
-                    out.push_back({std::string(s.tag) + " " + num2(n) + " " + tidy(nm, 16), {float(s.config), float(n), -1, -1, -1}});
+                    out.push_back({std::string(s.tag) + " " + num2(n) + " " + tidy(nm, 16), {float(s.config), float(n), -1, -1, -1}, -1,
+                                   std::string(s.tag) + (n < 50 ? " user 00-49" : " ROM 50-99")});
         return out;
     }
 
@@ -418,8 +419,14 @@ private:
         const Lists& ls = lists();
         if (choices_ && choices_alg_ == slot_alg_ && choices_lists_ == lists_gen_) return choices_;
         auto v = std::make_shared<std::vector<kit::Readouts::Choice>>(size_t(NumParams));
+        // menus in the unit's banks: configurations 0-49 the user's, 50-51 the ROM's; presets 00-49 and 50-99
         (*v)[Config].names = ls.config;
-        for (int u = 0; u < 4; u++) (*v)[size_t(PresetA + u)].names = ls.preset[size_t(u)];
+        (*v)[Config].columns = kit::columns(ls.config.size(), {{0, "User 00-49"}, {50, "ROM 50-51"}});
+        for (int u = 0; u < 4; u++) {
+            auto& c = (*v)[size_t(PresetA + u)];
+            c.names = ls.preset[size_t(u)];
+            if (!c.names.empty()) c.columns = kit::columns(c.names.size(), {{0, "User 00-49"}, {51, "ROM 50-99"}});   // after "the configuration's"
+        }
         for (int u = 0; u < 4; u++) {
             const dp4::Catalog::Algorithm* al = catalog_->algorithm(slot_alg_[u]);
             if (!al) continue;
