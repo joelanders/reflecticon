@@ -78,6 +78,65 @@ The other machines:
 
 <img width="750" alt="Eventide H949 Harmonizer" src="https://github.com/user-attachments/assets/25de8438-46a7-45a1-ad40-d8df8eb80c39" />
 
+## What's inside each one
+
+"Control" is whatever runs the panel and sets up the audio side; "Audio" is what processes the samples.
+
+* Lexicon 224
+  * Control: 8080
+  * Audio: TTL; ~100 32-bit instructions run once per sample from a writable control store, each doing one delay-memory access and one multiply-accumulate
+* AMS RMX16
+  * Control: 8085
+  * Audio: TTL, on the same boards as the DMX 15-80
+* AMS DMX 15-80s
+  * Control: 8085
+  * Audio: TTL delay memory; each pitch-change board is an 8086 with only RAM, its program uploaded from the extender ROM
+  * Pitch: one read pointer moves through ~100 ms of memory at the pitch ratio. When it has to jump back, it lands on a zero crossing (the one that ends the longest gap between crossings, a rough guess at the waveform's period). No crossfade: our ROM predates the deglitch card
+* Klark Teknik DN780
+  * Control: Z80, which works out the microcode and coefficients for each program and its settings
+  * Audio: TTL, sequenced by a timing PROM that was never dumped (we inferred its contents)
+* Ursa Major StarGate 323
+  * Control: none, just TTL and PROMs
+  * Audio: TTL; delay taps come from PROMs, a 15-bit SAR converter, modulated delay times, and the feedback goes through analog filters
+* Quantec QRS
+  * Control: a TTL sequencer microcoded from a 2716
+  * Audio: bit-serial TTL (Am25LS14 serial multipliers)
+  * Reverb: 16 comb filters, each with an allpass
+* Ursa Major Space Station SST-282
+  * Control: none, just TTL and PROMs
+  * Audio: TTL; 24 taps from a PROM, with the feedback through the analog path
+* Eventide SP2016
+  * Control: unknown (its OS ROM isn't dumped)
+  * Audio: microcoded TTL. Each program is a ROM holding bytecode that turns the knob settings into microcode
+* Behringer REV2496 V-Verb
+  * Control: ARM7
+  * Audio: ADSP-21161 SHARC, running the real firmware (with a translator to native code for speed)
+* Sony DRE-2000
+  * Control: Z80
+  * Audio: microcoded Am2901 bit-slice ALU plus a 16x16 multiplier
+* Ensoniq DP/4, DP/2
+  * Control: 6803
+  * Audio: ES5510 (ESP) chips, four in the DP/4 and two in the DP/2
+* Ensoniq DP/Pro
+  * Control: 68340
+  * Audio: two ES5511 (ESP2) chips; as far as we know no other emulator runs this chip
+* Korg DVP-1
+  * Control: µPD7811
+  * Audio: two TMS32010s
+  * Pitch: each of five voices has one read pointer with linear interpolation. Every 256 samples the DSP looks for "marks": zero crossings that best match a short template, so the marks all land at the same point in the waveform's cycle. When the pointer reaches a mark it jumps to an earlier or later mark, which is a whole number of periods away, so the splice lines up, with only a 3-sample crossfade
+  * Vocoder: repeats grains of the input at the period of the note played
+* Eventide H949 Harmonizer
+  * Control: TTL logic, no microprocessor
+  * Audio: an Am2901 bit-slice processor running 80 micro-steps per sample from PROMs
+  * Pitch: two read pointers sweep a 25 ms window. The processor puts their samples in a FIFO, and a VCO pops them at the pitch ratio, so the output clock sets the pitch. Algorithm 1 crossfades the two pointers with a triangle so a pointer is silent when it wraps (smooth, but colours the sound). Algorithm 2 plays one pointer and cuts to the other (cleaner, but glitches more often the further from 1:1)
+* Eventide H910 Harmonizer
+  * Control: none, and no ROMs: hard-wired 74C/74S logic with an ECL clock
+  * Audio: the same logic, writing at a fixed rate and reading on a VCO clock
+  * Pitch: when the read pointer wraps it jumps 1024 samples, wherever the waveform happens to be. Two outputs, one 512 samples behind the other, are crossfaded with a triangle (done in the DAC's reference voltages) so each jump happens while that output is faded out
+* TC Electronic TC 2290
+  * Control: 6803
+  * Audio: no arithmetic at all; a 1-bit delta-modulation stream (about 1 MHz) stored in DRAM, with a VCO clock for modulation
+
 ## Layout
 
 ```
