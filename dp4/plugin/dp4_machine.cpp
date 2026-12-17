@@ -135,8 +135,9 @@ public:
     // the configuration's own preset: 4 (PitchSwept Chain, unit A, pitch fed back into the reverb) and
     // 40 (DDL Plt Flanger, units C/D, delay fed back through the flanger) were still sounding at 115 s
     // after a burst; 49 (Lunar Self-Gen, units C/D) sounds at about -35 dBFS with no input at all. Of the
-    // presets in the menu, two do not die away either, on whatever units they are set: 4U 24 (Vintage Tube Amp)
-    // and 2U 67 (Blazing Phaser), both still sounding 32 s after a burst. A unit whose preset is edited (the OS's
+    // presets in the menu, one does not die away either, on whatever units it is set: 4U 24 (Vintage Tube Amp),
+    // still sounding 32 s after a burst. (2U 67, Blazing Phaser, rang only through the ES5510 core's unsaturated
+    // 0 - (-1.0), ES5510Options::sub_min_overflow; it dies away now.) A unit whose preset is edited (the OS's
     // mark, unit byte 0 bit 2) can ring far longer, so it counts as endless too, as on the DP/2. Every other
     // setting reports Info::tail_seconds (see "Tails" in shared/README.md for what it does not cover).
     double tail_seconds() const override {
@@ -151,8 +152,7 @@ public:
         const int arrangement = config == 50 ? 0 : config == 51 ? 1 : snap_.config == config ? snap_.arrangement : -1;
         for (int u = 0; u < 4; u++) {
             dp4::PresetKind k;
-            if (preset_kind(arrangement, u, &k) &&
-                ((k == dp4::PresetKind::U4 && preset(u) == 24) || (k == dp4::PresetKind::U2 && preset(u) == 67)))
+            if (preset_kind(arrangement, u, &k) && k == dp4::PresetKind::U4 && preset(u) == 24)
                 held = true;
         }
         return held ? std::numeric_limits<double>::infinity() : -1.0;

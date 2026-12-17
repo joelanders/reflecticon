@@ -75,13 +75,21 @@ struct ES5510Options {
 	// David Löwenfels (MAME issue #16704, 2026-11-03); found again by the DP/2 session (2026-12-01).
 	bool skip_after_alu_write = true;
 
+	// SUB, SUBU and CMP with B = $800000 (-1.0). MAME computes A - B as A + negate(B), and negate($800000)
+	// is $800000 again, so the overflow test sees unlike signs and never fires: SUB returns 0 - (-1.0) =
+	// -1.0 unsaturated, and V and LT are wrong for SUBU and CMP. true: V from the true difference (A and B
+	// of unlike signs, the result's sign unlike A's), so SUB saturates to $7FFFFF for A >= 0 as spec 3.3.1
+	// says ("classical saturating subtraction", A = A - B). Results, C, and every other B are unchanged.
+	// The DP/4 phaser (2U 67 Blazing Phaser) negates its sweep this way and rang without it (issue #79).
+	bool sub_min_overflow = true;
+
 	static ES5510Options dp4() { return ES5510Options(); }
 	static ES5510Options mame() {
 		ES5510Options o;
 		o.dram_words = 1u << 20; o.delay_addr = DelayAddr::Mame; o.dol_round = DolRound::Floor;
 		o.dil_alu_sign_extend = true; o.host_transfer_at_end = false; o.host_status_real = false;
 		o.host_pc_real = false; o.halt_dram_timed = false; o.spr_readback_low_ones = false;
-		o.skip_after_alu_write = false;
+		o.skip_after_alu_write = false; o.sub_min_overflow = false;
 		return o;
 	}
 };
