@@ -251,8 +251,12 @@ Before round 10 the dry path was not counted, and the check was skipped.
   rings runs the configuration's own preset: 4 (PitchSwept Chain, unit A), 40 (DDL Plt Flanger, units C/D),
   49 (Lunar Self-Gen, units C/D; it sounds at about -35 dBFS with no input at all).
 - **The menu's presets:** all 250 menu entries went through the kit's tail check, in slices
-  (`DP4_TAIL_PRESETS`, round 6). Two never die away: 4U 24 (Vintage Tube Amp) and 2U 67 (Blazing Phaser). They
-  count as endless on whatever unit they are set. Every other entry rang 21.9 s at most, within the fixed 30 s.
+  (`DP4_TAIL_PRESETS`, round 6). One never dies away: 4U 24 (Vintage Tube Amp). It counts as endless on
+  whatever unit it is set. Every other entry rang 21.9 s at most, within the fixed 30 s. 2U 67 (Blazing Phaser)
+  was a second until 2026-12-17 (issue #79): its phaser negates its sweep with `SUB`, and at the sweep's -1.0 end
+  the core returned 0 - (-1.0) = -1.0 unsaturated, flipping the second coefficient's sign, and the unit rang
+  (about -22 dBFS, swelling every 4.9 s, with no input). With `ES5510Options::sub_min_overflow` it dies away
+  within about 2 s of an impulse.
 - **The 1U presets** are not in the menu. Round 10 ran all 100 on config 43's unit A (`DP4_TAIL_1U=1`):
   none is endless, and all die away within the fixed 30 s. The longest is 1U 49, with 14.74 s to spare.
 - **What other settings get:**
@@ -279,6 +283,7 @@ and the skip timing), whose values are in the "DP/2 before" column:
 | `skip_after_alu_write`, `host_transfer_at_end`, `host_status_real`, `host_pc_real`, `halt_dram_timed`, `dol_round` | as the DP/2 | | chip | already the same in both |
 | `dil_alu_sign_extend` | false | true | chip | the ES5510's ALU is 24 bits wide. MAME's `int16 << 8` sets bits above 23 that the chip does not have, and so changes the carry of ADD/SUB/CMP for a negative DIL. |
 | `spr_readback_low_ones` | true | false | chip | the DP/4 OS ORs $0F into the value it expects back from exactly DLENGTH, ABASE, BBASE and SIGREG before it compares (`esp_write_gpr`, $C5CB). So the chip returns those four bits as 1s. The DP/2 OS (U28 1.02) has the same routine at $C255-$C2D2 (ORAA #$0F at $C28A for $F5, $F6, $F7, $F9); it retries on a mismatch and raises error $32 past its limit, so under MAME's read-back it retried those four writes. |
+| `sub_min_overflow` | true | false | chip | added 2026-12-17 (issue #79). SUB, SUBU and CMP with B = $800000: MAME's A + negate(B) gets the overflow wrong for every A, so SUB gave A - 1.0 for A >= 0 (0 - (-1.0) = -1.0) and -1.0 for A < 0, and CMP's LT was 1 for every A. The spec calls SUB saturating (3.3.1); a hardware A + ~B + 1 gets this right. Changes SUB's results and the flags of all three, with B = $800000 only. Besides the phasers' negated sweeps, B reaches -1.0 wherever a SUB takes a value that saturated there: the MAC's output on a negative overflow, or an ASL's. So loud input can now come out differently: seven of the DP/2's guitar-amp presets (176-197) peak 0.2-2.1 dB higher while playing, where an ASL8 saturated at -1.0 is negated. No DP/4 render with clipping input was compared before and after. 2U 67 (Blazing Phaser) stops ringing; see the tails above. |
 | `delay_addr` | Masked | Mame | chip | **assumed**. Neither form is checked against a chip. Masked masks DBASE, the offset and DLENGTH to the MEMSIZ address bits and then adds. MAME adds first, so bits of DBASE below the address LSB can carry into the address. They differ only where those bits are set (the DP/4 OS sets DBASE = $FFFFFF) and the offset has fraction bits. Masked keeps a delay tap where the program put it whatever the unused DBASE bits hold. |
 
 So the one model is `dp4()`'s chip switches, with `dram_words` set per board. **Agreed with the DP/2

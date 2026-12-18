@@ -75,13 +75,25 @@ struct ES5510Options {
 	// David Löwenfels (MAME issue #16704, 2026-11-03); found again by the DP/2 session (2026-12-01).
 	bool skip_after_alu_write = true;
 
+	// SUB, SUBU and CMP with B = $800000 (-1.0). MAME computes A - B as A + negate(B), and negate($800000)
+	// is $800000 again, so the overflow test is wrong for every A. A >= 0: it misses the overflow, and SUB
+	// returns A - 1.0 (0 - (-1.0) = -1.0) instead of $7FFFFF. A < 0: it sees two negatives and fires
+	// falsely, and SUB returns -1.0 instead of A + 1.0 (so SUB r,r gives -1.0, not 0, when r is -1.0). LT
+	// comes out 1 for every A, so CMP reads every A as less than -1.0. true: V from the true difference (A and
+	// B of unlike signs, the result's sign unlike A's), so SUB is spec 3.3.1's "classical saturating
+	// subtraction" (A = A - B): $7FFFFF for A >= 0, A + 1.0 for A < 0, with V and LT to match. SUBU's and
+	// CMP's results, C, and every other B are unchanged. DIFF ($7FFFFF - B) keeps MAME's flags for this B
+	// (its result is the same either way). The DP/4 phaser (2U 67 Blazing Phaser) negates its sweep this way
+	// and rang without it (issue #79).
+	bool sub_min_overflow = true;
+
 	static ES5510Options dp4() { return ES5510Options(); }
 	static ES5510Options mame() {
 		ES5510Options o;
 		o.dram_words = 1u << 20; o.delay_addr = DelayAddr::Mame; o.dol_round = DolRound::Floor;
 		o.dil_alu_sign_extend = true; o.host_transfer_at_end = false; o.host_status_real = false;
 		o.host_pc_real = false; o.halt_dram_timed = false; o.spr_readback_low_ones = false;
-		o.skip_after_alu_write = false;
+		o.skip_after_alu_write = false; o.sub_min_overflow = false;
 		return o;
 	}
 };

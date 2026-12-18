@@ -2,7 +2,7 @@
 // for dp4::Engine::set_analog(). Four channels at the machine rate, oversample 1 (its 4x output keeps the
 // images above fs/2, which would need a second resampler to the host's rate).
 //
-// It can be switched while running (set_on: the plugin's "Analog model", off by default). The model runs all the
+// It can be switched while running (set_on: the plugin's "Analog model", on by default). The model runs all the
 // time, so its filters already hold the signal when it comes on. Off, the converters alone run instead, through
 // delays as long as the model's: round(latency_in()) before the ADC, round(latency_out()) after the DAC. So the
 // machine's timing and the latency the host is told (latency(), the model's) are the same either way, within
