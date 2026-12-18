@@ -578,6 +578,18 @@ void Machine::clear() {
     std::fill(dram_[0].begin(), dram_[0].end(), 0); std::fill(dram_[1].begin(), dram_[1].end(), 0);
     std::fill(sram_.begin(), sram_.end(), 0);
     ptr_ = 0;
+    bus_lo_ = bus_hi_ = 0;
+}
+
+// The ADC (the AD22A's 16-bit linear PCM converters, manual appendix A/3): it clips. Its codes span
+// 0x8000..0x7fff on the 16-bit array-processor bus (ICMC 1985, p. 104), so its top code sits 7 bits
+// up the 23-bit bus word here: -1.0 to 1.0 - 2^-15. Past that the manual's OVERFLOW lamp lights and the
+// unit distorts; it never puts a word beyond the bus's range on it. In range, int() truncates, as Python.
+static int32_t adc(float f) {
+    constexpr double lo = -double(ONE), hi = double(ONE - (1 << 7));
+    const double v = double(f) * ONE;
+    if (v != v) return 0;
+    return (int32_t)std::max(lo, std::min(hi, v));
 }
 
 void Machine::process(const float* inL, const float* inR, float* outL, float* outR, int ns) {
@@ -599,7 +611,7 @@ void Machine::process(const float* inL, const float* inR, float* outL, float* ou
     for (int t = 0; t < ns; t++) {
         float fl = inL ? inL[t] : 0.f, fr = inR ? inR[t] : fl;
         if (mono) { fl = 0.5f * (fl + fr); fr = 0.f; }
-        int32_t xl = (int32_t)(double(fl) * ONE), xr = (int32_t)(double(fr) * ONE);   // int() truncates, as Python
+        const int32_t xl = adc(fl), xr = adc(fr);
         if (gate_on_ && G.w[0] >= 0) {   // the host's gate loop, once per tick, on the reverb ahead of the gains
             gate_peak_ = std::max(gate_peak_, float(std::max(std::abs(X[G.w[0]]), std::abs(X[G.w[1]]))) / float(ONE));
             if (++gate_t_ >= GATE_TICK) {
@@ -652,6 +664,7 @@ void Machine::process(const float* inL, const float* inR, float* outL, float* ou
             default: bus = S[(ptr_ + sc.addr) & 0x3ff]; break;
             }
             X[a] = bus;
+            bus_lo_ = std::min(bus_lo_, bus), bus_hi_ = std::max(bus_hi_, bus);
             int nx = a + 1 == n ? 0 : a + 1;
             if (L_.xr[nx]) XV[nx] = bus;
             for (auto& w : L_.dw[a]) (w.second ? D1 : D0)[(ptr_ + w.first) & 0xffff] = bus;
