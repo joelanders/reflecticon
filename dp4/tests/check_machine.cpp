@@ -1234,6 +1234,9 @@ int main(int argc, char** argv) {
             p.v[PConfig].store(14);
             p.v[PInputs34].store(1);   // the host's pair on inputs 3/4 too: C and D hear it
             p.v[POutputs].store(0);
+            // the converters alone: the Mix/Volume check below wants a silent unit to give exact zeros (-140 dB), and
+            // the analog model's coupling capacitors (0.08-1.88 Hz) leave a burst's slow decay of -90 to -170 dB
+            p.v[size_t(param("analog"))].store(0);
             auto h = host_at(p);
             h->sync();
             audio(*h, 0.5);

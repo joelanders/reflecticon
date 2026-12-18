@@ -33,7 +33,9 @@ enum P {
 constexpr int slot_param(int u, int k) { return Slot0 + u * kSlots + k; }
 
 // The analog model around the converters (core/analog_stage.hpp, from the DP/4+ analog board) always runs; the
-// "Analog model" switch picks it or the converters alone (the default), at the same latency.
+// "Analog model" switch picks it (the default) or the converters alone, at the same latency. On is the default
+// because the unit has the board: without its coupling capacitors the fixed-point loops' few LSB of DC (up to
+// -54 dBFS at idle on some presets) reach the host (issue #79).
 
 // The front-panel INPUT and OUTPUT pots (DP/4+ keypad-display board 401024101 Rev D, sheet 3): a 50k pot in
 // an inverting stage, the wiper splitting it into Ra, in series with the stage's input resistor, and Rb, in
@@ -708,7 +710,7 @@ private:
     static constexpr int kNone = std::numeric_limits<int>::min();
     dp4::Engine engine_;
     std::unique_ptr<dp4::AnalogModel> analog_;
-    bool analog_on_ = false;                  // the host's Analog model switch
+    bool analog_on_ = true;                   // the host's Analog model switch
     std::vector<uint8_t> os_, data_;
     std::atomic<int> owner_{0};   // 0 free, 1 control (loading before audio), 2 audio
     std::atomic<bool> audio_started_{false};
@@ -815,7 +817,7 @@ kit::Info make_info() {
             std::snprintf(name, sizeof name, "Unit %c parameter %d", kUnit[u], k + 1);
             i.params.push_back({id, name, K::Float, 0, 1, 0, {}, ""});
         }
-    i.params.push_back({"analog", "Analog model", K::Bool, 0, 1, 0, {}, ""});
+    i.params.push_back({"analog", "Analog model", K::Bool, 0, 1, 1, {}, ""});
     // one box as wide as two over every page: the configuration, then "Inputs" (what feeds inputs 3/4, the four
     // input pots) and "Outputs" (which outputs the host hears, the four output pots), so the box's halves split
     // between the two (rows of channels nobody hears are hidden, readouts())
@@ -886,11 +888,11 @@ kit::Info make_info() {
          "outputs 1/2 at unity). In configurations of one 4U unit, outputs 1/2 carry the whole unit and 3/4 are "
          "muted, as on the DP/4+ board, so 1/2 and 3/4 then hears outputs 1/2."},
         {"analog",
-         "Off (the default): the converters alone, 16 bits each way, band-limited by the plugin's rate converter. On: "
-         "the DP/4+ analog board around them as well, modelled from its schematic: the input stage's treble boost "
-         "(pre-emphasis) before the A/D converter, so loud treble clips sooner, as on the unit, and the matching cut "
-         "after; the reconstruction filter's shape, rising to about 2 dB up at 16 kHz, then falling off faster; the "
-         "coupling capacitors. Midband "
+         "On (the default): the DP/4+ analog board around the converters, modelled from its schematic: the input "
+         "stage's treble boost (pre-emphasis) before the A/D converter, so loud treble clips sooner, as on the unit, "
+         "and the matching cut after; the reconstruction filter's shape, rising to about 2 dB up at 16 kHz, then "
+         "falling off faster; the coupling capacitors, which keep the DC the unit's arithmetic leaves from the "
+         "output. Off: the converters alone, 16 bits each way, band-limited by the plugin's rate converter. Midband "
          "level is the same either way, and so is the latency the host is told. Assumed for the classic DP/4, which "
          "has no published schematic; one filter module on the board (M1) is taken as flat."},
     });
