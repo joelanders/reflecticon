@@ -369,7 +369,10 @@ kit::Info make_info() {
     i.settings_name = "ReflecticonDN780";
     i.rom_env = "DN780_ROMPATH";
     i.inputs = 1;                 // the unit sums its inputs to mono
-    i.tail_seconds = 20;
+    // fixed (shared/README.md, Tails): Chamber on its longest settings rings 24.5 s before its loops' noise stands.
+    // 20 s until the output coupling (core/engine.hpp) took the DC away, 2026-12-18: the DC held the end of the
+    // decay level, so the kit's tail check saw it stop at 18.2 s.
+    i.tail_seconds = 30;
     using K = kit::Param;
     std::vector<std::string> progs(kPrograms, kPrograms + kNumPrograms);
     i.params = {

@@ -301,7 +301,7 @@ public:
     void panel_key(int id, bool down) { keyq_.push(id, down); }
 
     void prepare(int host_rate, int max_block) {
-        // no converter filter modelled: the bridge band-limits at the narrower Nyquist
+        // the bridge band-limits at the narrower Nyquist (the analog model, when set, adds the board's filters)
         bridge_.setup(host_rate, max_block, kRateNum, kRateDen, 0.0, 2);
         bridge_rate_ = host_rate;
         if (analog_) analog_->reset(kFs, 2, 2);
