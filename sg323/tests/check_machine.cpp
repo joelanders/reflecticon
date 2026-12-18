@@ -5,7 +5,8 @@
 //   2. readouts for the defaults and a few settings;
 //   3. an impulse through the host: predelay heard, decay 0 vs 5, direct only;
 //   4. the kit's checks every machine runs (shared/tests/host_checks.hpp run_standard_checks);
-//   5. a live change while audio runs (room, HF EQ).
+//   5. a live change while audio runs (room, HF EQ);
+//   6. modulation on: every room and decay rings out (after noise, from silence); off oscillates.
 #define KIT_COUNT_ALLOCATIONS
 #include "../plugin/sg323_machine.hpp"
 #include "../plugin/sg323_panel.hpp"
@@ -40,6 +41,30 @@ static std::vector<float> impulse(const kit::MachineType& t, const kit::RomSet& 
         host->process(ins, ol.data() + at, orr.data() + at, n);
     }
     return ol;
+}
+
+// Half a second of noise (amp RMS, both inputs; 0 = silence) then silence, through a fresh host at
+// 48 kHz; returns the louder of the two outputs, sample by sample.
+static std::vector<float> burst(const kit::MachineType& t, const kit::RomSet& roms, kit_test::Params& p, double seconds,
+                                float amp) {
+    auto host = std::make_unique<kit::Host>(t, p.ptrs());
+    std::string err;
+    host->prepare(48000, 512);
+    host->install(t.boot(roms, "", &err));
+    const int total = int(seconds * 48000);
+    const size_t len = size_t(total);
+    std::vector<float> in(len, 0.0f), ol(len, 0.0f), orr(len, 0.0f), out(len, 0.0f);
+    std::mt19937 g(1);
+    std::normal_distribution<float> nd(0.0f, amp > 0 ? amp : 1.0f);
+    if (amp > 0)
+        for (int i = 0; i < 24000; i++) in[size_t(i)] = nd(g);
+    for (int at = 0; at < total; at += 512) {
+        int n = std::min(512, total - at);
+        const float* ins[2] = {in.data() + at, in.data() + at};
+        host->process(ins, ol.data() + at, orr.data() + at, n);
+    }
+    for (int i = 0; i < total; i++) out[size_t(i)] = std::max(std::fabs(ol[size_t(i)]), std::fabs(orr[size_t(i)]));
+    return out;
 }
 
 int main(int argc, char** argv) {
@@ -184,6 +209,59 @@ int main(int argc, char** argv) {
         for (int k = 0; k < 40; k++) host->process(zi, ol.data(), orr.data(), 256);
         kit_test::counting = false;
         check(kit_test::allocations == 0, "taking the new coefficients and taps does not allocate");
+    }
+
+    // Modulation on (the default) must ring out at every setting. With it off the unit is in the factory
+    // MOD DIS test mode, which the service manual says oscillates: the last check pins that down too, so
+    // the switch's help text stays true.
+    std::printf("6. modulation on: every room and decay rings out, after noise and from silence\n");
+    {
+        auto db = [](double x) { return 20.0 * std::log10(x + 1e-30); };
+        auto rms = [](const std::vector<float>& v, double a, double b) {
+            double e = 0;
+            size_t i0 = size_t(a * 48000), i1 = std::min(v.size(), size_t(b * 48000));
+            for (size_t i = i0; i < i1; i++) e += double(v[i]) * v[i];
+            return std::sqrt(e / double(i1 - i0));
+        };
+        auto peak = [](const std::vector<float>& v, double a) {
+            float pk = 0;
+            for (size_t i = size_t(a * 48000); i < v.size(); i++) pk = std::max(pk, v[i]);
+            return double(pk);
+        };
+        const double secs = 10.0;
+        double worst_drop = 1e9, worst_late = -1e9, worst_sil = -1e9;
+        std::string at_drop, at_late, at_sil;
+        for (int room = 0; room < 8; room++)
+            for (int decay = 0; decay < 8; decay++) {
+                const std::string where = "room " + std::to_string(room + 1) + " decay " + std::to_string(decay);
+                kit_test::Params p(t.info);
+                p.v[Room].store(float(room));
+                p.v[Decay].store(float(decay));
+                auto a = burst(t, roms, p, secs, 0.3f), s = burst(t, roms, p, secs, 0.0f);
+                const double in_db = db(0.3), late_db = db(rms(a, secs - 1.0, secs));
+                const double late_pk = db(peak(a, secs - 2.0)), sil_pk = db(peak(s, 0.0));
+                if (in_db - late_db < worst_drop) worst_drop = in_db - late_db, at_drop = where;
+                if (late_pk > worst_late) worst_late = late_pk, at_late = where;
+                if (sil_pk > worst_sil) worst_sil = sil_pk, at_sil = where;
+            }
+        char buf[200];
+        std::snprintf(buf, sizeof buf, "after noise: the last second is at least 40 dB below the input burst (least %.1f dB, %s)",
+                      worst_drop, at_drop.c_str());
+        check(worst_drop >= 40.0, buf);
+        std::snprintf(buf, sizeof buf, "after noise: the last 2 s peak below -50 dBFS (highest %.1f dBFS, %s)", worst_late,
+                      at_late.c_str());
+        check(worst_late < -50.0, buf);
+        std::snprintf(buf, sizeof buf, "from silence: the output peaks below -50 dBFS over %.0f s (highest %.1f dBFS, %s)",
+                      secs, worst_sil, at_sil.c_str());
+        check(worst_sil < -50.0, buf);
+
+        kit_test::Params off(t.info);   // Room 3, position 5 (3.0 s), modulation off
+        off.v[Modulation].store(0.0f);
+        auto o = burst(t, roms, off, 4.0, 0.0f);
+        const double o_db = db(rms(o, 3.0, 4.0));
+        std::snprintf(buf, sizeof buf, "modulation off (MOD DIS) at room 3 decay 5 oscillates from silence, as the "
+                                       "service manual says (last second %.1f dBFS RMS)", o_db);
+        check(o_db > -20.0, buf);
     }
 
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
