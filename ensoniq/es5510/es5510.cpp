@@ -62,6 +62,18 @@ static inline int32_t saturate(int32_t value, uint8_t &flags, bool negative) {
 
 static inline int32_t negate(int32_t value) { return ((value ^ 0x00ffffff) + 1) & 0x00ffffff; }
 
+// A - B as MAME does it (A + negate(B)); with min_overflow, V and LT come from the true difference, which
+// differs from MAME's only for B = $800000, whose negation wraps to itself (Options::sub_min_overflow).
+static inline int32_t sub(int32_t a, int32_t b, uint8_t &flags, bool min_overflow) {
+	int32_t const result = add(a, negate(b), flags);
+	if (min_overflow && (b & 0x00ffffff) == 0x00800000) {
+		bool const overflow = ((a ^ b) & (a ^ result) & 0x00800000) != 0;
+		flags = setFlagTo(flags, FLAG_V, overflow);
+		flags = setFlagTo(flags, FLAG_LT, overflow != isFlagSet(flags, FLAG_N));
+	}
+	return result;
+}
+
 static inline int32_t asl(int32_t value, int shift, uint8_t &flags) {
 	const int32_t src24 = value & 0x00ffffff;
 	const bool carry = BIT(src24, 24 - shift);
@@ -503,10 +515,10 @@ int32_t ES5510::alu_operation(uint8_t op, int32_t a, int32_t b, uint8_t &flags) 
 	int32_t tmp;
 	switch (op) {
 	case 0x0: tmp = add(a, b, flags); if (isFlagSet(flags, FLAG_V)) ++alu_saturations; return saturate(tmp, flags, (a & 0x00800000) != 0);
-	case 0x1: tmp = add(a, negate(b), flags); if (isFlagSet(flags, FLAG_V)) ++alu_saturations; return saturate(tmp, flags, (a & 0x00800000) != 0);
+	case 0x1: tmp = sub(a, b, flags, opt.sub_min_overflow); if (isFlagSet(flags, FLAG_V)) ++alu_saturations; return saturate(tmp, flags, (a & 0x00800000) != 0);
 	case 0x2: return add(a, b, flags);
-	case 0x3: return add(a, negate(b), flags);
-	case 0x4: add(a, negate(b), flags); return a;
+	case 0x3: return sub(a, b, flags, opt.sub_min_overflow);
+	case 0x4: sub(a, b, flags, opt.sub_min_overflow); return a;
 	case 0x5: a &= b; flags = setFlagTo(flags, FLAG_N, (a & 0x00800000) != 0); flags = setFlagTo(flags, FLAG_Z, a == 0); return a;
 	case 0x6: a |= b; flags = setFlagTo(flags, FLAG_N, (a & 0x00800000) != 0); flags = setFlagTo(flags, FLAG_Z, a == 0); return a;
 	case 0x7: a ^= b; flags = setFlagTo(flags, FLAG_N, (a & 0x00800000) != 0); flags = setFlagTo(flags, FLAG_Z, a == 0); return a;

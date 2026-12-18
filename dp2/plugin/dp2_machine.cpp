@@ -35,7 +35,7 @@ enum P {
     NumParams
 };
 // The 2U presets that hold what they are given for good (tail_seconds(); core/SOURCE.md, "Endless tails").
-constexpr int kEndless[] = {56, 90};
+constexpr int kEndless[] = {56};
 
 constexpr int slot_param(int u, int s) { return s < kFirstSlots ? (u ? SlotB : SlotA) + s : u ? SlotB24 : SlotA24; }
 constexpr int bypass_param(int u) { return u ? BypassB : BypassA; }
@@ -90,8 +90,10 @@ public:
     long latency() const override { return engine_.latency(); }
     bool live_readouts() const override { return true; }
     // Some ROM programs hold what they are given for good (kEndless): 56 (30th St. Station) settles into a
-    // steady -65 dBFS cycle 35 dB under a burst, 90 (Blazing Phaser) feeds back at a loop gain of 1 or more
-    // and keeps sounding near -27 dBFS (both measured to 115 s); bank 2's are in core/SOURCE.md. An edited
+    // steady -65 dBFS 35 dB under a burst (measured to 115 s): a DC of 14-18 LSB the loop's rounding keeps,
+    // which the unit's output coupling would block and this machine, with no analog stage, passes. 90
+    // (Blazing Phaser) was endless until the ES5510 core's SUB saturated 0 - (-1.0)
+    // (ES5510Options::sub_min_overflow, issue #79): it now rings about 3 s. Bank 2's are in core/SOURCE.md. An edited
     // program can ring longer than any fixed figure (Versatile Hall's decay goes to 250 s), so it reports no
     // end either. Every other program reports Info::tail_seconds (see "Tails" in shared/README.md). How the
     // list was made (all 200 programs at 40 s, then 115 s on those that rang to the end) and the gap it

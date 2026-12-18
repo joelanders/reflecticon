@@ -254,8 +254,9 @@ int main(int argc, char** argv) {
         spec.change_param = PConfig, spec.change_to = 21.0f, spec.settle_seconds = 3.0;   // Bloom Room -> Rm1 Rm2 Hall
         spec.panel_key = {{dp4plug::KeyRight, dp4plug::KeySelect}, PConfig, 3.0};     // > SELECT: configuration 15
         spec.panel_override = {{dp4plug::KeyRight, dp4plug::KeySelect}, PConfig, 21.0f, 3.0};   // the host sets 21 first
-        // the longest decaying configuration (45 rings 11.2 s of the 30 s), and three that never stop; and the
-        // two menu presets that never stop. The menu's 250 entries take about 45 minutes, so every tenth runs
+        // the longest decaying configuration (45 rings 11.2 s of the 30 s), and three that never stop; the
+        // menu preset that never stops, and 2U 67, which rang only through the core's unsaturated 0 - (-1.0)
+        // (ES5510Options::sub_min_overflow) and must now die away within the fixed 30 s. The menu's 250 entries take about 45 minutes, so every tenth runs
         // (DP4_TAIL_EVERY=1 runs them all).
         spec.tail_settings = {{"config 45, The Pad Maker", {45}}, {"config 4, PitchSwept Chain", {4}},
                               {"config 40, DDL Plt Flanger", {40}}, {"config 49, Lunar Self-Gen", {49}},
@@ -1239,6 +1240,9 @@ int main(int argc, char** argv) {
             p.v[PConfig].store(14);
             p.v[PInputs34].store(1);   // the host's pair on inputs 3/4 too: C and D hear it
             p.v[POutputs].store(0);
+            // the converters alone: the Mix/Volume check below wants a silent unit to give exact zeros (-140 dB), and
+            // the analog model's coupling capacitors (0.08-1.88 Hz) leave a burst's slow decay of -90 to -170 dB
+            p.v[size_t(param("analog"))].store(0);
             auto h = host_at(p);
             h->sync();
             audio(*h, 0.5);

@@ -52,6 +52,14 @@ there), and copied:
 - then: Gated Reverb's decay (a handler segment ended one statement early), three Stereo Room
   segment ends, Generic Reverb (an unrun handler, and XPROD rows scaled 128x too hard).
 
+Then (2026-12-18), here only (the project's `emu/` copy still lacks it): the ADC clips. Host input
+was turned into bus words with no limit, so 1.5 went raw into DRAM, SRAM, the DACs and the XPROD latch.
+The AD22A's converters are 16-bit linear PCM (manual, appendix A/3) on the 16-bit array-processor bus
+(ICMC 1985, p. 104), so input is now held to their code range, -1.0 to 1.0 - 2^-15 (`adc()` in
+`sp2016.cpp`); the manual's OVERFLOW lamp and "3 dB below clipping" describe the same limit. Input
+inside that range gives bit-identical output, so `emu/check.sh`'s vectors are untouched.
+`Machine::bus_lo()`/`bus_hi()` record the bus's extremes for `sp2016_check_machine`'s check 8.
+
 ## Documents, dumps and thanks
 
 - **Eventide**: Hoge and Agnello, "A Low-Cost Development System for Digital Audio Signal

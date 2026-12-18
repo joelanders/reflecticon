@@ -38,6 +38,18 @@ How the C++ core compares with the Python model is in the project's note
 - The core still matches the project's `cpp/run.cpp` (`-ffp-contract=off`) byte for byte on 1 s of noise;
   `sg323_check_machine` all passed; pluginval strictness 10 (VST3, GUI tests skipped) SUCCESS.
 
+2026-12-18, Modulation off (an idle-noise audit found it oscillating at full scale):
+- This is the hardware, not a bug. Off is the factory MOD DIS test mode: a jumper across pins 1 and 8 of
+  the SW9 socket (empty on the PCB, silkscreened MOD DIS / Z DELAY / WG DIS / SIGN DIS) clears the
+  modulation counter. The service manual's test-mode section says the unit then "no longer acts as a
+  reverberator", is meant to be used with the junction of R74 and R90 shorted to ground, and without that
+  will go into oscillation. The model's off (MODDIS high: the 0804/0807 outputs off, the pulled-up bus
+  reads 0xFF, so every F tap sits at its 0806 ceiling) and the counter held at 0 both run away from Decay
+  position 2 or 3 in every room; with modulation on every room decays.
+- The switch stays, default on; its help text now says what off is. `sg323_check_machine` section 6:
+  modulation on, every room and decay rings out after noise and stays quiet from silence; off, room 3
+  decay 5 oscillates from silence.
+
 ## Documents, dumps and thanks
 
 - **Robert "ravettel"** (https://github.com/ravettel/UrsaMajorStargate323, MIT): the six PROM dumps the

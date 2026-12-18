@@ -7,7 +7,8 @@
 //   4. the kit's checks every machine runs (shared/tests/host_checks.hpp run_standard_checks);
 //   5. knob changes while audio runs take no allocation on the audio thread, and keep the tail;
 //   6. the front panel's keys, slider and display as the manual describes them;
-//   7. the meters, MONITOR and OVERFLOW against a sine.
+//   7. the meters, MONITOR and OVERFLOW against a sine;
+//   8. an input past full scale: the ADC clips it, so no word on the bus leaves the bus's range.
 #define KIT_COUNT_ALLOCATIONS
 #include "../plugin/sp2016_machine.hpp"
 #include "../plugin/sp2016_panel.hpp"
@@ -348,6 +349,27 @@ int main(int argc, char** argv) {
         std::this_thread::sleep_for(std::chrono::milliseconds(700));   // the meters fall 20 dB/s, OVERFLOW holds 150 ms
         kit_test::run_sine(*h, 0.3, 0.316f);
         check(bars() == "1111100000 1111100000" && !over(), "back to -10 dB: OVERFLOW out, the meters fallen [" + bars() + "]");
+    }
+
+    std::printf("8. an input past full scale (the input fader goes to +5 dB)\n");
+    for (const char* name : {"Room Reverb", "Gated Reverb"}) {
+        size_t p = 0;
+        while (p < P.size() && std::string(P[p].name) != name) p++;
+        size_t slot = 0;
+        for (; slot < t.info.roms.size(); slot++)
+            if (t.info.roms[slot].known[0].label == P[p].rom) break;
+        sp::Machine m;
+        m.load_rom(roms.bytes(slot));
+        m.select(int(p));
+        const int n = static_cast<int>(sp::FS);   // a second of a 1.5 full-scale 441 Hz sine, both inputs
+        std::vector<float> in(static_cast<size_t>(n)), l(in.size()), r(in.size());
+        for (int i = 0; i < n; i++) in[size_t(i)] = 1.5f * float(std::sin(2 * M_PI * 441.0 * i / sp::FS));
+        m.process(in.data(), in.data(), l.data(), r.data(), n);
+        const bool fin = std::all_of(l.begin(), l.end(), [](float v) { return std::isfinite(v); }) &&
+                         std::all_of(r.begin(), r.end(), [](float v) { return std::isfinite(v); });
+        check(m.bus_lo() >= -sp::ONE && m.bus_hi() <= sp::ONE - 1 && fin && std::max(peak(l), peak(r)) <= 1.0f,
+              std::string(name) + ": a 1.5 sine keeps every bus word in [-1, 1): " + std::to_string(double(m.bus_lo()) / sp::ONE) +
+                  " to " + std::to_string(double(m.bus_hi()) / sp::ONE));
     }
 
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
