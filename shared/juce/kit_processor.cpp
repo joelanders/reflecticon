@@ -93,13 +93,32 @@ Processor::Processor(const MachineType& type)
 
 Processor::~Processor() { stopTimer(); }
 
+// Move a settings file from where an older release kept it to where it now lives, once: only when there is no
+// new one yet. Its folder goes too if nothing else is left in it (a user may have put ROMs there; then it stays,
+// and the remembered paths still find them).
+[[maybe_unused]] static void moveOldSettings(const juce::File& old, const juce::File& now) {
+    if (now.exists() || !old.existsAsFile()) return;
+    if (!now.getParentDirectory().createDirectory() || !old.moveFileTo(now)) return;
+    auto folder = old.getParentDirectory();
+    if (folder.getNumberOfChildFiles(juce::File::findFilesAndDirectories) == 0) folder.deleteFile();
+}
+
 juce::PropertiesFile& Processor::settings() {
     if (!settings_) {
+        const juce::String name = type_.info.settings_name;
         juce::PropertiesFile::Options o;
-        o.applicationName = type_.info.settings_name;
+        o.applicationName = name;
         o.filenameSuffix = ".settings";
         o.osxLibrarySubFolder = "Application Support";
-        o.folderName = type_.info.settings_name;
+#if JUCE_LINUX || JUCE_BSD
+        // On Linux PropertiesFile puts folderName straight under the home folder, so name ~/.config ourselves, as
+        // JUCE's standalone wrapper does (it ignores $XDG_CONFIG_HOME, as JUCE's userApplicationDataDirectory
+        // does). Up to v0.5.0-alpha.1 the settings were in ~/<name>/; bring them across so the ROMs stay found.
+        o.folderName = "~/.config/" + name;
+        moveOldSettings(juce::File("~/" + name).getChildFile(name + ".settings"), o.getDefaultFile());
+#else
+        o.folderName = name;
+#endif
         settings_ = std::make_unique<juce::PropertiesFile>(o);
     }
     return *settings_;
