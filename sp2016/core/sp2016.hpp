@@ -127,6 +127,10 @@ public:
     void set_gate(bool on) { gate_on_ = on; }   // off: the gate stays open (the reference vectors)
     void process(const float* inL, const float* inR, float* outL, float* outR, int n);
     const std::string& error() const { return err_; }
+    // The lowest and highest word put on the bus since construction or clear(): every DRAM, SRAM, DAC
+    // and XPROD word passes through it. A check that the machine stays in the bus's range [-ONE, ONE).
+    int32_t bus_lo() const { return bus_lo_; }
+    int32_t bus_hi() const { return bus_hi_; }
     const std::vector<Word>& words() const { return cur_->W; }
     int program() const { return cur_->program; }
 
@@ -145,6 +149,7 @@ private:
     int32_t gate_g_ = 0x7fff;
     int gate_t_ = 0;
     float gate_peak_ = 0;
+    int32_t bus_lo_ = 0, bus_hi_ = 0;
 };
 
 }  // namespace sp
