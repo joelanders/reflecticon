@@ -1,8 +1,8 @@
 // The hook for the analog stages around the ESPs (the input amplifiers and ADCs, the DACs and output
 // filters), shared by the DP/4 and DP/2 machines. A machine with no stage set runs the converters alone
-// (adc_plain, dac_plain): bypass, the default until the user decides on a model. A model plugs in by
-// deriving from AnalogStage (dp4/core/analog_stage.hpp wraps the DP/4's); the machine calls it on every
-// frame at its own sample rate, in its audio thread.
+// (adc_plain, dac_plain). A model plugs in by deriving from AnalogStage (dp4/core/analog_stage.hpp wraps the
+// DP/4's, which both plugins set, on by default); the machine calls it on every frame at its own sample rate,
+// in its audio thread.
 #pragma once
 #include <cmath>
 #include <cstdint>

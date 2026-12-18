@@ -68,9 +68,23 @@ impulse peaks 93, 100 and 184 samples late at 44.1, 48 and 96 kHz, the rate brid
 - **The DP/Pro Reference Manual v1.10** (Ensoniq) for the front panel's layout and the controls' names
   (`plugin/dppro_panel.hpp`).
 
+## Output coupling
+
+**(2026-12-18, `core/engine.hpp`, `kCouplingHz`.)** Each output goes through a first-order high-pass at 1 Hz after
+the converters (`shared/core/coupling.hpp`), standing in for the coupling of the analog output stage, which is
+not otherwise modelled. The effects' fixed-point loops hold a DC at idle (floor-truncated MAC outputs in recursive
+filters; ThE BooMer's sub-bass loop more), and without the high-pass it reached the host: in a sweep of the 134
+ROM effects (2 s of noise, then idle) 77 kept more than 1 LSB (16-bit) and the most was 18 LSB (FasT ComPressoR).
+Where the corner comes from: nowhere specific. No DP Pro schematic is to hand and neither the Reference Manual nor
+the OS gives a corner, a filter or an offset limit (the research project's converter notes, 2026-12-07); the
+outputs are taken to be AC-coupled, as audio outputs of the time are. 1 Hz is of the order of the family's one
+documented output coupling, the DP/4+ board's 0.78 Hz (`dp4/core/analog.h`; a different design, so only the order
+carries over), and far enough below the band to leave it alone (-0.01 dB at 20 Hz), while a held DC dies in about
+a second.
+
 ## Not modelled
 
-The analog stages (input and output, the -10/+4 switch, the Input Level knob), the digital I/O option, MIDI (in,
+The analog stages (input and output, the -10/+4 switch, the Input Level knob; but see Output coupling), the digital I/O option, MIDI (in,
 out, program changes, controllers), the foot switches, the converters' own delay. The plugin's input meets the
 converters at full scale. The Headroom meter is the plugin's own (`dppro_machine.cpp`), metering what the converters
 get and send.

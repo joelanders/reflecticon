@@ -1,6 +1,9 @@
 // The DP/4's analog model (analog.h, from the DP/4+ analog board schematic) as an ensoniq::AnalogStage,
-// for dp4::Engine::set_analog(). Four channels at the machine rate, oversample 1 (its 4x output keeps the
-// images above fs/2, which would need a second resampler to the host's rate).
+// for dp4::Engine::set_analog() and dp2::Engine::set_analog() (the DP/2 has no schematic; the DP/4+ board stands
+// in for it). Up to four channels at the machine rate (the two machines' rates are the same, 4,608,000 / 129 =
+// 1,536,000 / 43 Hz), oversample 1 (its 4x output keeps the images above fs/2, which would need a second
+// resampler to the host's rate). A machine with fewer channels (reset()'s counts) runs the model's first ones,
+// the rest fed silence.
 //
 // It can be switched while running (set_on: the plugin's "Analog model", on by default). The model runs all the
 // time, so its filters already hold the signal when it comes on. Off, the converters alone run instead, through
@@ -27,7 +30,8 @@ public:
     int delay_in() const { return din_; }
     int delay_out() const { return dout_; }
 
-    void reset(double, int, int) override {
+    void reset(double, int inputs, int outputs) override {
+        nin_ = std::clamp(inputs, 0, 4), nout_ = std::clamp(outputs, 0, 4);
         a_.setup(level_, 1, true);
         din_ = std::clamp(int(std::lround(a_.latency_in())), 0, kRing - 1);
         dout_ = std::clamp(int(std::lround(a_.latency_out())), 0, kRing - 1);
@@ -40,11 +44,13 @@ public:
     void adc(const float* in, int16_t* codes) override {
         const float target = on() ? 1.0f : 0.0f;
         g_ = g_ < target ? std::min(target, g_ + step_) : std::max(target, g_ - step_);
+        float x[4] = {};
+        std::copy(in, in + nin_, x);
         int16_t m[4];
-        a_.adc_interleaved(in, 1, m);
+        a_.adc_interleaved(x, 1, m);
         const int rd = (pos_ - din_ + kRing) % kRing;
-        for (int k = 0; k < 4; k++) {
-            in_ring_[k][pos_] = in[k];
+        for (int k = 0; k < nin_; k++) {
+            in_ring_[k][pos_] = x[k];
             const int16_t p = ensoniq::adc_plain(in_ring_[k][rd]);
             if (g_ >= 1.0f) codes[k] = m[k];
             else if (g_ <= 0.0f) codes[k] = p;
@@ -52,10 +58,12 @@ public:
         }
     }
     void dac(const int16_t* codes, float* out) override {
+        int16_t c[4] = {};
+        std::copy(codes, codes + nout_, c);
         float m[4];
-        a_.dac_interleaved(codes, 1, m);
+        a_.dac_interleaved(c, 1, m);
         const int rd = (pos_ - dout_ + kRing) % kRing;
-        for (int k = 0; k < 4; k++) {
+        for (int k = 0; k < nout_; k++) {
             out_ring_[k][pos_] = codes[k];
             const float p = ensoniq::dac_plain(out_ring_[k][rd]);
             out[k] = g_ >= 1.0f ? m[k] : g_ <= 0.0f ? p : g_ * m[k] + (1.0f - g_) * p;
@@ -71,6 +79,7 @@ private:
     std::atomic<bool> on_{false};
     float g_ = 0.0f, step_ = 0.0f;      // the model's share, 0 (off) to 1 (on), and its step per frame
     int din_ = 0, dout_ = 0, pos_ = 0;
+    int nin_ = 4, nout_ = 4;            // the machine's channels (reset())
     float in_ring_[4][kRing] = {};
     int16_t out_ring_[4][kRing] = {};
 };

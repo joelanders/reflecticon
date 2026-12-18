@@ -48,6 +48,17 @@ to the board, and it is the same here:
   `spr_readback_low_ones` alone accounts for 40, 74, 77, 83 and 98 (the OS no longer writes those four registers
   again); in the other eight it and `delay_addr` both play a part.
 
+**The analog model (2026-12-18, `plugin/dp2_machine.cpp`, "Analog model", on by default).** The DP/4's model of
+the DP/4+ analog board (`../../dp4/core/analog_stage.hpp`, `analog.h`: input pre-emphasis, the reconstruction
+filter and de-emphasis, the coupling capacitors, 0.78 Hz on the outputs), run on the DP/2's two channels (its
+first two; the machines' rates are the same, 1,536,000 / 43 = 4,608,000 / 129 Hz). There is no DP/2 schematic: the
+DP/4+ board stands in for it, as it already does for the pots and the level LEDs (assumed the same circuit). On is
+the default for the same reason as on the DP/4 (issue #79): without the coupling capacitors the fixed-point loops'
+DC at idle reached the host, a median 2 LSB over the 200 2-Unit Presets after 2 s of noise, 4 LSB or more on 51 of
+them, and 388 LSB (-38.5 dBFS) on 187 Fat Flanged Amp even with no input. Off runs the converters alone, delayed by
+as much as the model, so the latency the host is told is the same either way; a switch of it alone posts nothing
+to the OS, as the pots do.
+
 **The plugin's Mix (2026-12-03).** Besides each unit's own Mix entry, the plugin has the kit's Mix
 (`Info::mix_group` "In / Out"), one wet/dry for the whole machine: with the two units in series no one unit's
 Mix takes the sound from dry to wet. It defaults to 100 % wet (the unit as it is) and delays its dry by the
@@ -62,8 +73,11 @@ endless one (`shared/README.md`, Tails: endless only where the unit is known to 
   Preset as the unit holds them after a cold start, 40 s each, then 115 s on the ones that rang to the end.
   Bank 1 (0-99, private project, round 5): 56 settles at a steady -65 dBFS and 90 kept feeding back near -27
   dBFS; both still sounded at 115 s. 56's level is DC, not a cycle: 14-18 LSB, depending on what went in, that
-  the loop's rounding holds (AC about -91 dBFS; with no input it stays at 0). The unit's output coupling would
-  block it; this machine has no analog stage, so it stays endless here. 90 was the ES5510 core's unsaturated
+  the loop's rounding holds (AC about -91 dBFS; with no input it stays at 0). Since the analog model (on by
+  default, 2026-12-18) its output coupling blocks the DC: 56 falls 57 dB within 5 s of the burst and then stands
+  at the loop's noise, -93 dBFS, 56-58 dB under the burst and wandering by a dB or two to 115 s. The kit's tail
+  check counts that as ring (60 dB down is rung out; it is not steady enough to count as left standing), so 56
+  stays endless, with the model on or off. 90 was the ES5510 core's unsaturated
   `0 - (-1.0)` (ES5510Options::sub_min_overflow, added 2026-12-17; 90 left the list 2026-12-18; issue #79): its phaser builds the second all-pass
   coefficient as `SUB` (ESP A pc 14, r93 = 0 - r92), which flipped sign at the sweep's -1.0 end. With the fix it
   rings 2.98 s and leaves the list; the kit's tail check still runs it. Of the rest the longest is 69, Delay & Reverb 2, 21.3 s. Bank 2

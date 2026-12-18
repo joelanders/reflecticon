@@ -40,15 +40,16 @@
 //      unit B's rows hidden exactly where the OS's EDIT pages with B pressed show unit A's), a
 //      configuration from the panel (CONFIG, SELECT, the knob, SELECT) and WRITE/CANCEL, bypass and its
 //      mode (dry or silent, heard; a program load keeps it), the latency the host is told (an impulse with
-//      both units bypassed after the boot, at three rates), the INPUT 1, INPUT 2 and OUTPUT pots (input 2
+//      both units bypassed after the boot, at three rates), the Analog model switch (the latency told the same
+//      off and on, 187's DC with no input gone when on), the INPUT 1, INPUT 2 and OUTPUT pots (input 2
 //      heard on a stereo configuration, a pot move keeping a configuration), no allocation while they
 //      change, and a saved session keeping the edits. Every catalog label is from the OS's words (none
 //      empty or numbered). 1-Unit Preset A and B: the 1U presets' 200 names as the unit holds them, each
 //      loaded from the host (configuration 52 first when the one running takes none) and shown on the
 //      display; -1 beside a preset the configuration's own unit; the kinds in turn (Configuration 11,
 //      Configuration -1, 2-Unit Preset 150, 2-Unit Preset -1), each setting the other to -1; unit B's
-//      hidden while one 2U algorithm spans both; the ids (program 0, presetA 56, presetB 57, config 58 of
-//      59 parameters). The kit's tail check runs on all 200 2-Unit Presets (the preset menu).
+//      hidden while one 2U algorithm spans both; the ids (program 0, presetA 56, presetB 57, config 58,
+//      analog 59 of 60 parameters). The kit's tail check runs on all 200 2-Unit Presets (the preset menu).
 #define KIT_COUNT_ALLOCATIONS
 #include "../plugin/dp2_machine.hpp"
 #include "../plugin/dp2_panel.hpp"
@@ -1572,14 +1573,14 @@ int main(int argc, char** argv) {
             const auto r2b = h.readouts();
             const std::string m23 = r0.param[size_t(a23)];
             const bool ids = a24 == 54 && S(1, 23) == 55 && param("presetA") == 56 && param("presetB") == 57 && param("config") == 58 &&
-                             t.info.params.size() == 59;
+                             param("analog") == 59 && t.info.params.size() == 60;
             check(ids && shown.compare(16, 5, "A:DST") == 0 && r0.label[size_t(a24)] == "Gate Release Time" &&
                       r0.label[size_t(a23)] == "GainChange" && m23.size() > 2 && m23.compare(m23.size() - 2, 2, "dB") == 0 &&
                       r0.choices && (*r0.choices)[size_t(a23)].meter && r1b.param[size_t(a24)] == "10.0s" &&
                       r2b.param[size_t(a24)] == "500ms" && r1b.status.empty() && r2b.status.empty(),
                   "entry 24 (FuzzBox in user program 1's unit A, " + shown.substr(16, 16) + "): a24 [" + r0.label[size_t(a24)] + " " +
                       r0.param[size_t(a24)] + "], set to the top [" + r1b.param[size_t(a24)] + "], the middle [" + r2b.param[size_t(a24)] +
-                      "]; a23 [" + r0.label[size_t(a23)] + " " + r0.param[size_t(a23)] + "] (a meter); ids: a24 54, b24 55, presetA 56, presetB 57, config 58 of " +
+                      "]; a23 [" + r0.label[size_t(a23)] + " " + r0.param[size_t(a23)] + "] (a meter); ids: a24 54, b24 55, presetA 56, presetB 57, config 58, analog 59 of " +
                       std::to_string(t.info.params.size()) + (ids ? "" : " (not as they were)") +
                       (r.status.empty() ? "" : " (" + r.status + ")"));
             (void)r1, (void)r2;
@@ -1703,6 +1704,41 @@ int main(int argc, char** argv) {
             }
             check(ok, "latency: program 69 with both units bypassed by the host after the boot, an impulse on both inputs:" + seen +
                           " (told: the rate bridge and the dry path's mean, 2.5 machine samples)");
+        }
+
+        // the Analog model switch (the DP/4's model of the DP/4+ board): shown, the latency told the same off and
+        // on, and its output coupling taking away the DC 187 Fat Flanged Amp's loops hold with no input at all
+        {
+            const int an = param("analog");
+            long hl[2] = {0, 0};
+            double dc[2] = {0, 0};
+            std::string row[2];
+            for (int on = 0; on < 2; on++) {
+                Params p(t.info);
+                p.v[0].store(187.0f);
+                p.v[size_t(an)].store(float(on));
+                kit::Host h(t, p.ptrs());
+                std::string err;
+                h.prepare(48000, 512);
+                h.install(t.boot(roms, "", &err));
+                run_audio(h, 4.0);
+                const int total = 48000;
+                std::vector<float> z(size_t(total), 0.0f), l(z.size()), r(z.size());
+                for (int a = 0; a < total; a += 512) {
+                    const float* ins[2] = {z.data() + a, z.data() + a};
+                    h.process(ins, l.data() + a, r.data() + a, std::min(512, total - a));
+                }
+                double sl = 0, sr = 0;
+                for (int i = 0; i < total; i++) sl += l[size_t(i)], sr += r[size_t(i)];
+                dc[on] = std::max(std::fabs(sl), std::fabs(sr)) / total * 32768.0;
+                h.refresh_readouts();
+                hl[on] = h.latency();
+                row[on] = h.readouts().param[size_t(an)];
+            }
+            char b[200];
+            std::snprintf(b, sizeof b, "Analog model: shown, the latency told %ld off and %ld on; 187 with no input, DC %.1f LSB off, %.2f on",
+                          hl[0], hl[1], dc[0], dc[1]);
+            check(hl[0] == hl[1] && hl[0] > 0 && row[0] == " " && row[1] == " " && dc[0] > 100 && dc[1] < 0.5, b);
         }
 
         // INPUT 2 heard: 1 Src: Stereo In (the configuration after the first, both units dry) from the panel,

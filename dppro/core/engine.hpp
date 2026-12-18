@@ -21,6 +21,10 @@
 //
 // Before audio starts, run_until_idle() runs the driver on the calling thread instead.
 //
+// Output coupling: each output goes through a first-order high-pass at kCouplingHz (1 Hz) after the converters,
+// standing in for the analog output stage's coupling, which no document gives (core/SOURCE.md, "Output
+// coupling"). Without it the effects' truncation DC (over 1 LSB on 77 of the 134 ROM effects) reached the host.
+//
 // The panel (Machine::panel_key): a key or a Value knob detent goes to the unit as the panel's serial line
 // sends it. A key moves both chips' load generations (the panel may load or edit anything), and the driver
 // sends nothing of the host's until the keys have been quiet for kQuiet; the host then adopts what the OS holds
@@ -33,6 +37,7 @@
 // the image it booted from (or nothing) before then.
 #pragma once
 #include "unit.hpp"
+#include "../../shared/core/coupling.hpp"
 #include "../../shared/core/mailbox.hpp"
 #include "../../shared/core/panel.hpp"
 #include "../../shared/core/rate_bridge.hpp"
@@ -200,7 +205,10 @@ public:
     void prepare(int host_rate, int max_block) {
         bridge_.setup(host_rate, max_block, kRate, 1, 0.0, 2);
         bridge_rate_ = host_rate;
+        coupling_.setup(kCouplingHz, double(kRate));
     }
+    // The output coupling's corner: a stand-in (core/SOURCE.md, "Output coupling").
+    static constexpr double kCouplingHz = 1.0;
     // The host's latency: the rate bridge and the converters' path through the machine (kDryPath frames at the
     // machine's rate: an input sample reaches the output that many frames later on a dry setting).
     long latency() const { return bridge_.latency() + std::lround(kDryPath * double(bridge_rate_) / double(kRate)); }
@@ -252,7 +260,8 @@ public:
                 float iv[2 * kTick], ov[2 * kTick];
                 for (int j = 0; j < k; j++) iv[2 * j] = x[0][i + j], iv[2 * j + 1] = x[1][i + j];
                 u_->run(size_t(k), iv, ov);
-                for (int j = 0; j < k; j++) l[i + j] = ov[2 * j], r[i + j] = ov[2 * j + 1];
+                for (int j = 0; j < k; j++)
+                    l[i + j] = float(coupling_.run(0, ov[2 * j])), r[i + j] = float(coupling_.run(1, ov[2 * j + 1]));
                 i += k;
                 if (u_->frames() % kTick == 0) tick();
             }
@@ -453,6 +462,7 @@ private:
     std::unique_ptr<Unit> u_;
     std::vector<uint8_t> loaded_;   // the RAM image the unit booted from (state), or empty
     kit::RateBridgeT<32> bridge_;
+    kit::Coupling<2> coupling_;   // the output coupling, L and R (kCouplingHz)
     int bridge_rate_ = int(kRate);
     kit::PanelKeyQueue<64> keyq_;
     kit::Mailbox<Wants> mailbox_;

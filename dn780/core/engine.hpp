@@ -22,8 +22,13 @@
 //
 // Output mapping: instruction 127 = left, 63 = right, the default of ../fx/dn780fx since
 // 2026-11-11 (3 of 4 recordings; the hardware truth is in the unread converter PROM IC10).
+//
+// Output coupling: after the D/A converter, a first-order high-pass at kCouplingHz (5 Hz) on each output, standing
+// in for the audio board's output coupling (core/SOURCE.md, "Output coupling"). Without it the feedback
+// programs' truncation DC (3.5-4.9 LSB at idle) reached the host.
 #pragma once
 #include "dn780.hpp"
+#include "../../shared/core/coupling.hpp"
 #include "../../shared/core/mailbox.hpp"
 #include "../../shared/core/rate_bridge.hpp"
 #include <algorithm>
@@ -52,7 +57,11 @@ public:
         // 12 kHz, standing in for the converter board's KTR009 filters
         bridge_.setup(host_rate, max_block, 234375, 8, 12000.0, 1);
         fade_len_ = std::max(1, int(0.010 * kFs));
+        coupling_.setup(kCouplingHz, kFs);
     }
+    // The output coupling's corner (core/SOURCE.md, "Output coupling"): the dn780 project's emulator uses the same
+    // 5 Hz "standing in for AC coupling" (emu/fx/README.md); the schematic leaves the real corner open.
+    static constexpr double kCouplingHz = 5.0;
     long latency() const { return bridge_.latency(); }
     double latency_exact() const { return bridge_.latency_exact(); }
 
@@ -155,14 +164,15 @@ private:
                 if (fade_ > 0) fade_--;
             }
             float g = float(fade_) / float(fade_len_);
-            l[i] = g * float(dr) / 32768.0f;  // instruction 127 = left
-            r[i] = g * float(dl) / 32768.0f;
+            l[i] = float(coupling_.run(0, g * double(dr) / 32768.0));  // instruction 127 = left
+            r[i] = float(coupling_.run(1, g * double(dl) / 32768.0));
         }
     }
 
     Firmware fw_;
     Dsp dsp_;
     kit::RateBridgeT<64> bridge_;   // 64 taps per phase: closer to dn780fx's offline filter
+    kit::Coupling<2> coupling_;     // the output coupling, L and R (kCouplingHz)
     uint8_t prom_[32] = {};
     kit::Mailbox<Program> mailbox_;
     std::atomic<bool> calibrate_{false};
