@@ -62,9 +62,9 @@ constexpr int kSteps = 88;                      // DP/2 program length (routing 
 
 // ESP options: the one chip model the DP/4 uses too (ES5510Options::dp4(): a 24-bit ALU, delay addresses
 // masked to the MEMSIZ bits, real host-port timing, the low 4 bits of a DLENGTH/ABASE/BBASE/SIGREG
-// read-back as 1s, the skip test after the ALU write). Only the board differs, and here it does not:
-// the DP/2 OS writes MEMSIZ = $0000FF to both ESPs (16 address bits), so each is given 64K words of
-// delay DRAM, as the DP/4's 64K x 16 per ESP (SOURCE.md, "The ESP model").
+// read-back as 1s, the skip test after the ALU write, SUB saturating at B = -1.0). Only the board differs,
+// and here it does not: the DP/2 OS writes MEMSIZ = $0000FF to both ESPs (16 address bits), so each is
+// given 64K words of delay DRAM, as the DP/4's 64K x 16 per ESP (SOURCE.md, "The ESP model").
 inline ensoniq::ES5510Options esp_options(bool timed_halt = true) {
     ensoniq::ES5510Options o = ensoniq::ES5510Options::dp4();
     o.dram_words = 1u << 16;         // MEMSIZ $0000FF: 64K words per ESP

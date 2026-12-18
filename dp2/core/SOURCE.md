@@ -64,7 +64,7 @@ endless one (`shared/README.md`, Tails: endless only where the unit is known to 
   dBFS; both still sounded at 115 s. 56's level is DC, not a cycle: 14-18 LSB, depending on what went in, that
   the loop's rounding holds (AC about -91 dBFS; with no input it stays at 0). The unit's output coupling would
   block it; this machine has no analog stage, so it stays endless here. 90 was the ES5510 core's unsaturated
-  `0 - (-1.0)` (ES5510Options::sub_min_overflow, 2026-12-18, issue #79): its phaser builds the second all-pass
+  `0 - (-1.0)` (ES5510Options::sub_min_overflow, added 2026-12-17; 90 left the list 2026-12-18; issue #79): its phaser builds the second all-pass
   coefficient as `SUB` (ESP A pc 14, r93 = 0 - r92), which flipped sign at the sweep's -1.0 end. With the fix it
   rings 2.98 s and leaves the list; the kit's tail check still runs it. Of the rest the longest is 69, Delay & Reverb 2, 21.3 s. Bank 2
   (100-199, round 12, the same procedure, 25 presets a run in four runs): none rang to the end, so none needed
