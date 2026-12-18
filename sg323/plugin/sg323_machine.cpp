@@ -388,7 +388,10 @@ kit::Info make_info() {
         {"reverbClear",
          "Hold to clear the reverb memory, cutting the tail off (a click holds it half a second)."},
         {"modulation",
-         "Slow delay modulation that smooths the tail's metallic ring."},
+         "Slow delay and gain modulation, always on in a working unit. Off is the factory MOD DIS test mode "
+         "(a jumper on the SW9 socket): the service manual says the unit then no longer acts as a reverberator "
+         "and goes into oscillation. Here, as there, it builds up to a full-scale howl, even from silence, at "
+         "Decay position 2 and up (position 3 and up in Room 2)."},
         {"hiss",
          "Adds the input stage's hiss, as on the hardware."},
         {"unit",
