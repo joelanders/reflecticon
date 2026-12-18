@@ -122,6 +122,7 @@ struct Target {
     int16_t preset[2] = {-1, -1};    // per unit: a 1U preset 0-199, or -1 (the configuration's own unit)
     int8_t bypass[2] = {-1, -1};     // per unit: 1 bypassed, 0 not, -1 leave it
     int8_t kill[2] = {-1, -1};       // per unit, what bypassing does: 1 kill (silence), 0 bypass (dry), -1 leave it
+    int8_t route[3] = {-1, -1, -1};  // the configuration's routing entries (kRoute): the value wanted, -1 leave it
     uint8_t set[2][kSlots] = {};     // 1: the OS is to hold value[][]
     float value[2][kSlots] = {};     // 0..1 across the entry's range
     uint32_t adopt = 0;              // counts the host's program changes: offer each one's values once loaded
@@ -166,6 +167,8 @@ struct Shown {
     int refused = -1;                  // unit * 100 + slot of the last value the OS did not take, or -1
     UnitShown unit[2];
     uint16_t meter[2] = {};            // per unit, the top 16 bits of GPR $BF of its ESP: its GainChange meter
+    int8_t route[3] = {-1, -1, -1};    // the configuration's routing entries (Engine::kRoute) as it holds them, -1 none
+    uint8_t routing[2] = {};           // per unit, its struct's +$24: how the units are joined (Engine::route_line)
     // the last adopt: what the OS holds after the panel was used, or once the host's selection is loaded
     bool adopt_panel = false;          // from the panel (selection, parameters, bypass), else the host's load (parameters)
     int adopt_program = -1;            // from the panel: the 2U preset, or -1 (a configuration)
@@ -316,6 +319,39 @@ public:
                (analog_ ? std::lround(analog_->latency() * bridge_rate_ / kFs) : 0);
     }
     void set_target(const Target& t) { mailbox_.post(t); }
+
+    // The configuration's routing entries (its page's, SysEx unit 2), by kind of configuration: a 1-source one's
+    // "AB Input Select" (entry 1: 0 "(1,2) Stereo", 1 "(1) Mono") and "AB Unit Routing" (entry 2: 0 serial, 1
+    // parallel, 2 feedback1, 3 feedback2); a 2-source one's "AB Output Select" (entry 1: 0 "A>1 B>2 DualMono",
+    // 1 "1,2 Mixed Stereo"). The OS takes each by SysEx over a configuration or a 2U preset, the 2U preset staying,
+    // and reloads both units (two HALTs, 0.45-0.6 s). Unit Routing's 4 and 5 it refuses; 6, "Not Available" (as
+    // the page reads under a 2U algorithm), it takes, joining the units as a 2U algorithm's are: never sent
+    // [M: dp2route, configurations 0, 50 and 52 and programs 2 and 50, each value sent].
+    struct RouteEntry { bool two_src; int entry, top; };
+    static constexpr RouteEntry kRoute[3] = {{false, 1, 1}, {false, 2, 3}, {true, 1, 1}};
+    // The routing (shared/core/routing.hpp) the units' +$24 bytes say (Shown::routing; unit B's is A's + 1): bits
+    // 1-3 (A's) 0 serial, 2 parallel, 4 and 6 serial with feedback, 8 two sources out dual mono (A>1 B>2), $A two
+    // sources mixed to both outputs, $C one 2U algorithm on both; bit 7 a mono source (input 1 alone)
+    // [M: dp2route, each routing value and input select read back]. "" for anything else.
+    static std::string route_line(const uint8_t routing[2]) {
+        const int r = routing[0] & 0x0E;
+        if ((routing[1] & 0x7F) != ((routing[0] & 0x7F) | 1)) return "";
+        const std::string in = routing[0] & 0x80 ? "1" : "1/2";
+        switch (r) {
+        case 0x0: return in + ":A>B:Out";
+        case 0x2: return in + ":(A+B):Out";
+        case 0x4: case 0x6: return in + ":{A>B}:Out";
+        case 0x8: return "1:A:1|2:B:2";
+        case 0xA: return "1:A:1/2|2:B:1/2";
+        case 0xC: return in + ":AB:Out";
+        default: return "";
+        }
+    }
+    // Solo (the plugin's, not the unit's): per unit 0 as it is, 1 held as its bypass leaves it (dry), 2 silent
+    // (Machine::hold_levels), at once and whatever loads.
+    void set_holds(const uint8_t h[2]) const {
+        holds_.store(uint32_t(h[0] & 3) | uint32_t(h[1] & 3) << 8, std::memory_order_relaxed);
+    }
     // The analog stages (ensoniq/analog.hpp); null = the converters alone. Control thread, before prepare().
     void set_analog(ensoniq::AnalogStage* a) { analog_ = a; }
     // The input 1, input 2 and outputs pots: linear gains before each input converter and after the
@@ -331,6 +367,7 @@ public:
     void run_until_idle(double max_seconds = 30.0) {
         if (!m_) return;
         take_target();
+        take_holds();
         const long n = long(max_seconds * kFs);
         for (long i = 0; i < n; i++) {
             step(0, 0);
@@ -352,6 +389,7 @@ public:
             return;
         }
         take_target();
+        take_holds();
         const float g1 = gain_in_[0].load(std::memory_order_relaxed), g2 = gain_in_[1].load(std::memory_order_relaxed);
         const float go = gain_out_.load(std::memory_order_relaxed);
         const float* ins[2] = {in[0], in[1] ? in[1] : in[0]};
@@ -405,7 +443,7 @@ private:
         return s;
     }
 
-    enum class Job { None, Load, Edit, Mode, Bypass };
+    enum class Job { None, Load, Edit, Mode, Bypass, Route };
 public:
     enum LoadKind { LoadProgram, LoadConfig, LoadUnitA, LoadUnitB };
     static constexpr int kSelect1U = 52, kColdConfig = 50;   // "Select 1U Preset"; "1 Src: Mono In", a cold start's
@@ -429,6 +467,7 @@ private:
     static constexpr int kKeyConfig = 1, kKeyB = 3, kKeyA = 4, kKeySelect = 13;
     // OS RAM the driver reads [M: private project round 6]
     static constexpr uint16_t kUnitBase[2] = {0x51C6, 0x5204};
+    static constexpr uint16_t kConfigStruct = 0x5242;   // the configuration's struct, as a unit's (PageReader::ustruct(2))
     static constexpr int kConfigUnit = 2;   // the SysEx parameter change's unit number for the configuration
     static constexpr uint16_t kSelected = 0x5D76, kEditMode = 0x5F43, kEntry = 0x00BE, kTxCount = 0x00A9;
     static constexpr uint16_t kSysexBusy = 0x00C1, kSysexOn = 0x5B33, kSysexId = 0x5B34;
@@ -443,6 +482,14 @@ private:
     void take_target() {
         if (mailbox_.take(next_)) have_next_ = true;
     }
+    // Solo's holds on each unit's ESP (struct +$26: the chip's base, $0800 or $0A00, as publish() reads it)
+    void take_holds() {
+        const uint32_t x = holds_.load(std::memory_order_relaxed);
+        for (int u = 0; u < 2; u++) {
+            const int chip = (peek16(kUnitBase[u] + 0x26u) >> 9) & 1, how = int(x >> (8 * u) & 3);
+            if (m_->held(chip) != how) m_->hold_levels(chip, how);
+        }
+    }
 
     // ---- reading the OS ----
     uint8_t rom(uint32_t a) const { return a >= 0x8000 && a <= 0xFFFF ? m_->u28[a - 0x8000] : 0; }
@@ -454,6 +501,16 @@ private:
     bool bypassed(int u) const { return (m_->peek(kUnitBase[u]) & 0x80) != 0; }
     bool killing(int u) const { return (m_->peek(kUnitBase[u]) & 0x40) != 0; }
     bool sysex_off() const { return m_->peek(kSysexOn) == 0; }
+    // routing entry k (kRoute) as the configuration holds it (its struct, unit 2, like a unit's: the entry's record
+    // in its list, the value at the record's offset in its block), or -1 where the configuration has none
+    int route_now(int k) const {
+        if (kRoute[k].two_src != two_src()) return -1;
+        const uint16_t base = kConfigStruct, list = peek16(base + 0x09u), block = peek16(base + 0x20u);
+        const int e = kRoute[k].entry;
+        if (list < 0x8000 || e > m_->peek(uint16_t(base + 0x0B))) return -1;
+        const uint16_t rec = rom16(list + 2u * unsigned(e));
+        return rec < 0x8000 ? -1 : m_->peek(uint16_t(block + rom16(rec + 4u)));
+    }
     // the configuration loaded, and whether its units take 1U presets (two sources) or one 2U preset
     // [M: private project round 11: every configuration loaded by program change, $5244 and $5AF7 read]
     int config_now() const { return m_->peek(0x5244); }
@@ -615,6 +672,14 @@ private:
             if (next_.kill[u] >= 0 && killing(u) != (next_.kill[u] > 0) && mode_refused_[u] != next_.kill[u]) return u;
         return -1;
     }
+    int need_route() const {   // the routing entry (kRoute) to change, or -1; none while one 2U algorithm runs on both
+        if (!settled() || sysex_off() || joined()) return -1;
+        for (int k = 0; k < 3; k++) {
+            const int now = route_now(k), w = next_.route[k];
+            if (w >= 0 && w <= kRoute[k].top && now >= 0 && now <= kRoute[k].top && now != w && route_refused_[k] != w) return k;
+        }
+        return -1;
+    }
     int need_edit() const {   // unit * 100 + slot of a value to set, or -1
         if (!settled() || sysex_off()) return -1;
         for (int u = 0; u < 2; u++)
@@ -627,8 +692,8 @@ private:
     }
     bool idle() const {
         if (job_ != Job::None) return false;
-        return need_config() < 0 && !need_load() && need_unit() < 0 && !need_offer() && need_mode() < 0 && need_bypass() < 0 &&
-               need_edit() < 0;
+        return need_config() < 0 && !need_load() && need_unit() < 0 && !need_offer() && need_route() < 0 && need_mode() < 0 &&
+               need_bypass() < 0 && need_edit() < 0;
     }
 
     void tick() {
@@ -713,11 +778,27 @@ private:
                 break;
             }
             units_[u].kill = killing(u);
-            if (++mode_presses_ > 4) job_ = Job::None;
-            else if (edit_mode()) press(kKeySelect, now);
-            else if (selected() != mode_before_) press(mode_before_ == 2 ? kKeyConfig : mode_before_ ? kKeyB : kKeyA, now);
-            else job_ = Job::None;
-            if (job_ == Job::None) snapshot_battery();
+            if (panel_back(mode_presses_, mode_before_, now)) {
+                job_ = Job::None;
+                snapshot_battery();
+            }
+            break;
+        }
+        case Job::Route: {
+            // the OS sets the entry and draws the configuration's page, then reloads both units (two HALTs): done
+            // once its ESP writes are quiet; then the panel back to where it was, as after a bypass mode
+            const int k = route_k_;
+            if (!route_seen_) {
+                if (route_now(k) == route_value_) route_seen_ = now;
+                else if (now - step_at_ >= kEditMax) route_refused_[k] = route_value_, job_ = Job::None;
+                break;
+            }
+            if ((now - last_write_ < kSettle && now - route_seen_ < kGiveUp) || m_->peek(kSysexBusy) != 0 || !page_drawn(now)) break;
+            if (panel_back(route_presses_, route_before_, now)) {
+                job_ = Job::None;
+                read_units();
+                snapshot_battery();
+            }
             break;
         }
         case Job::Bypass: {
@@ -743,6 +824,15 @@ private:
         }
     }
 
+    // After a SysEx change to the configuration (the OS shows its page, in edit mode): the panel back as it was
+    // (`before`: 0 unit A, 1 unit B, 2 the configuration selected), a key at a time; true once it is.
+    bool panel_back(int& presses, int before, uint64_t now) {
+        if (++presses > 4) return true;
+        if (edit_mode()) press(kKeySelect, now);
+        else if (selected() != before) press(before == 2 ? kKeyConfig : before ? kKeyB : kKeyA, now);
+        else return true;
+        return false;
+    }
     // A driver key: down now, up kKeyDown later.
     void press(int code, uint64_t now) {
         m_->key(uint8_t(code), true);
@@ -806,13 +896,27 @@ private:
             offer(false);
             return;
         }
+        if (const int k = need_route(); k >= 0) {   // first: the OS reloads both units
+            route_k_ = k;
+            route_value_ = next_.route[k];
+            route_seen_ = 0;
+            route_presses_ = 0;
+            route_before_ = std::clamp(selected(), 0, 2);
+            send_parameter(kConfigUnit, kRoute[k].entry, route_value_);
+            step_at_ = now;
+            awaiting_ = true;
+            job_ = Job::Route;
+            return;
+        }
         if (const int u = need_mode(); u >= 0) {   // before the bypass: a unit bypassed at once goes the new way
             mode_unit_ = u;
             mode_value_ = next_.kill[u] > 0;
             mode_seen_ = 0;
             mode_presses_ = 0;
             mode_before_ = std::clamp(selected(), 0, 2);
-            send_parameter(kConfigUnit, 4 + u, mode_value_ ? 1 : 0);
+            // the configuration's "(b)ypass (k)ill" entries: 4 and 5 in a 1-source one, 2 and 3 in a 2-source one,
+            // after its routing entries [M: dp2cfg, configurations 50 and 52]
+            send_parameter(kConfigUnit, (two_src() ? 2 : 4) + u, mode_value_ ? 1 : 0);
             step_at_ = now;
             awaiting_ = true;
             job_ = Job::Mode;
@@ -852,6 +956,7 @@ private:
     void finish_load() {
         failed_ = config_failed_ = unit_failed_[0] = unit_failed_[1] = refused_ = failed_kind_ = failed_number_ = -1;
         bypass_refused_[0] = bypass_refused_[1] = mode_refused_[0] = mode_refused_[1] = -1;
+        route_refused_[0] = route_refused_[1] = route_refused_[2] = -1;
         job_ = Job::None;
         note_config();
         take_name();
@@ -913,8 +1018,8 @@ private:
         p.loading = job_ == Job::Load || need_config() >= 0 || need_load() || need_unit() >= 0;
         p.load_kind = job_ == Job::Load ? load_kind_ : -1;
         p.loading_number = job_ == Job::Load ? loading_ : -1;
-        p.setting = !p.loading && (job_ == Job::Edit || job_ == Job::Mode || job_ == Job::Bypass || need_edit() >= 0 ||
-                                   need_mode() >= 0 || need_bypass() >= 0);
+        p.setting = !p.loading && (job_ == Job::Edit || job_ == Job::Mode || job_ == Job::Bypass || job_ == Job::Route ||
+                                   need_edit() >= 0 || need_mode() >= 0 || need_bypass() >= 0 || need_route() >= 0);
         p.sysex_off = sysex_off();
         p.gave_up = failed_number_ >= 0;
         p.failed = failed_number_;
@@ -928,6 +1033,8 @@ private:
             p.meter[u] = uint16_t((uint32_t(m_->esp[chip].gpr_raw(0xBF)) >> 8) & 0xFFFF);
         }
         p.refused = refused_;
+        for (int k = 0; k < 3; k++) p.route[k] = int8_t(route_now(k));
+        for (int u = 0; u < 2; u++) p.routing[u] = m_->peek(uint16_t(kUnitBase[u] + 0x24));
         std::memcpy(p.lcd, m_->panel.lcd, 32);
         std::memcpy(p.lcd_raw, m_->panel.raw, 32);
         std::memcpy(p.glyph, m_->panel.glyph, sizeof p.glyph);
@@ -969,6 +1076,9 @@ private:
     int edit_ = -1, edit_value_ = 0, refused_ = -1, refused_value_ = 0;
     int bypass_unit_ = 0, bypass_presses_ = 0, bypass_refused_[2] = {-1, -1};
     int mode_unit_ = 0, mode_presses_ = 0, mode_before_ = 0, mode_refused_[2] = {-1, -1};
+    int route_k_ = 0, route_value_ = 0, route_presses_ = 0, route_before_ = 0, route_refused_[3] = {-1, -1, -1};
+    uint64_t route_seen_ = 0;
+    mutable std::atomic<uint32_t> holds_{0};   // set_holds: per unit (byte u) 0 as it is, 1 dry, 2 silent
     bool mode_value_ = false, awaiting_ = false;
     bool adopt_panel_ = false;
     int adopt_program_ = -1;

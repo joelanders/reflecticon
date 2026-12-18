@@ -385,38 +385,58 @@ void StepCombo::arrange(int free_w, int free_h) {
             g.head = juce::GlyphArrangement::getStringWidth(font.boldened(), g.heading);
         }
     auto rows = [&](const Group& g) { return g.count + (g.heading.isNotEmpty() ? 1 : 0); };
-    // the menu's width with rows h tall, its columns starting at the groups `starts` marks
-    auto width = [&](int h, const std::vector<bool>& starts) {
+    // the menu's width with rows h tall, its columns starting at the groups (of `of`, else gs) `starts` marks
+    auto width = [&](int h, const std::vector<bool>& starts, const std::vector<Group>& of = {}) {
+        const auto& G = of.empty() ? gs : of;
         const float scale = std::min(full, float(h) / 1.3f) / full;   // the font the look shrinks to fit the row
         float total = 0, col = 0;
-        for (size_t g = 0; g < gs.size(); g++) {
+        for (size_t g = 0; g < G.size(); g++) {
             if (starts[g]) total += col, col = 0;
-            const float item = gs[g].text * scale + float(2 * h), head = (gs[g].head * scale + float(2 * h)) * 1.125f;
-            col = std::max({col, item + 4.0f, gs[g].heading.isNotEmpty() ? head + 4.0f : 0.0f});
+            const float item = G[g].text * scale + float(2 * h), head = (G[g].head * scale + float(2 * h)) * 1.125f;
+            col = std::max({col, item + 4.0f, G[g].heading.isNotEmpty() ? head + 4.0f : 0.0f});
         }
         return std::max(float(getWidth()), total + col);   // no narrower than the box
     };
     std::vector<bool> starts(gs.size(), true), best;
+    std::vector<Group> laid;   // the groups as the columns take them
     int tallest = 0;
     for (size_t g = 0; g < gs.size(); g++) tallest = std::max(tallest, rows(gs[g]) + (g + 1 == gs.size() ? tail_ : 0));
+    // the rows a column holds at row height h: a row spare, as JUCE's menu comes out a few points shorter than room_h
+    // (a column of room_h / h rows scrolls by its last)
+    auto cap_at = [&](int h) { return std::max(1, room_h / h - 1); };
     // a group to a column, at the tallest rows that fit the screen's height and width
     for (int h = normal; h >= dense && best.empty(); h--)
-        if (tallest * h <= room_h && width(h, starts) <= float(room_w)) best = starts, row_ = h;
-    // else groups stacked: as many to a column as its height takes, at the tallest rows that fit the width
+        if (tallest <= cap_at(h) && width(h, starts) <= float(room_w)) best = starts, row_ = h, laid = gs;
+    // else groups stacked: as many to a column as its height takes, at the tallest rows that fit the width; a group
+    // taller than a column starts one and runs on at the top of the next (its heading once)
     for (int h = normal; h >= dense && best.empty(); h--) {
-        const int cap = room_h / h;
+        const int cap = cap_at(h);
+        std::vector<Group> ps;
+        std::vector<bool> st;
         int used = 0;
         for (size_t g = 0; g < gs.size(); g++) {
-            const int r = rows(gs[g]) + (g + 1 == gs.size() ? tail_ : 0);
-            starts[g] = g == 0 || used + r > cap;
-            used = starts[g] ? r : used + r;
+            const int tail = g + 1 == gs.size() ? tail_ : 0, r = rows(gs[g]) + tail;
+            if (r <= cap) {
+                st.push_back(g == 0 || used + r > cap);
+                used = st.back() ? r : used + r;
+                ps.push_back(gs[g]);
+                continue;
+            }
+            for (int at = gs[g].first, left = gs[g].count; left > 0;) {
+                Group piece = gs[g];
+                if (at != gs[g].first) piece.heading = {};
+                piece.first = at, piece.count = std::min(left, cap - (piece.heading.isNotEmpty() ? 1 : 0));
+                at += piece.count, left -= piece.count;
+                ps.push_back(piece), st.push_back(true);
+                used = rows(piece) + (left == 0 ? tail : 0);
+            }
         }
-        if (width(h, starts) <= float(room_w) || h == dense) best = starts, row_ = h;
+        if (width(h, st, ps) <= float(room_w) || h == dense) best = st, row_ = h, laid = ps;
     }
     // the breaks: after each column's last item
     std::vector<bool> breakAfter(size_t(getNumItems()), false);
-    for (size_t g = 1; g < gs.size(); g++)
-        if (best[g] && gs[g].first > 0) breakAfter[size_t(gs[g].first - 1)] = true;
+    for (size_t g = 1; g < laid.size(); g++)
+        if (best[g] && laid[g].first > 0) breakAfter[size_t(laid[g].first - 1)] = true;
     int k = 0;
     for (juce::PopupMenu::MenuItemIterator it(*getRootMenu()); it.next();) {
         auto& item = it.getItem();

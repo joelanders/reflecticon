@@ -1070,6 +1070,21 @@ int main(int argc, char** argv) {
                       name(155) == "2U 05 Horn Verb" && name(157) == "2U 07 Phased Hall" && values,
                   "the preset menu: " + std::to_string(ps.size()) + " (50 configurations, 4U and 2U presets 0-99): [" + name(0) + "] [" +
                       name(14) + "] [" + name(49) + "] [" + name(53) + "] [" + name(100) + "] [" + name(155) + "] [" + name(249) + "]");
+            // three menus, the 4U and 2U presets each under its type (ensoniq/effect_types.hpp, preset_type)
+            {
+                size_t untyped = 0;
+                std::map<std::string, int> per;
+                for (size_t i = 50; i < ps.size(); i++) untyped += ps[i].column.empty(), per[ps[i].menu.substr(0, 2) + " " + ps[i].column]++;
+                auto col = [&](size_t i) { return i < ps.size() ? ps[i].column : std::string("(none)"); };
+                std::string counts;
+                for (const auto& [k, n] : per) counts += (counts.empty() ? "" : ", ") + k + " " + std::to_string(n);
+                check(ps.size() == 250 && ps[0].menu == "Configurations" && ps[0].column.empty() && ps[53].menu == "4U Presets" &&
+                          ps[155].menu == "2U Presets" && untyped == 0 && col(53) == "Plate" && col(157) == "Hall" && col(118) == "Amp/Speaker" &&
+                          col(66) == "Pitch/Mod" && col(235) == "Dynamics",
+                      "the menus [" + ps[0].menu + "] [" + ps[53].menu + "] [" + ps[155].menu + "], every preset typed (" + std::to_string(untyped) +
+                          " not): [" + name(53) + "] " + col(53) + ", [" + name(157) + "] " + col(157) + ", [" + name(118) + "] " + col(118) + ", [" +
+                          name(66) + "] " + col(66) + ", [" + name(235) + "] " + col(235) + " (" + counts + ")");
+            }
             // chosen from the menu as the editor does (the first five parameters), with audio running
             audio(*h, 0.2);   // live: the menu's change comes while audio runs
             const std::string before_menu = slots_of(h->readouts());
@@ -1114,6 +1129,16 @@ int main(int argc, char** argv) {
             adopt(*h, p);
             const std::string r0 = h->readouts().param[size_t(a03)], l0 = h->readouts().label[size_t(a03)];
             const std::string slots43 = slots_of(h->readouts());
+            {   // Preset A's menu: the 1U presets under their types, "the configuration's" first with none
+                const auto r = h->readouts();
+                const auto* c = r.choices && r.choices->size() > size_t(PPresetA) ? &(*r.choices)[size_t(PPresetA)] : nullptr;
+                auto cc = [&](size_t k) { return c && k < c->columns.size() ? c->columns[k] : std::string("(none)"); };
+                check(c && c->columns.size() == 101 && c->names.size() == 101 && cc(0).empty() && cc(1) == "Plate" && cc(67) == "Amp/Speaker" &&
+                          cc(41) == "Dynamics" && cc(100) == "Utility",
+                      "Preset A's menu in config 43 (1U presets) under types: [" + (c ? c->names[0] : "") + "] [" + cc(0) + "], [" +
+                          (c ? c->names[1] : "") + "] " + cc(1) + ", [" + (c ? c->names[67] : "") + "] " + cc(67) + ", [" + (c ? c->names[41] : "") +
+                          "] " + cc(41) + ", [" + (c ? c->names[100] : "") + "] " + cc(100));
+            }
             p.v[PPresetA].store(54);
             h->sync();
             h->refresh_readouts();

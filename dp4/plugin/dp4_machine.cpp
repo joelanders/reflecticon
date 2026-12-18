@@ -4,6 +4,7 @@
 #include "../core/engine.hpp"
 #include "../core/catalog.h"
 #include "../core/pagereader.h"
+#include "../../ensoniq/effect_types.hpp"
 #include "../../shared/core/routing.hpp"
 #include <algorithm>
 #include <array>
@@ -99,6 +100,40 @@ bool preset_kind(int arrangement, int u, dp4::PresetKind* k) {
     case 3: *k = dp4::PresetKind::U1; return true;
     default: return false;
     }
+}
+
+// What each algorithm is, for the preset menus' headings (../../ensoniq/effect_types.hpp): our reading of its name,
+// by its number in the OS's list (PageReader::algorithm_name, 1.15). The tests and the blank last entry are Utility.
+using ensoniq::Fx;
+constexpr Fx kAlgFx[] = {
+    Fx::Utility,  Fx::Hall,     Fx::Room,     Fx::Room,     Fx::NonLin,      // No Effect, Hall Reverb, Large/Small Room Rev, NonLin Reverb1
+    Fx::Plate,    Fx::Plate,    Fx::NonLin,   Fx::NonLin,   Fx::Delay,       // Large/Small Plate, Gated Reverb, Reverse Reverb, MultiTap Delay
+    Fx::Delay,    Fx::Delay,    Fx::EqFilter, Fx::Amp,      Fx::Amp,         // Dual Delay, Tempo Delay, Parametric EQ, Guitar Amp 1, VCF-Distortion
+    Fx::Amp,      Fx::Amp,      Fx::Dynamics, Fx::Dynamics, Fx::Dynamics,    // SpeakerCabinet, Rotating Spkr, EQ-Compressor, Inv.Compressor, Expander
+    Fx::Dynamics, Fx::PitchMod, Fx::PitchMod, Fx::PitchMod, Fx::PitchMod,    // InversExpander, 8 Voice Chorus, EQ-Chorus-DDL, Flanger, Phaser - DDL
+    Fx::PitchMod, Fx::PitchMod, Fx::Amp,      Fx::EqFilter, Fx::Utility,     // PitchShift-DDL, PitchShifter, Guitar Amp 2, VandrPolFilter, Sine/Noise Gen
+    Fx::Utility,  Fx::Utility,  Fx::EqFilter, Fx::EqFilter, Fx::EqFilter,    // ESP SplashTest, ESP DRAM Test, Vocoder Low, Mid1, Mid2
+    Fx::EqFilter, Fx::PitchMod, Fx::PitchMod, Fx::PitchMod, Fx::PitchMod,    // Vocoder High, Pitch Shift 2U (both parts), EQ-Tremolo-DDL, EQ-Vibrato-DDL
+    Fx::Spatial,  Fx::Dynamics, Fx::Dynamics, Fx::Delay,    Fx::Delay,       // EQ-Panner-DDL, De-esser, Ducker / Gate, 3.3 sec DDL 2U (both parts)
+    Fx::Amp,      Fx::NonLin,   Fx::PitchMod, Fx::PitchMod, Fx::Utility,     // TunableSpeaker, NonLin Reverb2, EQ-Flanger-DDL, FastPitchShift, DRAM write tst
+    Fx::Amp,      Fx::Utility,  Fx::Utility,  Fx::Delay,    Fx::NonLin,      // Guitar Amp 3, DCR test, REV test, EQ-DDL-withLFO, ReverseReverb2
+    Fx::EqFilter, Fx::PitchMod, Fx::PitchMod, Fx::Dynamics, Fx::NonLin,      // Rumble Filter, Ring Modulator, Octave Divider, Keyed Expander, NonLin Reverb3
+    Fx::Utility,  Fx::Utility,                                               // Sweep I/O Test, (blank)
+};
+static_assert(std::size(kAlgFx) == dp4::PageReader::kAlgorithms, "a type for every algorithm");
+// A preset's menu heading, from the algorithm (byte 0) of each unit's block in its record (Catalog::predict_preset
+// puts unit u's at the record's byte 17 + kUnitBase[u] - kUnitBase[0]); "" where there is no record.
+std::string preset_type(const uint8_t* ram, const uint8_t* data, dp4::PresetKind k, int n) {
+    int len = 0;
+    const uint8_t* r = dp4::Catalog::preset_record(ram, data, k, n, &len);
+    if (!r) return "";
+    const int units = k == dp4::PresetKind::U1 ? 1 : k == dp4::PresetKind::U2 ? 2 : 4;
+    Fx f[4];
+    for (int u = 0; u < units; u++) {
+        const int a = r[17 + dp4::Catalog::kUnitBase[u] - dp4::Catalog::kUnitBase[0]];
+        f[u] = a < dp4::PageReader::kAlgorithms ? kAlgFx[a] : Fx::Utility;
+    }
+    return ensoniq::preset_heading(f, units);
 }
 
 class Dp4Machine final : public kit::Machine {
@@ -316,23 +351,23 @@ public:
         return o;
     }
 
-    // The menu: the 50 configurations, then the 4U presets (configuration 50 with the preset on unit A)
-    // and the 2U presets (configuration 51, unit A), 0-49 the user's and 50-99 the ROM's, a column each.
-    // Names as the unit holds them now (RAM and the data EPROM).
+    // Three menus: the 50 user configurations; the 4U presets (configuration 50 with the preset on unit A),
+    // and the 2U presets (configuration 51, unit A), 0-49 the user's and 50-99 the ROM's, each under its type
+    // (preset_type). Names as the unit holds them now (RAM and the data EPROM).
     std::vector<kit::Preset> presets() const override {
         refresh();
         std::vector<kit::Preset> out;
         char nm[17];
         for (int c = 0; c < 50; c++)
             if (dp4::config_name(ram_.data(), data_.data(), c, nm))
-                out.push_back({num2(c) + " " + tidy(nm, 16), {float(c), -1, -1, -1, -1}, -1, "Configurations 00-49"});
+                out.push_back({num2(c) + " " + tidy(nm, 16), {float(c), -1, -1, -1, -1}, -1, "", "Configurations"});
         const struct { const char* tag; dp4::PresetKind kind; int config; } sets[] = {
             {"4U", dp4::PresetKind::U4, 50}, {"2U", dp4::PresetKind::U2, 51}};
         for (auto& s : sets)
             for (int n = 0; n < 100; n++)
                 if (dp4::preset_name(ram_.data(), data_.data(), s.kind, n, nm))
                     out.push_back({std::string(s.tag) + " " + num2(n) + " " + tidy(nm, 16), {float(s.config), float(n), -1, -1, -1}, -1,
-                                   std::string(s.tag) + (n < 50 ? " user 00-49" : " ROM 50-99")});
+                                   preset_type(ram_.data(), data_.data(), s.kind, n), std::string(s.tag) + " Presets"});
         return out;
     }
 
@@ -443,7 +478,7 @@ private:
         const Lists& ls = lists();
         if (choices_ && choices_alg_ == slot_alg_ && choices_lists_ == lists_gen_ && choices_routes_ == route_names_gen_) return choices_;
         auto v = std::make_shared<std::vector<kit::Readouts::Choice>>(size_t(NumParams));
-        // menus in the unit's banks: configurations 0-49 the user's, 50-51 the ROM's; presets 00-49 and 50-99
+        // configurations in the unit's banks, 0-49 the user's and 50-51 the ROM's; presets by type (preset_type)
         (*v)[Config].names = ls.config;
         (*v)[Config].columns = kit::columns(ls.config.size(), {{0, "User 00-49"}, {50, "ROM 50-51"}});
         for (int k = 0; k < 3; k++) {   // the routing fields: the OS's names, up to the last one to choose
@@ -456,7 +491,7 @@ private:
         for (int u = 0; u < 4; u++) {
             auto& c = (*v)[size_t(PresetA + u)];
             c.names = ls.preset[size_t(u)];
-            if (!c.names.empty()) c.columns = kit::columns(c.names.size(), {{0, "User 00-49"}, {51, "ROM 50-99"}});   // after "the configuration's"
+            if (!c.names.empty()) c.columns = ls.type[size_t(u)];
         }
         for (int u = 0; u < 4; u++) {
             const dp4::Catalog::Algorithm* al = catalog_->algorithm(slot_alg_[u]);
@@ -486,7 +521,8 @@ private:
     struct Lists {
         std::vector<std::string> config;
         std::array<std::vector<std::string>, 4> preset;
-        bool operator==(const Lists& o) const { return config == o.config && preset == o.preset; }
+        std::array<kit::Columns, 4> type;   // each preset's heading (preset_type), "" for "the configuration's"
+        bool operator==(const Lists& o) const { return config == o.config && preset == o.preset && type == o.type; }
     };
     const Lists& lists() const {
         if (lists_ok_ && lists_serial_ == snap_.serial && lists_arr_ == slot_arr_ && lists_units_ == slot_units_) return lists_;
@@ -499,9 +535,13 @@ private:
             dp4::PresetKind k;
             if (!(slot_units_ >> u & 1) || !preset_kind(slot_arr_, u, &k)) continue;
             auto& p = n.preset[size_t(u)];
+            auto& t = n.type[size_t(u)];
             p.push_back("the configuration's");
-            for (int v = 0; v < 100; v++)
+            t.push_back("");
+            for (int v = 0; v < 100; v++) {
                 p.push_back(num2(v) + (dp4::preset_name(ram_.data(), data_.data(), k, v, nm) && tidy(nm, 16).size() ? " " + tidy(nm, 16) : ""));
+                t.push_back(preset_type(ram_.data(), data_.data(), k, v));
+            }
         }
         if (!(n == lists_)) lists_ = std::move(n), lists_gen_++;
         return lists_;
@@ -1044,7 +1084,8 @@ kit::Info make_info() {
         {"presetA",
          "A preset of unit A's own, as a program change on channel 1 loads it, or -1 for the configuration's. In a "
          "configuration of one 4U unit it is a 4U preset, of two pairs a 2U preset, of single units a 1U preset "
-         "(0-49 the user presets, 50-99 the ROM's); the list shows that table's names as the unit holds them."},
+         "(0-49 the user presets, 50-99 the ROM's); the list shows that table's names as the unit holds them, under "
+         "the type of the algorithms its units run (Hall, Plate, Delay, Amp/Speaker...: ensoniq/effect_types.hpp)."},
         {"presetB", "Unit B's preset (channel 2), or -1 for the configuration's: only in configurations where B runs "
                     "on its own (1U)."},
         {"presetC", "Unit C's preset (channel 3), or -1 for the configuration's: in configurations of two pairs (a 2U "

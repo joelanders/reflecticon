@@ -55,6 +55,7 @@ public:
     static constexpr int kRam = 0x8000;
     static constexpr int kAlgorithms = 0x53;
     static constexpr int kBlock = 0x22;   // a unit's value block
+    static constexpr int kConfigBlock = 0x5B;   // the configuration's: its record (Engine::kConfigRecord)
 
     struct Field {
         bool ok = false;
@@ -188,8 +189,8 @@ public:
         return use_block(u, b);
     }
 
-    // Entry e of unit u at value v (as the OS keeps it: a type 1 or 3 value as its signed byte), for a page's
-    // text at that value. False if the OS takes no value for it.
+    // Entry e of unit u (2: the configuration) at value v (as the OS keeps it: a type 1 or 3 value as its signed
+    // byte), for a page's text at that value. False if the OS takes no value for it.
     bool use_value(int u, int e, int32_t v) {
         const Unit un = unit(u);
         if (!un.ok || e < 1 || e > un.last) return false;
@@ -198,7 +199,7 @@ public:
         bool wide, sign;
         if (rec < 0x8000 || !range(rec, lo, hi, wide, sign) || v < lo || v > hi) return false;
         const uint16_t off = rd16(uint16_t(rec + 4));
-        if (off == 0 || off + (wide ? 1 : 0) >= kBlock) return false;
+        if (off == 0 || off + (wide ? 1 : 0) >= (u == 2 ? kConfigBlock : kBlock)) return false;
         if (wide) wr16(uint16_t(un.block + off), uint16_t(v));
         else wr(uint16_t(un.block + off), uint8_t(v));
         drawn_u_ = -1;
