@@ -1,4 +1,5 @@
 #include "dp2_machine.hpp"
+#include "../../dp4/core/analog_stage.hpp"
 #include "dp2_panel.hpp"
 #include "../core/catalog.h"
 #include "../core/engine.hpp"
@@ -32,6 +33,7 @@ enum P {
     PresetA,                     // per unit, a 1U preset 0-199, or -1 (the configuration's own unit)
     PresetB,
     Config,                      // the configuration 0-199, or -1 (the program, a 2U preset, runs)
+    AnalogOn,                    // the analog model switch (../dp4/core/analog_stage.hpp)
     NumParams
 };
 // The 2U presets that hold what they are given for good (tail_seconds(); core/SOURCE.md, "Endless tails").
@@ -72,6 +74,9 @@ std::string trim(const char* s, size_t n) {
 class Dp2Machine final : public kit::Machine {
 public:
     bool boot(const kit::RomSet& roms, const std::string& state, std::string* err) {
+        analog_ = std::make_unique<dp4::AnalogModel>();
+        analog_->set_on(true);
+        engine_.set_analog(analog_.get());
         if (!engine_.boot(roms.bytes(0), roms.bytes(1), state)) {
             *err = "the OS did not start (not the DP/2 1.02 ROMs?)";
             return false;
@@ -89,9 +94,11 @@ public:
     void prepare(int host_rate, int max_block) override { engine_.prepare(host_rate, max_block); }
     long latency() const override { return engine_.latency(); }
     bool live_readouts() const override { return true; }
-    // Some ROM programs hold what they are given for good (kEndless): 56 (30th St. Station) settles into a
-    // steady -65 dBFS 35 dB under a burst (measured to 115 s): a DC of 14-18 LSB the loop's rounding keeps,
-    // which the unit's output coupling would block and this machine, with no analog stage, passes. 90
+    // Some ROM programs hold what they are given for good (kEndless): 56 (30th St. Station), with the analog
+    // model off, settles into a steady -65 dBFS 35 dB under a burst (measured to 115 s): a DC of 14-18 LSB the
+    // loop's rounding keeps. The model's output coupling blocks the DC, but 56 then stands at the loop's noise,
+    // -93 dBFS, only 56-58 dB under its burst and wandering by a dB or two (to 115 s), which the kit's tail
+    // check counts as ring (60 dB down is rung out), so it stays endless either way. 90
     // (Blazing Phaser) was endless until the ES5510 core's SUB saturated 0 - (-1.0)
     // (ES5510Options::sub_min_overflow, issue #79): it now rings about 3 s. Bank 2's are in core/SOURCE.md. An edited
     // program can ring longer than any fixed figure (Versatile Hall's decay goes to 250 s), so it reports no
@@ -118,14 +125,16 @@ public:
     // (panel()), as are the panel's selection and values after it was used.
     void set_params(const std::vector<float>& v) override {
         offer_.host_set(v);
-        // The pots are the analog stage's, not the OS's: a move of them alone posts nothing to the OS (after a
-        // configuration chosen on the panel a new target would load the host's program over it).
+        // The pots and the analog model are the analog stage's, not the OS's: a move of them alone posts nothing
+        // to the OS (after a configuration chosen on the panel a new target would load the host's program over it).
         engine_.set_levels(pot_gain(v[Input1], kInMin), pot_gain(v[Input2], kInMin), pot_gain(v[Output], kOutMin));
+        analog_->set_on(v[AnalogOn] > 0.5f);
+        auto analog_side = [](int i) { return i == Input1 || i == Input2 || i == Output || i == AnalogOn; };
         bool pots_only = !first_ && v.size() == host_.size();
         for (int i = 0; i < NumParams && pots_only; i++)
-            pots_only = i == Input1 || i == Input2 || i == Output || std::abs(v[size_t(i)] - host_[size_t(i)]) <= 1e-6f;
+            pots_only = analog_side(i) || std::abs(v[size_t(i)] - host_[size_t(i)]) <= 1e-6f;
         if (pots_only) {
-            host_[Input1] = v[Input1], host_[Input2] = v[Input2], host_[Output] = v[Output];
+            for (int i : {int(Input1), int(Input2), int(Output), int(AnalogOn)}) host_[size_t(i)] = v[size_t(i)];
             return;
         }
         // The host adopts an offer without sending it back (adopt_through_params() is false); kit::Host
@@ -272,6 +281,7 @@ public:
         o.param[Input1] = db(host_[Input1], kInMin);
         o.param[Input2] = db(host_[Input2], kInMin);
         o.param[Output] = db(host_[Output], kOutMin);
+        o.param[AnalogOn] = " ";
         const dp2::Shown p = engine_.panel();
         if (!p.valid) return o;
         o.panel = trim(p.lcd, 16) + "|" + trim(p.lcd + 16, 16);
@@ -620,6 +630,7 @@ private:
     }
 
     dp2::Engine engine_;
+    std::unique_ptr<dp4::AnalogModel> analog_;   // the DP/4+ analog board around the converters (boot())
     std::vector<uint8_t> u28_, u27_;          // the ROMs the page reader runs
     std::unique_ptr<dp2::PageReader> reader_;
     dp2::Catalog catalog_;
@@ -723,8 +734,10 @@ kit::Info make_info() {
     i.params[Input1] = {"input1", "Input 1", K::Float, kInMin, kInMax, 0, {}, "dB"};
     i.params[Input2] = {"input2", "Input 2", K::Float, kInMin, kInMax, 0, {}, "dB"};
     i.params[Output] = {"output", "Outputs", K::Float, kOutMin, kOutMax, 0, {}, "dB"};
+    i.params[AnalogOn] = {"analog", "Analog model", K::Bool, 0, 1, 1, {}, ""};
     kit::group(i.params, "Presets", {{"program", "2-Unit Preset"}, {"config", "Configuration"}});
-    kit::group(i.params, "In / Out", {{"input1", "Input 1"}, {"input2", "Input 2"}, {"output", "Outputs"}});
+    kit::group(i.params, "In / Out",
+               {{"input1", "Input 1"}, {"input2", "Input 2"}, {"output", "Outputs"}, {"analog", "Analog model"}});
     // A page per unit, its box as wide as two so its rows (up to 26) read in order down two columns; the
     // 2-Unit Preset, the Configuration and the pots on both. A unit whose box has no rows (B under a 2U
     // algorithm) leaves the bar.
@@ -774,6 +787,13 @@ kit::Info make_info() {
         {"output",
          "The front panel's outputs pot, after the converters (both outputs): unity at 0 dB, up to +8.2 dB, off at "
          "the bottom. Its circuit is taken from the DP/4+ (assumed the same)."},
+        {"analog",
+         "On (the default): the analog board around the converters, the DP/4's model of the DP/4+ board (there is "
+         "no DP/2 schematic; assumed the same, as for the pots): the input stage's treble boost (pre-emphasis) "
+         "before the A/D converter and the matching cut after, the reconstruction filter's shape, and the coupling "
+         "capacitors, which keep the DC the unit's arithmetic leaves (a few LSB at idle on most programs, more on "
+         "some) from the output. Off: the converters alone, 16 bits each way, band-limited by the plugin's rate "
+         "converter. Midband level is the same either way, and so is the latency the host is told."},
     });
     i.roms = {
         {"OS EPROM U28", {32768}, {{"564a38bda5c6829f4160751d10ee6f5f1905db9a29e1b6864f873678ea5bf6a6", "1.02"}}, {"u28", "os"}},
