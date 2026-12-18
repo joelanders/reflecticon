@@ -420,7 +420,7 @@ jobs:
             | `Reflecticon224-…` | Reflecticon 224 | Lexicon 224 / 224X / 224XL chip files (a folder or `.zip`) |
             ${{ steps.machines.outputs.rows }}
 
-            Alpha builds for testing. They contain no firmware: open a plugin, choose (or drop) your own ROM files, and it remembers them. Until then it passes the audio through dry. All are by joelanders, manufacturer code `Rflx`.
+            Alpha builds for testing. They contain no firmware: open a plugin, choose (or drop) your own ROM files, and it remembers them. Until then it passes the audio through dry. The H910 needs none: it starts at once. All are by joelanders, manufacturer code `Rflx`.
 
             **Upgrading the 224 from Reflexion224:** remove the old `Reflexion224` plugin bundles before installing. The new ones carry the same plugin codes, so saved sessions open with them, and hosts get confused by two copies. Your ROM folder (`Application Support/Reflexion224`) is still used.
 
