@@ -311,8 +311,10 @@ int main(int argc, char** argv) {
         spec.change_param = 0, spec.change_to = 30.0f, spec.settle_seconds = 2.0;   // Versatile Hall -> Drums in Big Rm
         spec.panel_key = {{dp2plug::KeyKnobUp, dp2plug::KeySelect}, 0, 1.5};          // knob up, SELECT: program 3
         spec.panel_override = {{dp2plug::KeyKnobUp, dp2plug::KeySelect}, 0, 30.0f, 1.5};   // and the host sets 30 first
-        // the longest decaying programs of each bank (69 rings 21.3 s of the 30 s, 109 20.4 s), and the two that
-        // hold for good; the kit's tail check runs all 200 2-Unit Presets (the preset menu) besides
+        // the longest decaying programs of each bank (69 rings 21.3 s of the 30 s, 109 20.4 s), the one that holds
+        // for good (56), and 90, which rang only through the core's unsaturated 0 - (-1.0)
+        // (ES5510Options::sub_min_overflow) and must now die away within the fixed 30 s; the kit's tail check runs
+        // all 200 2-Unit Presets (the preset menu) besides
         spec.tail_settings = {{"program 69, Delay & Reverb 2", {69}}, {"program 109, Harmonized Echos", {109}},
                               {"program 56, 30th St. Station", {56}}, {"program 90, Blazing Phaser", {90}}};
         spec.skip["latency"] = "its dry setting goes in at the boot, where the DP/2 keeps the OS's own bypass and Mix until the "

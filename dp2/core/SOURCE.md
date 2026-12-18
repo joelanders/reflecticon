@@ -53,15 +53,20 @@ to the board, and it is the same here:
 Mix takes the sound from dry to wet. It defaults to 100 % wet (the unit as it is) and delays its dry by the
 latency the host is told, which section 6 of `tests/check_machine.cpp` checks.
 
-**Endless tails (`plugin/dp2_machine.cpp`, `tail_seconds()`, `kEndless`).** Infinity for 2-Unit Presets 56
-(30th St. Station) and 90 (Blazing Phaser), and for anything while a unit's edited flag is set. Every other
+**Endless tails (`plugin/dp2_machine.cpp`, `tail_seconds()`, `kEndless`).** Infinity for 2-Unit Preset 56
+(30th St. Station), and for anything while a unit's edited flag is set. Every other
 2-Unit Preset reports `Info::tail_seconds`, 30 s. So do the configurations and the 1-Unit Presets: none of the
 200 1U presets nor the 200 configurations' own units was measured, and a fixed figure is told rather than an
 endless one (`shared/README.md`, Tails: endless only where the unit is known to hold).
 - How the list was made: the kit's tail procedure (`run_tail_check` with `KIT_TAIL_MEASURE=40`) on every 2-Unit
   Preset as the unit holds them after a cold start, 40 s each, then 115 s on the ones that rang to the end.
-  Bank 1 (0-99, private project, round 5): 56 settles into a steady cycle at -65 dBFS and 90 keeps feeding back
-  near -27 dBFS; both still sound at 115 s; of the rest the longest is 69, Delay & Reverb 2, 21.3 s. Bank 2
+  Bank 1 (0-99, private project, round 5): 56 settles at a steady -65 dBFS and 90 kept feeding back near -27
+  dBFS; both still sounded at 115 s. 56's level is DC, not a cycle: 14-18 LSB, depending on what went in, that
+  the loop's rounding holds (AC about -91 dBFS; with no input it stays at 0). The unit's output coupling would
+  block it; this machine has no analog stage, so it stays endless here. 90 was the ES5510 core's unsaturated
+  `0 - (-1.0)` (ES5510Options::sub_min_overflow, 2026-12-18, issue #79): its phaser builds the second all-pass
+  coefficient as `SUB` (ESP A pc 14, r93 = 0 - r92), which flipped sign at the sweep's -1.0 end. With the fix it
+  rings 2.98 s and leaves the list; the kit's tail check still runs it. Of the rest the longest is 69, Delay & Reverb 2, 21.3 s. Bank 2
   (100-199, round 12, the same procedure, 25 presets a run in four runs): none rang to the end, so none needed
   the 115 s run and none is endless; the longest are 109 Harmonized Echos 20.4 s, 115 Ambient Flange 18.2 s,
   195 Pink Like Floyd 7.8 s and 106 Slap Happy 7.1 s; 198 Bass Tuner and 199 Guitar Tuner give no more than the
