@@ -80,6 +80,7 @@ public:
         for (int k = 0; k < kEffects; k++) {
             effects.push_back(trim_both(cstr(0x6261A + 340 * uint32_t(k), 19)));
             effect_fx.push_back(uint16_t(m.r16(0x6261A + 340 * uint32_t(k) + 0x16) & 0x0FFF));
+            effect_routing.push_back(m.r8(0x6261A + 340 * uint32_t(k) + 0x15));
         }
         for (int t = 0; t < kFxTypes; t++) fx_types.push_back(cstr(m.r32(0x14016 + 4 * uint32_t(t)), 12));
         for (int c = 0; c < 2; c++)
@@ -89,6 +90,8 @@ public:
         return !sources.empty();
     }
 
+    // its name and variations, as build() read them (algorithm() reads the rest on first use)
+    const Algorithm& listed(int d) const { return algos_[size_t(d)]; }
     const Algorithm& algorithm(int d) {
         Algorithm& a = algos_[size_t(d)];
         if (!a.read) read_entries(a, desc_of(d), 0, 1, -1);
@@ -152,6 +155,7 @@ public:
 
     std::vector<std::string> routings, effects;
     std::vector<uint16_t> effect_fx;     // per effect, its Effect Finder FX types: bit t is fx_types[t]
+    std::vector<uint8_t> effect_routing; // per effect, its routing (an index into routings)
     std::vector<std::string> fx_types;   // the FX criterion's 12 types, as Effect Finder names them
     std::vector<std::string> sources, maps, methods, lfo_shapes, lfo_rates, lfo_phases;
 

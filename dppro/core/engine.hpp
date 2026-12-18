@@ -8,12 +8,13 @@
 //
 //   control thread   set_wants() posts the whole wanted setting (Wants): the effect to recall, each chip's
 //                    algorithm and variation, parameter values, Set Tweak slots, the Tweak knobs, modulation
-//                    slots, the LFOs. What moved has a new serial.
+//                    slots, the LFOs, the routing, each chip's Bypass and Solo. What moved has a new serial.
 //   audio thread     process() runs the machine. Every 64 frames its driver takes the newest Wants and sends
 //                    what moved: a recall first (it reloads both chips), then each chip's algorithm and
 //                    variation, and once the OS's load task is idle again, the edits. An edit carries the
 //                    load generation of its chip it was worked out against (Shown::gen); one from before a load
-//                    or a panel key is dropped. Only a few OS calls wait in the unit's queue at a time, so a
+//                    or a panel key is dropped. Bypass and Solo are the host's through recalls and loads: the driver
+//                    puts them back after each. Only a few OS calls wait in the unit's queue at a time, so a
 //                    knob drag sends its newest value, not a backlog.
 //   either           panel(): the LCD, LEDs, the edit buffer (the effect as the OS holds it now) and the
 //                    driver's state, through a seqlock. ram(): the OS's RAM, copied out every quarter second
@@ -67,6 +68,13 @@ constexpr int kPresetMixer[2] = {0x24, 0xBC};           // the mixer section of 
 constexpr int kPresetAlgo[2] = {0x2E, 0xC6};            // the algorithm section
 constexpr int kPresetTweak[2] = {0x86, 0x11E};          // Set Tweak: 8 parameter numbers ($FF Undefined)
 constexpr int kPresetMod[2] = {0x8E, 0x126};            // modulation block: knob value, knob name, 4 slots of 8
+constexpr int kRoutings = 6;                            // Stereo: Serial, Feedback, Parallel-S, Parallel-M; 2-Mono: Dual Mono, Stereo Mix
+// Each chip's bypass state (a word: 0 off, 1 on, 2 All Mute) and the System page's Bypass mode for it (AlgoA / AlgoB
+// Bypass Btn: 0 Bypass, 1 Inp Mute, 2 Out Mute, 3 All Mute) [V: notes 2026-12-18-2000; the key's code at $10A5A]
+constexpr uint32_t kBypassState[2] = {0x200380, 0x200384};
+constexpr uint32_t kBypassMode[2] = {0x2027AC, 0x2027AE};
+// Unit::mute bits: the input, the output, the dry path
+constexpr int kMuteIn = 1, kMuteOut = 2, kMuteDry = 4;
 
 struct ModSlot {
     uint8_t source = 12, map = 0, dest = 0, absolute = 0, src_min = 0, src_max = 127;
@@ -88,6 +96,8 @@ struct Wants {
         uint32_t algo_serial = 0;
         int var = 0;                   // Unit::load_variation
         uint32_t var_serial = 0;
+        uint32_t after_effect = 0;     // the effect_serial its loads were asked after: a recall of that one, not yet
+                                       // sent, goes first and leaves them to follow (an earlier one's they replace)
         int16_t mix[kMixEntries] = {};         // raw values (signed, as the records' ranges), mixer descriptor entry k
                                                // (Unit::set_param section 0)
         uint32_t mix_serial[kMixEntries] = {};
@@ -103,6 +113,13 @@ struct Wants {
     uint32_t fx_gen = 0;               // the recall generation the LFO edits were worked out against
     uint8_t lfo_rate[2] = {}, lfo_shape[2] = {}, lfo_phase[2] = {};
     uint32_t lfo_serial[2] = {};
+    int routing = 0;                   // 0 to kRoutings - 1, Unit::set_routing (worked out against fx_gen, as the LFOs)
+    uint32_t routing_serial = 0;
+    // Each chip's Bypass (its key: the OS's bypass state, by the System page's mode) and Solo (the other chips
+    // silenced: in Serial and Feedback their dry path, so the signal goes on through them; in the side-by-side
+    // routings their output). Both soloed, or none: nothing silenced. The host's through recalls and loads.
+    bool bypass[2] = {}, solo[2] = {};
+    uint32_t mute_serial = 0;
 };
 
 struct Shown {
@@ -113,6 +130,7 @@ struct Shown {
     uint8_t ebuf[kEditLen] = {};       // the edit buffer now
     int effect = -1;                   // the effect last recalled ($200E2C: bank * 1000 + index)
     bool edited = false;               // the OS's edited mark ($2003F6)
+    bool bypass[2] = {};               // each chip's bypass state (kBypassState)
     bool busy = false;                 // something of the host's not yet sent, or the OS loading
     uint32_t gen[2] = {};              // per chip: moves with each load on it, each recall and each panel key
     uint32_t fx_gen = 0;               // moves with each recall and each panel key
@@ -279,7 +297,17 @@ private:
         // edits worked out against an earlier load (or before a panel key) are not sent
         for (int c = 0; c < 2; c++)
             if (w.chip[c].gen != gen_[c]) drop_chip(w, c);
-        if (w.fx_gen != fx_gen_) std::memcpy(done_.lfo_serial, w.lfo_serial, sizeof done_.lfo_serial);
+        if (w.fx_gen != fx_gen_) {
+            std::memcpy(done_.lfo_serial, w.lfo_serial, sizeof done_.lfo_serial);
+            done_.routing_serial = w.routing_serial;
+        }
+        if (w.mute_serial != done_.mute_serial) {   // never dropped: the host's own
+            done_.mute_serial = w.mute_serial;
+            for (int c = 0; c < 2; c++) bypass_[c] = w.bypass[c], solo_[c] = w.solo[c];
+            adopt_bypass_ = false;
+            mutes_due_ = true;
+            bypass_tries_ = 0;
+        }
         want_ = w;
         have_want_ = true;
     }
@@ -318,7 +346,11 @@ private:
         }
         return false;
     }
-    bool busy() const { return loads_pending() || edits_pending() || u_->os_call_busy() || os_loading(); }
+    bool routing_pending() const { return have_want_ && want_.routing_serial != done_.routing_serial; }
+    bool mutes_pending() const { return have_want_ && (mutes_due_ || adopt_bypass_); }
+    bool busy() const {
+        return loads_pending() || edits_pending() || routing_pending() || mutes_pending() || u_->os_call_busy() || os_loading();
+    }
     // the OS's load task not idle (Unit::loading without its lock: this thread owns the unit)
     bool os_loading() const { return u_->m.r32(0x2034B0) != 0xC; }
 
@@ -336,7 +368,12 @@ private:
             fx_gen_++;
             new_load(0);
             new_load(1);
-            if (have_want_) std::memcpy(done_.lfo_serial, want_.lfo_serial, sizeof done_.lfo_serial);
+            if (have_want_) {
+                std::memcpy(done_.lfo_serial, want_.lfo_serial, sizeof done_.lfo_serial);
+                done_.routing_serial = want_.routing_serial;
+            }
+            // what the panel did to Bypass stands (read once the keys are quiet); Solo's mutes are put back
+            adopt_bypass_ = mutes_due_ = true;
         }
         take_wants();
         const bool quiet = !keyq_.any_held() && (keyq_.events() == 0 || now - keyq_.last_at() >= kQuiet);
@@ -357,10 +394,16 @@ private:
                 fx_gen_++;
                 new_load(0);
                 new_load(1);
-                // a recall loads both chips: their algorithm and variation wants as of now are what it brings
+                // a recall loads both chips: their algorithm and variation wants as of now are what it brings, but
+                // for those asked after it
                 for (int c = 0; c < 2; c++)
-                    done_.chip[c].algo_serial = want_.chip[c].algo_serial, done_.chip[c].var_serial = want_.chip[c].var_serial;
+                    if (want_.chip[c].after_effect != want_.effect_serial)
+                        done_.chip[c].algo_serial = want_.chip[c].algo_serial, done_.chip[c].var_serial = want_.chip[c].var_serial;
                 std::memcpy(done_.lfo_serial, want_.lfo_serial, sizeof done_.lfo_serial);
+                done_.routing_serial = want_.routing_serial;   // the effect brings its own
+                // the recall clears the OS's bypass and every mute: both put back once it is done
+                solo_bits_[0] = solo_bits_[1] = 0;
+                mutes_due_ = true;
             }
             return;
         }
@@ -371,6 +414,7 @@ private:
                     d.algo_serial = w.algo_serial;
                     d.var_serial = w.var_serial;   // the load takes the variation along
                     new_load(c);
+                    mutes_due_ = true;   // they stay through it; checked once it is done
                 }
                 return;
             }
@@ -378,11 +422,31 @@ private:
                 if (u.load_variation(c, std::clamp(w.var, 0, 254))) {
                     d.var_serial = w.var_serial;
                     new_load(c);
+                    mutes_due_ = true;
                 }
                 return;
             }
         }
         if (os_loading() || u.loading()) return;
+        if (routing_pending()) {
+            const int r = std::clamp(want_.routing, 0, kRoutings - 1);
+            if (r == u.m.r8(kEditBuf + kPresetRouting)) {
+                done_.routing_serial = want_.routing_serial;
+            } else if (u.set_routing(r)) {
+                done_.routing_serial = want_.routing_serial;
+                // the mixer's entries mean other things now: edits worked out against the last routing's go; and the
+                // change clears Solo's mutes (the OS's bypass it keeps)
+                new_load(0);
+                new_load(1);
+                solo_bits_[0] = solo_bits_[1] = 0;
+                mutes_due_ = true;
+            }
+            return;
+        }
+        if (mutes_pending()) {
+            send_mutes(u);
+            return;
+        }
         for (int l = 0; l < 2; l++)
             if (want_.lfo_serial[l] != done_.lfo_serial[l]) {
                 if (u.set_lfo(l, want_.lfo_rate[l], want_.lfo_shape[l], want_.lfo_phase[l]) ||
@@ -421,6 +485,45 @@ private:
                 }
         }
     }
+    // Bypass and Solo, once nothing else is on its way: each chip's bypass state to the host's (its key, one press at
+    // a time: each is read back before the next), then Solo's mutes on the chips it silences, and off the ones it no
+    // longer does (never what the OS's own bypass holds on that chip). Setting a mute again is harmless (the same
+    // value); putting back one never set is not quite (it writes the edit buffer's value over what modulation made of
+    // it), so solo_bits_ follows what was set until a recall or a routing change clears it.
+    void send_mutes(Unit& u) {
+        if (u.os_calls_queued() > 0) return;   // the RAM read below stands for what the calls before did
+        bool os[2];
+        for (int c = 0; c < 2; c++) os[c] = u.m.r16(kBypassState[c]) != 0;
+        if (adopt_bypass_) {
+            bypass_[0] = os[0], bypass_[1] = os[1];
+            adopt_bypass_ = false;
+        }
+        for (int c = 0; c < 2; c++)
+            if (os[c] != bypass_[c]) {
+                if (bypass_tries_++ < 3) {   // the OS ignores the key at times (its check at $10A5A, $21CDA)
+                    u.bypass_key(c);
+                    return;
+                }
+                bypass_[c] = os[c];
+            }
+        bypass_tries_ = 0;
+        const int routing = u.m.r8(kEditBuf + kPresetRouting);
+        const bool any = solo_[0] != solo_[1];   // one soloed: the other silenced
+        for (int c = 0; c < 2; c++) {
+            const int want = any && !solo_[c] ? (routing <= 1 ? kMuteDry : kMuteOut) : 0;
+            int held = 0;   // what the OS's bypass holds on this chip
+            if (os[c]) {
+                static const int kByMode[4] = {kMuteDry, kMuteIn, kMuteOut, kMuteIn | kMuteOut};
+                const int mode = u.m.r16(kBypassMode[c]);
+                held = u.m.r16(kBypassState[c]) == 2 ? kMuteIn | kMuteOut : mode >= 0 && mode < 4 ? kByMode[mode] : 0;
+            }
+            if (want) u.mute(c, want, true);
+            const int off = solo_bits_[c] & ~want & ~held;
+            if (off) u.mute(c, off, false);
+            solo_bits_[c] = uint8_t(want);
+        }
+        mutes_due_ = false;
+    }
     static bool valid_effect(int number) {
         const int bank = number / 1000, index = number % 1000;
         return number >= 0 && bank <= 3 && index <= 127 && !(bank == 3 && index > 5);
@@ -441,6 +544,7 @@ private:
         std::memcpy(p.ebuf, u_->m.ram.data() + (kEditBuf - kRamBase), size_t(kEditLen));
         p.effect = u_->m.r16(0x200E2C);
         p.edited = u_->m.r8(0x2003F6) != 0;
+        for (int c = 0; c < 2; c++) p.bypass[c] = u_->m.r16(kBypassState[c]) != 0;
         p.busy = busy();
         p.gen[0] = gen_[0], p.gen[1] = gen_[1];
         p.fx_gen = fx_gen_;
@@ -460,6 +564,11 @@ private:
     // audio thread (or the control thread before audio starts)
     Wants want_, done_;
     bool have_want_ = false, was_busy_ = false;
+    bool bypass_[2] = {}, solo_[2] = {};   // the host's Bypass and Solo (Wants::bypass, solo), or the panel's Bypass
+    uint8_t solo_bits_[2] = {};            // the mutes Solo set on each chip (send_mutes)
+    bool mutes_due_ = false;               // Bypass and Solo to be put (back) as wanted
+    bool adopt_bypass_ = false;            // the panel was used: Bypass is what the OS holds
+    int bypass_tries_ = 0;
     uint32_t taken_ = 0, gen_[2] = {1, 1}, fx_gen_ = 1, keys_ = 0;
     uint64_t snap_at_ = 0;
     // published

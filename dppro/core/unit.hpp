@@ -142,6 +142,23 @@ public:
 	                  int dest_min, int dest_max);
 	bool set_mod_knob(int knob, int value);
 	bool set_lfo(int lfo, int rate, int shape, int phase);
+	// The routing, 0-5 (Stereo: Serial, Feedback, Parallel-S, Parallel-M; 2-Mono: Dual Mono, Stereo Mix), as the
+	// Routing page changes it once its knob rests (its code at $23F6A) [V: notes 2026-12-18-2000]: $154F6(1); both
+	// chips' outputs muted ($565A6(chip, routing, 0, 2)); $1549E(routing) checks it ($61452 sets up the mixers;
+	// refused, the routing stays) and stores it ($200488, preset +$15, $2004BC); both outputs back ($563CA under the
+	// routing then held). With the OS's edited mark ($112C6(1)), as the page's knob sets it. The OS's bypass state
+	// stays and is applied under the new routing; mutes set by mute() go. false if the queue is full or r is out of range.
+	bool set_routing(int r);
+	// A chip's mixer mutes [V: notes 2026-12-18-2000]: $565A6(chip, routing, 0, bits) mutes, $563CA(...) puts back
+	// the edit buffer's values; bits 1 the input (the Bypass key's Inp Mute), 2 the output (Out Mute), 4 the dry path
+	// (Bypass: what the key sets under the default mode, the same samples). The routing is read as the call starts.
+	// The OS's own bypass state ($200380 / $200384) does not move. A recall or a routing change clears them; an
+	// algorithm or variation load keeps them. false if the queue is full or an argument is out of range.
+	bool mute(int chip, int bits, bool on);
+	// A chip's Bypass key, as the panel's ($22DD6 A, $22E12 B, the keys' handlers): its bypass state ($200380 /
+	// $200384: 0 off, 1 on, 2 All Mute after a double press) on or off, by the System page's mode for it, and its LED.
+	// A recall clears it; loads and routing changes keep it. false if the queue is full.
+	bool bypass_key(int chip);
 	bool loading();
 	unsigned os_calls_dropped = 0;   // calls whose wait condition did not hold within 10 s (dropped)
 	// Real-time use (a plugin's audio thread): no panel trace, no I/O log, so run() and the calls above never

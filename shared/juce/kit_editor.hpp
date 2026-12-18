@@ -88,14 +88,16 @@ public:
 private:
     struct Row;
     void timerCallback() override;
+    struct PresetMenu;
+    PresetMenu& addMenu();
     void refreshPresets();
-    // The presets menu's arrows and wheel: n presets on from the one shown (or the one last applied),
+    // A presets menu's arrows and wheel: n of its presets on from the one shown (or the one last applied),
     // stopping at either end
-    void stepPreset(int n);
+    void stepPreset(PresetMenu& m, int n);
     void applyPresetAt(int k);
     int matchingPreset() const;   // the preset the parameters hold now: the one last applied first; -1 none
-    void showPreset(int k);       // its name in the menu box (-1: "Presets"), and the arrows' ends
-    void placePresets(juce::Rectangle<int> r);   // the menu and, when there is room, its arrows
+    void showPreset(int k);       // its name in its menu's box (-1: none; the others their own names), the arrows' ends
+    void placePresets(juce::Rectangle<int> r);   // the menus side by side and, when there is room, their arrows
     void forgetPresets();                        // other ROMs: the list goes until the machine runs
     void chooseRoms();
     void setMode(bool hardware);
@@ -129,6 +131,13 @@ private:
     void showRows();                                   // components' visibility from mode, page, hidden
     void setPage(int page);
     bool pagesShown() const { return !pageButtons_.empty() && haveShown_; }   // Info::pages, once a machine runs
+    // Info::units: the box Units::group as a strip over the page buttons, in the easy controls while a machine runs
+    struct Strip;
+    bool stripShown() const;
+    int stripH() const;
+    void layoutStrip(juce::Rectangle<int> box);
+    void stripRows(std::vector<Row*>& line, std::vector<Row*>& runs, std::vector<Row*>& rest) const;
+    void updateStrip(const Readouts& r);   // the routing drawn, which processors are silenced, whose page shows, the cards' notes
 
     // A momentary parameter's button: on while held, and for at least half a second (a click still
     // does the job). The release is owned here, so one still due, or a button still held, when the
@@ -182,6 +191,8 @@ private:
         bool hidden = false;   // Info::hide_unused: the readout says it does nothing now
         bool soft = false;     // Param::soft: named by the machine (Readouts::label)
         bool meter = false;    // Readouts::Choice::meter: the readout alone, no control
+        bool stripOnly = false;   // Info::units: a processor's Bypass or Solo, on its card (Strip), in no box
+        int unit = -1;            // Info::units: the processor whose program this is (Unit::runs), its list on its card
         juce::String name0;    // the table's name, for a soft row the machine gives none
         // Readouts::choices: the machine's names for the values, a list in place of the slider while
         // it gives them; and the slider's range cut to what does anything now
@@ -213,16 +224,27 @@ private:
     ListLook look_;   // first: it outlives every component that draws with it
     Processor& proc_;
     juce::Label title_, status_;
-    StepCombo presets_;
-    StepButton presetPrev_{presets_, -1}, presetNext_{presets_, 1};
-    bool presetArrowsFit_ = false;   // the layout left room for them
-    int presetShown_ = -1;           // the preset whose name the menu box shows
+    // A presets menu (Preset::menu): its box, its arrows, and its presets (presetList_ indices, in list order;
+    // the box's item k + 1 is items[k]). The first is always there; the ROM chooser is its last item.
+    struct PresetMenu {
+        juce::String name;   // Preset::menu
+        StepCombo box;
+        StepButton prev{box, -1}, next{box, 1};
+        bool arrowsFit = false;   // the layout left room for them
+        std::vector<int> items;
+        juce::String idle() const { return name.isEmpty() ? juce::String("Presets") : name; }   // its text holding none
+    };
+    std::vector<std::unique_ptr<PresetMenu>> menus_;
+    int presetShown_ = -1;           // the preset whose name a menu box shows
     std::vector<juce::RangedAudioParameter*> paramPtrs_;   // the machine's parameters, in table order
     juce::TextButton romsButton_{"Choose ROMs..."};
     juce::TextButton modeButton_;
     std::unique_ptr<PanelView> panelView_;
     juce::TooltipWindow tooltips_{this, 600};
     std::vector<std::unique_ptr<Row>> rows_;
+    std::unique_ptr<Strip> strip_;   // Info::units (after the rows: it goes first)
+    int stripGroup_ = -1;
+    juce::Rectangle<int> stripBox_;   // its box in the native layout (empty while not shown)
     // the kit's Mix row (the last row, after the machine's), or null when the unit mixes itself
     Row* mixRow() const;
     std::vector<Preset> presetList_;

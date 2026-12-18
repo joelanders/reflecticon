@@ -140,6 +140,8 @@ public:
 	// GPR/INSTR number); for machines that log what their firmware loads. Not called by write_gpr().
 	using TransferHook = void (*)(void *ctx, uint8_t sel, uint8_t addr, int32_t gpr, uint64_t instr);
 	void set_transfer_hook(TransferHook h, void *ctx) { hook = h; hook_ctx = ctx; }
+	// The host's GPR latch, for a hook on a read select ($80) to give the host another value than the register holds.
+	void set_gpr_latch(int32_t v) { gpr_latch = v & 0xffffff; }
 
 	// statistics
 	uint64_t instr_count = 0, mac_overflows = 0, alu_saturations = 0;

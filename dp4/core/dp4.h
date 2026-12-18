@@ -166,6 +166,15 @@ public:
 
 	ensoniq::ES5510 &esp(int i) { return *esp_[i]; }
 
+	// Held levels (a host's Solo, plugin/dp4_machine.cpp): unit u's output levels held where the OS's own bypass
+	// leaves them (how 1, dry: GPR $7D, the dry level, at $7F80 and $7C, the effect level, 0) or its kill (2: $7B,
+	// $7C and $7D 0), whatever the OS writes there meanwhile, while the OS reads back what it wrote (it checks every
+	// write, esp_write_gpr $C5A9, and stops after repeated mismatches); 0 lets go, putting back what it wrote last. The OS
+	// ramps them through its unit task ($C7EC, $C860, $C8B2: struct +$12/$16/$1A to $7D/$7C/$7B, the third where
+	// struct +$22 bit 0, the dry path around a pair, on its second unit) [V: notes 2026-12-18-2215]. Audio thread.
+	void hold_levels(int u, int how);
+	int held(int u) const { return u >= 0 && u < 4 ? hold_[u] : 0; }
+
 	// Real-time use (a plugin's audio thread; API agreed with the DP/2 session for the Reflecticon kit): with
 	// record_snapshots, record_midi_out and record_unmapped false (set_realtime(true)), nothing allocates from
 	// power_on() on: run4/run, midi_in(bytes, n) or midi_in({...}), key and knob only touch fixed storage. The
@@ -234,6 +243,9 @@ private:
 	int esp_slot() const;
 	static void on_transfer(void *ctx, uint8_t sel, uint8_t addr, int32_t gpr, uint64_t instr);
 	struct HookCtx { Machine *m; int unit; } hook_ctx_[4];
+	uint8_t hold_[4] = {}, hold_mask_[4] = {};   // hold_levels: how, and bit r = GPR $7B + r held
+	int32_t hold_shadow_[4][3] = {};              // what the OS wrote last to a held GPR
+	void apply_hold(int u, int r);
 	int32_t spr_written_[4][0x40];
 };
 

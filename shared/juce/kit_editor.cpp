@@ -1,4 +1,5 @@
 #include "kit_editor.hpp"
+#include "../core/routing.hpp"
 
 namespace kit {
 
@@ -16,6 +17,8 @@ constexpr int kPagesH = 30, kPageW = 120;   // the page buttons (Info::pages)
 // 982) shows 947 below the menu bar, and a plugin window's title bar takes about 28 of that; 900
 // leaves the rest for the Dock's edge. Three columns of kBoxW3 fit its 1512 width.
 constexpr int kMaxEditorH = 900, kBoxW3 = 482;
+// Info::units, the strip: its inset, the gap between its lines, a card's height, the routing drawing's width
+constexpr int kStripInset = 6, kStripGap = 4, kCardH = 38, kRoutingW = 220, kRestPerLine = 3;
 
 // The arrow keys: beside a list of at least kStepItems (shorter lists are quick to open), kStepW
 // wide each
@@ -55,7 +58,239 @@ void dimControl(juce::Component& c, bool dim) {
         else c.setColour(id, lf.findColour(id).withMultipliedAlpha(kDimAlpha));
     }
 }
+
+// A routing (Readouts::routing, shared/core/routing.hpp) drawn to fit r: each lane's input and output labels (shared
+// ones once, forking and joining), a box per processor (its tags; dimmed while all its units are silenced, outlined
+// while its card is marked), the wires with arrows; series left to right, side by side stacked, a feedback loop
+// under what it goes round.
+namespace draw {
+constexpr float kBw = 34, kBh = 22, kLetter = 12, kLead = 13, kVGap = 6, kLoop = 9, kFork = 9, kLaneGap = 6, kHead = 5;
+struct Size {
+    float w = 0, up = 0, down = 0;   // width; above and below the line through it
+};
+inline float boxW(const kit::routing::Node& n) { return kBw + kLetter * float(std::max<size_t>(1, n.units.size()) - 1); }
+inline Size measure(const kit::routing::Node& n) {
+    using N = kit::routing::Node;
+    Size s;
+    switch (n.kind) {
+    case N::Box: s = {boxW(n), kBh / 2, kBh / 2}; break;
+    case N::Series:
+        for (size_t k = 0; k < n.kids.size(); k++) {
+            const Size c = measure(n.kids[k]);
+            s.w += c.w + (k ? kLead : 0), s.up = std::max(s.up, c.up), s.down = std::max(s.down, c.down);
+        }
+        break;
+    case N::Parallel: {
+        float h = 0;
+        for (size_t k = 0; k < n.kids.size(); k++) {
+            const Size c = measure(n.kids[k]);
+            s.w = std::max(s.w, c.w), h += c.up + c.down + (k ? kVGap : 0);
+        }
+        s.w += 2 * (kFork + kLead), s.up = s.down = h / 2;
+        break;
+    }
+    case N::Loop: {
+        const Size c = measure(n.kids[0]);
+        s = {c.w + 2 * kLead, c.up, c.down + kLoop + 2};
+        break;
+    }
+    }
+    return s;
+}
+struct Pen {
+    juce::Graphics& g;
+    const std::vector<juce::String>& tags;   // the cards' tags, in order
+    const std::vector<bool>& silent;
+    int marked;
+    void seg(juce::Point<float> a, juce::Point<float> b) {
+        g.setColour(kDim);
+        g.drawLine({a, b}, 1.5f);
+    }
+    void arrow(juce::Point<float> a, juce::Point<float> b) {
+        seg(a, b);
+        const auto d = (b - a) / std::max(1.0f, a.getDistanceFrom(b));
+        const juce::Point<float> nrm{-d.y, d.x};
+        juce::Path p;
+        p.addTriangle(b, b - d * kHead * 1.4f + nrm * kHead, b - d * kHead * 1.4f - nrm * kHead);
+        g.fillPath(p);
+    }
+    void box(const kit::routing::Node& n, juce::Rectangle<float> b) {
+        bool dim = true, mark = false;
+        for (char ch : n.units)
+            for (size_t k = 0; k < tags.size(); k++)
+                if (tags[k] == juce::String::charToString(ch)) {
+                    dim = dim && k < silent.size() && silent[k];
+                    mark = mark || int(k) == marked;
+                }
+        g.setColour(dim ? kBox : juce::Colour(0xff34373c));
+        g.fillRoundedRectangle(b, 4.0f);
+        g.setColour(dim ? kDim.withAlpha(0.5f) : mark ? kAccent : kAccent.withAlpha(0.55f));
+        g.drawRoundedRectangle(b.reduced(0.75f), 4.0f, mark ? 2.0f : 1.5f);
+        g.setColour(kText.withAlpha(dim ? 0.35f : 1.0f));
+        g.drawText(juce::String(n.units), b, juce::Justification::centred);
+    }
+    // n drawn from x along the line at y: its input at (x, y), its output at (x + width, y)
+    void node(const kit::routing::Node& n, float x, float y) {
+        using N = kit::routing::Node;
+        const Size s = measure(n);
+        switch (n.kind) {
+        case N::Box: box(n, {x, y - kBh / 2, s.w, kBh}); break;
+        case N::Series:
+            for (size_t k = 0; k < n.kids.size(); k++) {
+                const float w = measure(n.kids[k]).w;
+                node(n.kids[k], x, y);
+                x += w;
+                if (k + 1 < n.kids.size()) arrow({x, y}, {x + kLead, y}), x += kLead;
+            }
+            break;
+        case N::Parallel: {
+            float top = y - s.up;
+            const float fx = x + kFork, jx = x + s.w - kFork;
+            std::vector<float> ys;
+            for (size_t k = 0; k < n.kids.size(); k++) {
+                const Size c = measure(n.kids[k]);
+                const float ky = top + c.up;
+                ys.push_back(ky);
+                node(n.kids[k], fx + kLead, ky);
+                arrow({fx, ky}, {fx + kLead, ky});
+                seg({fx + kLead + c.w, ky}, {jx, ky});
+                top += c.up + c.down + kVGap;
+            }
+            seg({x, y}, {fx, y});
+            seg({fx, ys.front()}, {fx, ys.back()});
+            seg({jx, ys.front()}, {jx, ys.back()});
+            seg({jx, y}, {x + s.w, y});
+            break;
+        }
+        case N::Loop: {
+            const Size c = measure(n.kids[0]);
+            node(n.kids[0], x + kLead, y);
+            seg({x, y}, {x + kLead, y});
+            seg({x + kLead + c.w, y}, {x + s.w, y});
+            const float ly = y + c.down + kLoop, ox = x + s.w - kLead / 2, ix = x + kLead / 2;
+            seg({ox, y}, {ox, ly});
+            seg({ox, ly}, {ix, ly});
+            arrow({ix, ly}, {ix, y + 2.0f});
+            break;
+        }
+        }
+    }
+};
+}  // namespace draw
+
+void drawRouting(juce::Graphics& g, juce::Rectangle<float> r, const std::vector<kit::routing::Lane>& lanes,
+                 const std::vector<juce::String>& tags, const std::vector<bool>& silent, int marked) {
+    if (lanes.empty()) return;
+    const juce::Font font(juce::FontOptions(13.0f, juce::Font::bold));
+    float inW = 0, outW = 0, bodyW = 0, h = 0;
+    std::vector<draw::Size> sz;
+    for (auto& l : lanes) {
+        sz.push_back(draw::measure(l.body));
+        inW = std::max(inW, float(juce::GlyphArrangement::getStringWidthInt(font, juce::String(l.in))) + 4);
+        outW = std::max(outW, float(juce::GlyphArrangement::getStringWidthInt(font, juce::String(l.out))) + 4);
+        bodyW = std::max(bodyW, sz.back().w);
+        h += sz.back().up + sz.back().down;
+    }
+    h += draw::kLaneGap * float(lanes.size() - 1);
+    // a shared label stands once, its lanes forking from it or joining into it: room for the fork
+    auto shared = [&](bool in) {
+        for (size_t a = 0; a < lanes.size(); a++)
+            for (size_t b = a + 1; b < lanes.size(); b++)
+                if ((in ? lanes[a].in : lanes[a].out) == (in ? lanes[b].in : lanes[b].out)) return true;
+        return false;
+    };
+    const float forkIn = shared(true) ? draw::kFork : 0, forkOut = shared(false) ? draw::kFork : 0;
+    const float w = inW + forkIn + draw::kLead + bodyW + draw::kLead + forkOut + outW;
+    const float scale = std::min({1.0f, r.getWidth() / w, r.getHeight() / h});
+    juce::Graphics::ScopedSaveState keep(g);
+    g.addTransform(juce::AffineTransform::scale(scale).translated(r.getCentreX() - w * scale / 2, r.getCentreY() - h * scale / 2));
+    g.setFont(font);
+    draw::Pen pen{g, tags, silent, marked};
+    std::vector<float> ys;
+    float top = 0;
+    for (size_t k = 0; k < lanes.size(); k++) ys.push_back(top + sz[k].up), top += sz[k].up + sz[k].down + draw::kLaneGap;
+    const float bx = inW + forkIn + draw::kLead, ox = w - outW;
+    for (size_t k = 0; k < lanes.size(); k++) {
+        const float y = ys[k], x = bx + (bodyW - sz[k].w) / 2;
+        pen.node(lanes[k].body, x, y);
+        pen.arrow({inW + forkIn, y}, {x, y});
+        pen.arrow({x + sz[k].w, y}, {ox - forkOut, y});
+    }
+    // the labels: each once, at the middle of its lanes, wired to them
+    auto labels = [&](bool in) {
+        std::vector<bool> done(lanes.size(), false);
+        for (size_t k = 0; k < lanes.size(); k++) {
+            if (done[k]) continue;
+            const std::string& t = in ? lanes[k].in : lanes[k].out;
+            float lo = ys[k], hi = ys[k];
+            for (size_t j = k; j < lanes.size(); j++)
+                if ((in ? lanes[j].in : lanes[j].out) == t) done[j] = true, lo = std::min(lo, ys[j]), hi = std::max(hi, ys[j]);
+            const float mid = (lo + hi) / 2, x = in ? inW : ox - forkOut;
+            if (hi > lo) {
+                pen.seg({x + (in ? forkIn : 0), lo}, {x + (in ? forkIn : 0), hi});
+                pen.seg(in ? juce::Point<float>{x, mid} : juce::Point<float>{x, mid}, {x + (in ? forkIn : forkOut), mid});
+            } else if (in ? forkIn > 0 : forkOut > 0) {
+                pen.seg({x, mid}, {x + (in ? forkIn : forkOut), mid});
+            }
+            g.setColour(kDim);
+            g.drawText(juce::String(t), juce::Rectangle<float>(in ? 0 : ox, mid - 8, in ? inW - 2 : outW, 16),
+                       in ? juce::Justification::centredRight : juce::Justification::centredLeft);
+        }
+    };
+    labels(true);
+    labels(false);
+}
+
+// A row placed in r: its name nameW wide, its readout readW (0: none), its control between (a long list's arrows
+// at its right end)
+void placeIn(juce::Label& name, juce::Label& readout, juce::Component& control, juce::Component* prev, juce::Component* next,
+             juce::Rectangle<int> r, int nameW, int readW) {
+    name.setBounds(r.removeFromLeft(nameW));
+    readout.setBounds(readW > 0 ? r.removeFromRight(readW) : juce::Rectangle<int>());
+    auto c = r.reduced(4, 3);
+    if (prev && next && prev->isVisible()) {
+        auto a = c.removeFromRight(2 * kStepW + 2);
+        c.removeFromRight(4);
+        prev->setBounds(a.removeFromLeft(kStepW));
+        a.removeFromLeft(2);
+        next->setBounds(a);
+    }
+    control.setBounds(c);
+}
 }  // namespace
+
+// Info::units: behind the strip's rows (it takes no clicks itself): a card per processor (its label, a button to its
+// first page; a note where its program's list is not shown; its Bypass and Solo, the parameters' own switches) and
+// the routing drawn
+struct Editor::Strip : juce::Component {
+    struct Card {
+        juce::TextButton label, bypass{"Bypass"}, solo{"Solo"};
+        juce::Label note;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> ba, sa;
+        juce::RangedAudioParameter *bypassP = nullptr, *soloP = nullptr;
+        int bypassRow = -1, soloRow = -1, runsRow = -1;
+        juce::String tag;
+        juce::Rectangle<int> box;   // in the strip
+    };
+    std::vector<std::unique_ptr<Card>> cards;
+    std::string line;                          // Readouts::routing drawn
+    std::vector<kit::routing::Lane> lanes;
+    juce::Rectangle<int> drawing;              // in the strip
+    int marked = -1;
+    std::vector<bool> silent;
+    void paint(juce::Graphics& g) override {
+        for (size_t k = 0; k < cards.size(); k++) {
+            const auto r = cards[k]->box.toFloat();
+            g.setColour(juce::Colour(0xff2c2f34));
+            g.fillRoundedRectangle(r, 5.0f);
+            g.setColour(int(k) == marked ? kAccent.withAlpha(0.8f) : juce::Colour(0xff3a3e43));
+            g.drawRoundedRectangle(r.reduced(0.5f), 5.0f, int(k) == marked ? 1.5f : 1.0f);
+        }
+        std::vector<juce::String> tags;
+        for (auto& c : cards) tags.push_back(c->tag);
+        drawRouting(g, drawing.toFloat(), lanes, tags, silent, marked);
+    }
+};
 
 void StepCombo::step(int n) {
     const int count = getNumItems();
@@ -390,6 +625,46 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
         auto at = std::find(groups_.begin(), groups_.end(), juce::String(w));
         if (at != groups_.end()) groupWide_[size_t(at - groups_.begin())] = true;
     }
+    // Info::units: the strip's cards, behind its rows
+    const auto& units = info.units;
+    if (auto at = std::find(groups_.begin(), groups_.end(), juce::String(units.group)); !units.units.empty() && at != groups_.end()) {
+        stripGroup_ = int(at - groups_.begin());
+        strip_ = std::make_unique<Strip>();
+        strip_->setInterceptsMouseClicks(false, true);
+        for (size_t k = 0; k < units.units.size(); k++) {
+            const auto& u = units.units[k];
+            auto c = std::make_unique<Strip::Card>();
+            c->tag = juce::String(u.tag);
+            c->label.setButtonText(juce::String(u.label));
+            c->label.setTooltip("Show " + juce::String(u.label) + "'s page");
+            c->label.onClick = [this, page = u.page] {
+                if (page >= 0) setPage(page);
+            };
+            c->note.setColour(juce::Label::textColourId, kDim);
+            c->note.setJustificationType(juce::Justification::centredLeft);
+            for (size_t i = 0; i < info.params.size(); i++) {
+                const auto& prm = info.params[i];
+                if (prm.id == u.runs) rows_[i]->unit = int(k), c->runsRow = int(i);
+                juce::TextButton* b = prm.id == u.bypass ? &c->bypass : prm.id == u.solo ? &c->solo : nullptr;
+                if (!b) continue;
+                (b == &c->bypass ? c->bypassRow : c->soloRow) = int(i);
+                rows_[i]->stripOnly = true;
+                b->setClickingTogglesState(true);
+                b->setTooltip(prm.help);
+                b->setColour(juce::TextButton::buttonOnColourId, b == &c->bypass ? juce::Colour(0xffc2573f) : kAccent.withAlpha(0.85f));
+                b->setColour(juce::TextButton::textColourOnId, kBg);
+                (b == &c->bypass ? c->ba : c->sa) = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(proc_.params, prm.id, *b);
+                (b == &c->bypass ? c->bypassP : c->soloP) = dynamic_cast<juce::RangedAudioParameter*>(proc_.params.getParameter(prm.id));
+            }
+            for (juce::Component* b : {static_cast<juce::Component*>(&c->label), static_cast<juce::Component*>(&c->bypass),
+                                       static_cast<juce::Component*>(&c->solo), static_cast<juce::Component*>(&c->note)})
+                strip_->addAndMakeVisible(*b);
+            strip_->cards.push_back(std::move(c));
+        }
+        addChildComponent(*strip_);
+        strip_->toBack();
+    }
+
     for (size_t k = 0; k < info.pages.size(); k++) {
         auto b = std::make_unique<juce::TextButton>(juce::String(info.pages[k].label));
         b->setRadioGroupId(1);
@@ -402,27 +677,7 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
         pageButtons_.push_back(std::move(b));
     }
 
-    presets_.setTextWhenNothingSelected("Presets");
-    presets_.setTextWhenNoChoicesAvailable("(load the ROMs first)");
-    // The menu applies a preset and keeps no selection (the same one can be chosen again); its box
-    // shows the name of the preset the parameters hold, which its arrows and wheel step from.
-    presets_.onChange = [this] {
-        const int id = presets_.getSelectedId();
-        presets_.setSelectedId(0, juce::dontSendNotification);
-        if (id == kChooseRomsItem) {
-            chooseRoms();
-            return;
-        }
-        if (id >= 1 && id <= int(presetList_.size())) applyPresetAt(id - 1);
-    };
-    presets_.onStep = [this](int n) { stepPreset(n); };
-    addAndMakeVisible(presets_);
-    for (auto* b : {&presetPrev_, &presetNext_}) {
-        b->onClick = [this, d = b->dir] { stepPreset(d); };
-        b->setTooltip(b->dir < 0 ? "The preset before (the mouse wheel over the menu steps too)"
-                                 : "The next preset (the mouse wheel over the menu steps too)");
-        addChildComponent(*b);
-    }
+    addMenu().box.setTextWhenNoChoicesAvailable("(load the ROMs first)");
     for (auto& prm : info.params) paramPtrs_.push_back(dynamic_cast<juce::RangedAudioParameter*>(proc_.params.getParameter(prm.id)));
     romsButton_.onClick = [this] { chooseRoms(); };
     addAndMakeVisible(romsButton_);
@@ -468,6 +723,7 @@ bool Editor::pageHasRows(int page) const {
 
 bool Editor::rowShown(const Row& r) const {
     if (proc_.hardwareMode()) return &r == mixRow();   // the kit's Mix is not on any panel: it stays
+    if (r.stripOnly) return false;                      // on its card
     return !r.hidden && groupOnPage(r.group);
 }
 
@@ -484,6 +740,15 @@ void Editor::showRows() {
             r->prev->setVisible(steps);
             r->next->setVisible(steps);
         }
+    }
+    if (strip_) {
+        strip_->setVisible(stripShown());
+        for (auto& r : rows_)   // a processor's list on its card: no name, no readout, no arrows
+            if (r->unit >= 0 && stripShown()) {
+                r->name.setVisible(false);
+                r->readout.setVisible(false);
+                if (r->prev) r->prev->setVisible(false), r->next->setVisible(false);
+            }
     }
     const bool hideEmpty = proc_.info().hide_unused;
     for (size_t k = 0; k < pageButtons_.size(); k++)
@@ -517,7 +782,129 @@ void Editor::layoutSize() {
     resized();
 }
 
-int Editor::chromeH() const { return kPad + 30 + 12 + (pagesShown() ? kPagesH + 12 : 0) + 12 + 28 + 8 + 20 + kPad; }
+int Editor::chromeH() const {
+    return kPad + 30 + 12 + (stripShown() ? stripH() + 12 : 0) + (pagesShown() ? kPagesH + 12 : 0) + 12 + 28 + 8 + 20 + kPad;
+}
+
+bool Editor::stripShown() const {
+    if (!strip_ || proc_.hardwareMode() || !haveShown_) return false;
+    for (auto& r : rows_)
+        if (r->group == stripGroup_ && rowShown(*r)) return true;
+    return false;
+}
+
+// the strip's rows: its first line (Units::first_line, else its first two rows), each card's program, the rest
+void Editor::stripRows(std::vector<Row*>& line, std::vector<Row*>& runs, std::vector<Row*>& rest) const {
+    const auto& u = proc_.info().units;
+    const auto& params = proc_.info().params;
+    runs.assign(strip_->cards.size(), nullptr);
+    auto id = [&](const Row& r) {   // rows_ holds them in table order, the kit's Mix last
+        for (size_t k = 0; k < rows_.size(); k++)
+            if (rows_[k].get() == &r) return k < params.size() ? params[k].id : std::string("mix");
+        return std::string();
+    };
+    for (auto* r : boxRows(stripGroup_)) {
+        if (r->unit >= 0 && r->unit < int(runs.size())) runs[size_t(r->unit)] = r;
+        else if (u.first_line.empty() ? line.size() < 2 : std::find(u.first_line.begin(), u.first_line.end(), id(*r)) != u.first_line.end())
+            line.push_back(r);
+        else rest.push_back(r);
+    }
+}
+
+int Editor::stripH() const {
+    std::vector<Row*> line, runs, rest;
+    stripRows(line, runs, rest);
+    const int per = std::max(1, proc_.info().units.per_row), n = int(strip_->cards.size());
+    const int cardLines = (n + per - 1) / per, restLines = (int(rest.size()) + kRestPerLine - 1) / kRestPerLine;
+    return 2 * kStripInset + kRowH + cardLines * (kStripGap + kCardH) + restLines * (kStripGap + kRowH);
+}
+
+void Editor::layoutStrip(juce::Rectangle<int> box) {
+    stripBox_ = box;
+    auto in = box.reduced(kBoxInset, kStripInset);
+    std::vector<Row*> line, runs, rest;
+    stripRows(line, runs, rest);
+    const int per = std::max(1, proc_.info().units.per_row), n = int(strip_->cards.size()), cardLines = (n + per - 1) / per;
+    auto upper = in.removeFromTop(kRowH + cardLines * (kStripGap + kCardH));
+    strip_->setBounds(upper);
+    const auto at = upper.getPosition();
+    strip_->drawing = upper.removeFromRight(kRoutingW).translated(-at.x, -at.y);
+    upper.removeFromRight(12);
+    auto nameW = [](Row& r) { return juce::GlyphArrangement::getStringWidthInt(r.name.getFont(), r.name.getText()) + 12; };
+    auto first = upper.removeFromTop(kRowH);   // the first line, its first row the wider
+    for (size_t k = 0; k < line.size(); k++) {
+        Row& r = *line[k];
+        auto cell = k + 1 == line.size() ? first : first.removeFromLeft(first.getWidth() * 58 / 100);
+        if (k + 1 < line.size()) first.removeFromLeft(16);
+        placeIn(r.name, r.readout, *r.control(), r.prev.get(), r.next.get(), cell, nameW(r), r.list() ? 0 : 84);   // a slider says its value
+    }
+    const int w = (upper.getWidth() - 12 * (per - 1)) / per;
+    for (int k = 0; k < n; k++) {
+        if (k % per == 0) upper.removeFromTop(kStripGap);
+        auto lineR = upper.withHeight(kCardH);
+        auto& c = *strip_->cards[size_t(k)];
+        auto cr = lineR.withX(lineR.getX() + (k % per) * (w + 12)).withWidth(k % per == per - 1 ? lineR.getRight() - (lineR.getX() + (k % per) * (w + 12)) : w);
+        if (k % per == per - 1 || k + 1 == n) upper.removeFromTop(kCardH);
+        c.box = cr.translated(-at.x, -at.y);
+        auto inner = cr.reduced(6, 5);
+        const int lw = std::max(44, juce::GlyphArrangement::getStringWidthInt(getLookAndFeel().getTextButtonFont(c.label, inner.getHeight()),
+                                                                               c.label.getButtonText()) + 22);
+        c.label.setBounds(inner.removeFromLeft(lw).translated(-at.x, -at.y));
+        inner.removeFromLeft(6);
+        c.solo.setBounds(inner.removeFromRight(52).translated(-at.x, -at.y));
+        inner.removeFromRight(4);
+        c.bypass.setBounds(inner.removeFromRight(66).translated(-at.x, -at.y));
+        inner.removeFromRight(8);
+        c.note.setBounds(inner.translated(-at.x, -at.y));
+        if (Row* r = runs[size_t(k)]) r->control()->setBounds(inner);
+    }
+    for (size_t k = 0; k < rest.size(); k += kRestPerLine) {   // the rest across, three to a line
+        in.removeFromTop(kStripGap);
+        auto across = in.removeFromTop(kRowH);
+        const int m = int(std::min<size_t>(kRestPerLine, rest.size() - k)), cw = (across.getWidth() - 16 * (kRestPerLine - 1)) / kRestPerLine;
+        for (int j = 0; j < m; j++) {
+            Row& r = *rest[k + size_t(j)];
+            auto cell = across.removeFromLeft(cw);
+            across.removeFromLeft(16);
+            const bool readout = !r.list();
+            placeIn(r.name, r.readout, *r.control(), r.prev.get(), r.next.get(), cell, std::min(nameW(r), cell.getWidth() * 2 / 5), readout ? 84 : 0);
+        }
+    }
+}
+
+void Editor::updateStrip(const Readouts& r) {
+    if (!strip_) return;
+    if (r.routing != strip_->line) strip_->line = r.routing, strip_->lanes = kit::routing::parse(r.routing), strip_->repaint();
+    const size_t n = strip_->cards.size();
+    auto inUse = [&](int row) { return row >= 0 && !rows_[size_t(row)]->hidden; };
+    auto on = [](juce::RangedAudioParameter* p) { return p && p->getValue() >= 0.5f; };
+    std::vector<bool> silent(n, false);
+    for (size_t k = 0; k < n; k++) {
+        bool otherSolo = false;
+        for (size_t j = 0; j < n; j++) otherSolo = otherSolo || (j != k && inUse(strip_->cards[j]->soloRow) && on(strip_->cards[j]->soloP));
+        auto& c = *strip_->cards[k];
+        silent[k] = (inUse(c.bypassRow) && on(c.bypassP)) || (otherSolo && !(inUse(c.soloRow) && on(c.soloP)));
+        // a switch whose parameter does nothing here is not shown; the note where the program's list is not
+        c.bypass.setVisible(inUse(c.bypassRow));
+        c.solo.setVisible(inUse(c.soloRow));
+        const juce::String note = k < r.unit_notes.size() ? juce::String(r.unit_notes[k]) : juce::String();
+        const bool list = c.runsRow >= 0 && !rows_[size_t(c.runsRow)]->hidden;
+        if (c.note.getText() != note) c.note.setText(note, juce::dontSendNotification);
+        c.note.setVisible(!list && note.isNotEmpty());
+        // its label opens its page only while that page has a button (a unit joined to another has none)
+        const int pg = k < proc_.info().units.units.size() ? proc_.info().units.units[k].page : -1;
+        c.label.setEnabled(pg >= 0 && size_t(pg) < pageButtons_.size() && pageButtons_[size_t(pg)]->isVisible());
+    }
+    int marked = -1;   // the processor whose page shows
+    const auto& info = proc_.info();
+    if (proc_.editorPage >= 0 && proc_.editorPage < int(info.pages.size()))
+        for (size_t k = 0; k < info.units.units.size(); k++)
+            if (juce::String(info.pages[size_t(proc_.editorPage)].label).startsWith(juce::String(info.units.units[k].label))) marked = int(k);
+    if (silent != strip_->silent || marked != strip_->marked) {
+        strip_->silent = silent, strip_->marked = marked;
+        strip_->repaint();
+    }
+}
 
 int Editor::columns() const {
     const auto gs = shownGroups();
@@ -541,8 +928,9 @@ int Editor::boxW() const { return columns() == 3 ? kBoxW3 : kBoxW; }
 std::vector<int> Editor::groupCounts(int& shared) const {
     std::vector<int> n(groups_.size(), 0);
     shared = 0;
+    const bool strip = stripShown();   // the strip's box is over the pages, in no column
     for (auto& r : rows_)
-        if (rowShown(*r)) r->group >= 0 ? n[size_t(r->group)]++ : shared++;
+        if (rowShown(*r) && !(strip && r->group == stripGroup_)) r->group >= 0 ? n[size_t(r->group)]++ : shared++;
     return n;
 }
 
@@ -732,8 +1120,14 @@ Editor::~Editor() {
 
 void Editor::paint(juce::Graphics& g) {
     g.fillAll(kBg);
-    if (proc_.hardwareMode() || boxes_.empty() || nativeW_ <= 0) return;
+    if (proc_.hardwareMode() || (boxes_.empty() && stripBox_.isEmpty()) || nativeW_ <= 0) return;
     g.addTransform(juce::AffineTransform::scale(float(getWidth()) / float(nativeW_)));   // as the children
+    if (!stripBox_.isEmpty()) {   // the strip: a box with no heading
+        g.setColour(kBox);
+        g.fillRoundedRectangle(stripBox_.toFloat(), 6.0f);
+        g.setColour(juce::Colour(0xff3a3e43));
+        g.drawRoundedRectangle(stripBox_.toFloat().reduced(0.5f), 6.0f, 1.0f);
+    }
     for (auto& [rect, grp] : boxes_) {
         auto box = rect.toFloat();
         g.setColour(kBox);
@@ -766,6 +1160,7 @@ void Editor::resized() {
 }
 
 void Editor::layoutNative() {
+    stripBox_ = {};
     auto b = juce::Rectangle<int>(nativeW_, nativeH_).reduced(kPad);
     auto top = b.removeFromTop(30);
     if (panelView_) modeButton_.setBounds(top.removeFromRight(140).reduced(0, 2));
@@ -800,6 +1195,10 @@ void Editor::layoutNative() {
         return;
     }
     b.removeFromTop(12);
+    if (stripShown()) {
+        layoutStrip(b.removeFromTop(stripH()));
+        b.removeFromTop(12);
+    }
     if (pagesShown()) {
         auto bar = b.removeFromTop(kPagesH);
         for (auto& pb : pageButtons_) {
@@ -905,20 +1304,26 @@ void Editor::layoutNative() {
     status_.setBounds(b.removeFromTop(20));
 }
 
-// The arrows at the menu's right end, while it is wide enough to keep a name readable beside them
-// (under the DRE-2000's narrow panel it is not: the menu keeps its whole width).
-void Editor::placePresets(juce::Rectangle<int> r) {
-    presetArrowsFit_ = r.getWidth() >= 200;
-    if (presetArrowsFit_) {
-        presetNext_.setBounds(r.removeFromRight(kStepW));
-        r.removeFromRight(2);
-        presetPrev_.setBounds(r.removeFromRight(kStepW));
-        r.removeFromRight(4);
+// The menus side by side, each with its arrows at its right end while it is wide enough to keep a name
+// readable beside them (under the DRE-2000's narrow panel it is not: the menu keeps its whole width).
+void Editor::placePresets(juce::Rectangle<int> all) {
+    const int n = int(menus_.size()), gap = 8, w = (all.getWidth() - gap * (n - 1)) / std::max(1, n);
+    for (int i = 0; i < n; i++) {
+        PresetMenu& m = *menus_[size_t(i)];
+        auto r = i + 1 == n ? all : all.removeFromLeft(w);
+        all.removeFromLeft(gap);
+        m.arrowsFit = r.getWidth() >= 200;
+        if (m.arrowsFit) {
+            m.next.setBounds(r.removeFromRight(kStepW));
+            r.removeFromRight(2);
+            m.prev.setBounds(r.removeFromRight(kStepW));
+            r.removeFromRight(4);
+        }
+        m.box.setBounds(r);
+        const bool show = m.arrowsFit && !m.items.empty();
+        m.prev.setVisible(show);
+        m.next.setVisible(show);
     }
-    presets_.setBounds(r);
-    const bool show = presetArrowsFit_ && !presetList_.empty();
-    presetPrev_.setVisible(show);
-    presetNext_.setVisible(show);
 }
 
 void Editor::timerCallback() {
@@ -1060,14 +1465,17 @@ void Editor::timerCallback() {
         showRows();
         layoutSize();
     }
+    updateStrip(r);
     // only when something needs attention (no ROMs, a ROM problem, the machine's own notes); the
     // ROM set in use is on the ROM button's tooltip
     juce::String st = proc_.statusOk() ? juce::String() : proc_.status();
     if (!r.status.empty()) st += (st.isEmpty() ? "" : "  |  ") + juce::String(r.status);
     status_.setText(st, juce::dontSendNotification);
     romsButton_.setTooltip(proc_.statusOk() ? "In use: " + proc_.status() : juce::String("Choose the ROM files or their folder, or drop them on the window"));
-    if (have && presets_.getNumItems() == 0) refreshPresets();
-    if (!presets_.isPopupActive()) showPreset(matchingPreset());
+    if (have && menus_[0]->box.getNumItems() == 0) refreshPresets();
+    bool open = false;
+    for (auto& m : menus_) open = open || m->box.isPopupActive();
+    if (!open) showPreset(matchingPreset());
     // Once a full ROM set runs, the button goes: choosing other ROMs is the presets menu's last item
     // (or a drop on the window).
     if (romsShown_ != !proc_.statusOk()) {
@@ -1081,33 +1489,79 @@ Editor::Row* Editor::mixRow() const {
     return !proc_.info().own_mix && rows_.size() > proc_.info().params.size() ? rows_.back().get() : nullptr;
 }
 
+// A menu box applies a preset and keeps no selection (the same one can be chosen again); it shows the
+// name of the preset the parameters hold, if it is one of its own, which its arrows and wheel step from.
+Editor::PresetMenu& Editor::addMenu() {
+    menus_.push_back(std::make_unique<PresetMenu>());
+    PresetMenu& m = *menus_.back();
+    m.box.setTextWhenNothingSelected(m.idle());
+    m.box.onChange = [this, &m] {
+        const int id = m.box.getSelectedId();
+        m.box.setSelectedId(0, juce::dontSendNotification);
+        if (id == kChooseRomsItem) {
+            chooseRoms();
+            return;
+        }
+        if (id >= 1 && id <= int(m.items.size())) applyPresetAt(m.items[size_t(id - 1)]);
+    };
+    m.box.onStep = [this, &m](int n) { stepPreset(m, n); };
+    addAndMakeVisible(m.box);
+    for (auto* b : {&m.prev, &m.next}) {
+        b->onClick = [this, &m, d = b->dir] { stepPreset(m, d); };
+        b->setTooltip(b->dir < 0 ? "The preset before (the mouse wheel over the menu steps too)"
+                                 : "The next preset (the mouse wheel over the menu steps too)");
+        addChildComponent(*b);
+    }
+    return m;
+}
+
 void Editor::refreshPresets() {
     presetList_ = proc_.host().presets();
-    std::vector<std::string> names;
-    Columns columns;
-    for (const auto& pr : presetList_) names.push_back(pr.name), columns.push_back(pr.column);
-    bool any = false;   // in columns only if a preset has one
-    for (const auto& c : columns) any = any || !c.empty();
+    std::vector<juce::String> names;   // the menus, as the presets first name each
+    for (const auto& pr : presetList_)
+        if (std::find(names.begin(), names.end(), juce::String::fromUTF8(pr.menu.c_str())) == names.end())
+            names.push_back(juce::String::fromUTF8(pr.menu.c_str()));
+    if (names.empty()) names.push_back({});
+    const size_t before = menus_.size();
+    while (menus_.size() < names.size()) addMenu();
+    while (menus_.size() > names.size()) menus_.pop_back();
     const bool chooser = !proc_.info().roms.empty();   // a unit with no ROMs has no ROM chooser
-    presets_.fill(names, any ? columns : Columns{}, chooser ? 2 : 0);   // and the separator and ROM chooser below
-    if (chooser) {
-        if (!presetList_.empty()) presets_.addSeparator();
-        presets_.addItem("Choose other ROMs...", kChooseRomsItem);
+    for (size_t i = 0; i < menus_.size(); i++) {
+        PresetMenu& m = *menus_[i];
+        m.name = names[i];
+        m.items.clear();
+        std::vector<std::string> shown;
+        Columns columns;
+        for (size_t k = 0; k < presetList_.size(); k++)
+            if (juce::String::fromUTF8(presetList_[k].menu.c_str()) == m.name)
+                m.items.push_back(int(k)), shown.push_back(presetList_[k].name), columns.push_back(presetList_[k].column);
+        bool any = false;   // in columns only if a preset has one
+        for (const auto& c : columns) any = any || !c.empty();
+        const bool here = chooser && i == 0;   // the separator and ROM chooser below the first menu's presets
+        m.box.fill(shown, any ? columns : Columns{}, here ? 2 : 0);
+        if (here) {
+            if (!m.items.empty()) m.box.addSeparator();
+            m.box.addItem("Choose other ROMs...", kChooseRomsItem);
+        }
     }
-    const bool arrows = presetArrowsFit_ && !presetList_.empty();
-    presetPrev_.setVisible(arrows);
-    presetNext_.setVisible(arrows);
+    if (menus_.size() != before) resized();
+    for (auto& m : menus_) {
+        const bool arrows = m->arrowsFit && !m->items.empty();
+        m->prev.setVisible(arrows);
+        m->next.setVisible(arrows);
+    }
     showPreset(matchingPreset());
 }
 
 // A preset's values are the plain values of the machine's first parameters (Preset::values); it is
-// held while each parameter is within a hair of its value. The kit's Mix is left out: it blends the
+// held while each parameter it names is within a hair of its value. The kit's Mix is left out: it blends the
 // machine with the dry signal and is not one of the machine's settings.
 int Editor::matchingPreset() const {
     auto holds = [this](const Preset& p) {
         if (p.values.empty()) return false;
         for (size_t i = 0; i < p.values.size() && i < paramPtrs_.size(); i++) {
             auto* prm = paramPtrs_[i];
+            if (std::isnan(p.values[i])) continue;
             if (!prm || std::abs(prm->convertTo0to1(p.values[i]) - prm->getValue()) > 1e-4f) return false;
         }
         return true;
@@ -1122,11 +1576,20 @@ int Editor::matchingPreset() const {
 void Editor::showPreset(int k) {
     const int count = int(presetList_.size());
     presetShown_ = k >= 0 && k < count ? k : -1;
-    const juce::String text = presetShown_ >= 0 ? juce::String::fromUTF8(presetList_[size_t(presetShown_)].name.c_str()) : juce::String("Presets");
-    if (presets_.getTextWhenNothingSelected() != text) presets_.setTextWhenNothingSelected(text);
-    const int from = presetShown_ >= 0 ? presetShown_ : proc_.lastPreset;   // where the arrows step from
-    presetPrev_.setEnabled(count > 0 && from != 0);
-    presetNext_.setEnabled(count > 0 && from != count - 1);
+    for (auto& mp : menus_) {
+        PresetMenu& m = *mp;
+        auto at = [&](int p) { return int(std::find(m.items.begin(), m.items.end(), p) - m.items.begin()); };   // its place
+        const int n = int(m.items.size()), shown = at(presetShown_);
+        juce::String text = m.idle();
+        if (shown < n) {
+            const Preset& p = presetList_[size_t(presetShown_)];
+            text = juce::String::fromUTF8((p.shown.empty() ? p.name : p.shown).c_str());
+        }
+        if (m.box.getTextWhenNothingSelected() != text) m.box.setTextWhenNothingSelected(text);
+        const int from = shown < n ? shown : at(proc_.lastPreset);   // where the arrows step from (n: none of its own)
+        m.prev.setEnabled(n > 0 && from != 0);
+        m.next.setEnabled(n > 0 && from != n - 1);
+    }
 }
 
 void Editor::applyPresetAt(int k) {
@@ -1136,15 +1599,16 @@ void Editor::applyPresetAt(int k) {
     showPreset(k);   // the timer confirms it once the parameters are read again
 }
 
-// From the preset shown, else the one last applied (its settings since changed), else from before
-// the first (or after the last).
-void Editor::stepPreset(int n) {
-    const int count = int(presetList_.size());
+// Through the menu's own presets: from the one shown, else the one last applied (its settings since
+// changed), else from before its first (or after its last).
+void Editor::stepPreset(PresetMenu& m, int n) {
+    const int count = int(m.items.size());
     if (count == 0 || n == 0) return;
-    int from = presetShown_ >= 0 ? presetShown_ : proc_.lastPreset;
-    if (from < 0 || from >= count) from = n > 0 ? -1 : count;
+    auto at = [&](int p) { return int(std::find(m.items.begin(), m.items.end(), p) - m.items.begin()); };
+    int from = at(presetShown_ >= 0 ? presetShown_ : proc_.lastPreset);
+    if (from >= count) from = n > 0 ? -1 : count;
     const int to = std::clamp(from + n, 0, count - 1);
-    if (to != from) applyPresetAt(to);
+    if (to != from) applyPresetAt(m.items[size_t(to)]);
 }
 
 void Editor::chooseRoms() {
@@ -1170,10 +1634,15 @@ void Editor::filesDropped(const juce::StringArray& files, int, int) {
 // Other ROMs: another preset list, read again once the machine runs (the timer)
 void Editor::forgetPresets() {
     presetList_.clear();
-    presets_.clear(juce::dontSendNotification);
+    while (menus_.size() > 1) menus_.pop_back();
+    PresetMenu& m = *menus_[0];
+    m.name = {};
+    m.items.clear();
+    m.box.clear(juce::dontSendNotification);
     proc_.lastPreset = -1;
-    presetPrev_.setVisible(false);
-    presetNext_.setVisible(false);
+    m.prev.setVisible(false);
+    m.next.setVisible(false);
+    resized();
     showPreset(-1);
 }
 

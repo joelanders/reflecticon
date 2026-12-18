@@ -21,6 +21,7 @@
 #include "../core/midi.hpp"
 #include "../core/panel_bake.hpp"
 #include "../core/rate_bridge.hpp"
+#include "../core/routing.hpp"
 #include "../core/seqlock.hpp"
 #include <algorithm>
 #include <array>
@@ -28,7 +29,9 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <chrono>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -102,6 +105,48 @@ const kit::MachineType& type(bool midi) {
     return midi ? with : without;
 }
 }  // namespace midiprobe
+
+// The preset test machine: three parameters; it keeps each set_params() it is handed, with what preset_named()
+// said before it. Not a real unit.
+namespace presetprobe {
+class Probe : public kit::Machine {
+public:
+    struct Call {
+        std::vector<float> values, named;   // named: empty unless a preset's
+    };
+    void prepare(int, int) override {}
+    long latency() const override { return 0; }
+    void set_params(const std::vector<float>& v) override {
+        std::lock_guard<std::mutex> g(m);
+        calls.push_back({v, named_});
+        named_.clear();
+    }
+    void preset_named(const std::vector<float>& v) override {
+        std::lock_guard<std::mutex> g(m);
+        named_ = v;
+    }
+    void process(const float* const*, float* l, float* r, int n) override {
+        std::fill(l, l + n, 0.0f);
+        std::fill(r, r + n, 0.0f);
+    }
+    std::mutex m;
+    std::vector<Call> calls;
+
+private:
+    std::vector<float> named_;
+};
+
+const kit::MachineType& type() {
+    static const kit::MachineType t = [] {
+        kit::MachineType t;
+        t.info.name = "Kit preset test machine", t.info.state_tag = "KITPRESET", t.info.inputs = 1;
+        for (const char* id : {"a", "b", "c"}) t.info.params.push_back({id, id, kit::Param::Float, 0, 10, 0, {}, ""});
+        t.boot = [](const kit::RomSet&, const std::string&, std::string*) -> std::unique_ptr<kit::Machine> { return std::make_unique<Probe>(); };
+        return t;
+    }();
+    return t;
+}
+}  // namespace presetprobe
 
 int main(int argc, char** argv) {
     using namespace stubplug;
@@ -345,6 +390,45 @@ int main(int argc, char** argv) {
         check(kit::grouped({}).empty(), "no headings: nothing");
     }
 
+    {
+        std::printf("-- a preset set through the host (Host::apply_preset)\n");
+        const kit::MachineType& pt = presetprobe::type();
+        kit_test::Params p(pt.info);
+        kit::Host h(pt, p.ptrs());
+        h.prepare(48000, 256);
+        auto m = pt.boot({}, "", nullptr);
+        auto* probe = static_cast<presetprobe::Probe*>(m.get());
+        h.install(std::move(m));
+        auto calls = [&] {
+            std::lock_guard<std::mutex> g(probe->m);
+            return probe->calls;
+        };
+        {
+            std::lock_guard<std::mutex> g(probe->m);
+            probe->calls.clear();
+        }
+        const std::vector<float> preset = {3.0f, std::nanf(""), 7.0f};   // b: left as it is
+        auto write = [&](bool slow) {
+            h.apply_preset(preset, [&] {
+                p.v[0].store(3.0f);
+                if (slow) std::this_thread::sleep_for(std::chrono::milliseconds(20));   // ten of the worker's polls
+                p.v[2].store(7.0f);
+            });
+        };
+        write(true);
+        auto c = calls();
+        check(c.size() == 1 && c[0].values == std::vector<float>{3.0f, 0.0f, 7.0f} && c[0].named.size() == 3 && c[0].named[0] == 3.0f &&
+                  std::isnan(c[0].named[1]) && c[0].named[2] == 7.0f,
+              "one set_params() with the whole preset (" + std::to_string(c.size()) + " calls), told first which values it names");
+        write(false);
+        c = calls();
+        check(c.size() == 2 && c[1].values == c[0].values && c[1].named.size() == 3, "set again with every value held already: handed over again");
+        p.v[1].store(5.0f);
+        h.sync();
+        c = calls();
+        check(c.size() == 3 && c[2].named.empty() && c[2].values[1] == 5.0f, "a move of the host's own after it: not a preset's");
+    }
+
     std::printf("5. kit::Seqlock\n");
     {
         // 155 bytes of fields (156 with the padding): not a whole number of 8-byte words
@@ -474,6 +558,35 @@ int main(int argc, char** argv) {
         c.update();
         const int d2 = worst(c.pixels(), before.data());
         check(d2 <= 1, "a key pressed and let go leaves the panel as it was (worst " + std::to_string(d2) + "/255)");
+    }
+
+    {
+        std::printf("-- kit::routing: a routing line, what a Solo asks\n");
+        namespace R = kit::routing;
+        auto plan = [](const std::string& line, const std::string& soloed) {
+            std::string out;
+            for (auto& [t, how] : R::solo_plan(R::parse(line), soloed)) out += std::string(1, t) + "=" + "nds"[how] + " ";
+            return out;
+        };
+        const auto dual = R::parse("L:A:L|R:B:R");
+        check(dual.size() == 2 && dual[0].in == "L" && dual[1].out == "R" && dual[0].body.units == "A",
+              "two lanes, their labels and boxes");
+        const auto four = R::parse("In:A>B>(C+D):Out");
+        check(four.size() == 1 && four[0].body.kind == R::Node::Series && four[0].body.kids.size() == 3 &&
+                  four[0].body.kids[2].kind == R::Node::Parallel && four[0].body.kids[2].kids.size() == 2,
+              "a series ending side by side");
+        check(R::parse("In:{A>B}:Out").size() == 1 && R::parse("In:A>CD:Out")[0].body.kids[1].units == "CD",
+              "a feedback loop; a box over two units");
+        check(R::parse("In:A>:Out").empty() && R::parse("In:(A):Out").empty() && R::parse("A>B").empty() && R::parse("").empty(),
+              "what does not parse: nothing");
+        check(plan("In:A>B:Out", "A") == "A=n B=d " && plan("In:A>B:Out", "B") == "A=d B=n ", "in series: the other passes its input on");
+        check(plan("In:(A+B):Out", "A") == "A=n B=s " && plan("In:(A+B):Out", "AB") == "A=n B=n ", "side by side: the other silent; both soloed, both heard");
+        check(plan("In:A:L|In:B:R", "B") == "A=s B=n " && plan("L:A:Out|R:B:Out", "A") == "A=n B=s ", "a lane with no solo: silent");
+        check(plan("In:A>B>(C+D):Out", "A") == "A=n B=d C=d D=s " && plan("In:A>B>(C+D):Out", "D") == "A=d B=d C=s D=n ",
+              "a series then a pair side by side: heard once through the pair; the pair's other side silent");
+        check(plan("In:{A>B}:Out", "B") == "A=d B=n " && plan("1:A:1|2:B:2|3/4:CD:3/4", "C") == "A=s B=s C=n D=n ",
+              "a loop as a series; a box over two units soloed by either");
+        check(plan("In:A>B:Out", "") == "A=n B=n ", "nothing soloed: everything as it is");
     }
 
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);

@@ -54,9 +54,39 @@ bool Machine::cpu_stopped(std::string *why) const {
 	return cpu_->stopped;
 }
 
+void Machine::hold_levels(int u, int how) {
+	if (u < 0 || u > 3) return;
+	how = how < 0 ? 0 : how > 2 ? 2 : how;
+	const uint8_t mask = how == 2 ? 7 : how == 1 ? 6 : 0;
+	ES5510 &e = *esp_[u];
+	for (int r = 0; r < 3; r++) {
+		const uint8_t bit = uint8_t(1 << r);
+		if ((mask & bit) && !(hold_mask_[u] & bit)) hold_shadow_[u][r] = e.read_gpr(uint8_t(0x7b + r));
+		if (!(mask & bit) && (hold_mask_[u] & bit)) e.write_gpr(uint8_t(0x7b + r), hold_shadow_[u][r]);
+	}
+	hold_mask_[u] = mask, hold_[u] = uint8_t(how);
+	for (int r = 0; r < 3; r++) apply_hold(u, r);
+}
+
+void Machine::apply_hold(int u, int r) {
+	if (!(hold_mask_[u] >> r & 1)) return;
+	esp_[u]->write_gpr(uint8_t(0x7b + r), r == 2 && hold_[u] == 1 ? 0x7f8000 : 0);   // $7D where the OS's bypass ramps it ($7F80)
+}
+
 void Machine::on_transfer(void *ctx, uint8_t sel, uint8_t addr, int32_t gpr, uint64_t instr) {
 	auto *h = static_cast<HookCtx *>(ctx);
 	Machine *m = h->m;
+	if (addr >= 0x7b && addr <= 0x7d && (m->hold_mask_[h->unit] >> (addr - 0x7b) & 1)) {
+		// a held level: what the OS writes is kept aside and the held value put back before the ESP runs again;
+		// what the OS reads is what it wrote, for it reads every write back and stops on a mismatch
+		// (esp_write_gpr $C5A9: retries, then esp_error)
+		if (sel == 0xa0 || sel == 0xe0) {
+			m->hold_shadow_[h->unit][addr - 0x7b] = m->esp_[h->unit]->read_gpr(addr);
+			m->apply_hold(h->unit, addr - 0x7b);
+		} else if (sel == 0x80) {
+			m->esp_[h->unit]->set_gpr_latch(m->hold_shadow_[h->unit][addr - 0x7b]);
+		}
+	}
 	if ((sel == 0xa0 || sel == 0xe0) && addr >= 0xc0) m->spr_written_[h->unit][addr - 0xc0] = gpr & 0xffffff;
 	m->last_transfer_sample = m->sample_;
 	if (m->log_transfers)

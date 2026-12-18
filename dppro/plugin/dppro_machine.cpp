@@ -33,14 +33,18 @@ enum P { Effect, Lfo1Rate, Lfo1Shape, Lfo1Phase, Lfo2Rate, Lfo2Shape, Lfo2Phase,
 enum C { Algo, Var, Knob, Mix0, Par0 = Mix0 + kMix, Tweak0 = Par0 + kEntries, Mod0 = Tweak0 + 8, kChipParams = Mod0 + 32 };
 // per modulation slot, from Mod0 + 8 * slot
 enum F { Src, SrcMin, SrcMax, Map, Dest, Method, DMin, DMax };
-constexpr int NumParams = Chip0 + 2 * kChipParams;
 static_assert(kChipParams == 100, "a chip's parameters");
+// after both chips': the strip (Info::units)
+enum S { Routing = Chip0 + 2 * kChipParams, BypassA, SoloA, BypassB, SoloB, NumParams };
 constexpr int cp(int c, int k) { return Chip0 + c * kChipParams + k; }
 constexpr int mp(int c, int s, int f) { return cp(c, Mod0 + 8 * s + f); }
 constexpr int lfo_param(int l, int k) { return Lfo1Rate + 3 * l + k; }
+constexpr int bypass_param(int c) { return BypassA + 2 * c; }
+constexpr int solo_param(int c) { return SoloA + 2 * c; }
 
 // The effect menu: the 134 ROM effects, 2000-2127 then 3000-3005 (the user banks 0 and 1 are on the panel)
 int effect_number(int k) { return k < 128 ? 2000 + k : 3000 + (k - 128); }
+constexpr int kSerialTemplate = 128;   // 3000 Serial Template: both chips on No Effect, in the Stereo: Serial routing
 int effect_index(int n) {
     if (n >= 2000 && n <= 2127) return n - 2000;
     if (n >= 3000 && n <= 3005) return 128 + (n - 3000);
@@ -121,6 +125,7 @@ public:
             effect_names_.push_back(num4(effect_number(k)) + " " + pages_->effects[size_t(k)]);
             effect_columns_.push_back(effect_column(*pages_, k));
         }
+        make_presets();
         ram_.assign(size_t(dppro::kRam), 0);
         offer_vec_.assign(NumParams, std::nanf(""));
         for (int& x : offered_) x = kNone;
@@ -228,21 +233,32 @@ public:
                 }
             }
         }
+        o.param[Routing] = name(pages_->routings, p.ebuf[dppro::kPresetRouting]);
+        // the strip's drawing (shared/core/routing.hpp), as the manual draws the six (chapter 4): Serial in -> A -> B
+        // -> out; Feedback B's output back into A's input as well; Parallel-S the stereo input to each, summed;
+        // Parallel-M each summed to mono, A to the left output, B the right; Dual Mono the left input to A, the right
+        // to B, A left and B right; Stereo Mix the left input to A, the right to B, summed
+        static const char* const kDrawn[dppro::kRoutings] = {"In:A>B:Out", "In:{A>B}:Out", "In:(A+B):Out", "In:A:L|In:B:R",
+                                                               "L:A:L|R:B:R", "L:A:Out|R:B:Out"};
+        const int rt = p.ebuf[dppro::kPresetRouting];
+        o.routing = rt >= 0 && rt < dppro::kRoutings ? kDrawn[rt] : "";
+        for (int c = 0; c < 2; c++) {
+            o.param[size_t(bypass_param(c))] = p.bypass[c] ? "On" : "Off";
+            o.param[size_t(solo_param(c))] = " ";
+        }
         o.choices = choices();
-        const std::string routing = p.ebuf[dppro::kPresetRouting] < pages_->routings.size()
-                                        ? pages_->routings[p.ebuf[dppro::kPresetRouting]]
-                                        : std::string("?");
         if (p.busy && loads_asked_) o.status = "loading...";
-        else o.status = "Routing " + routing + (p.edited ? "; edited (Compare)" : "");
+        else if (p.edited) o.status = "edited (Compare)";
         return o;
     }
 
-    // The menu: the 134 ROM effects by number and name, under their FX types (effect_column) in the order the menu
-    // shows them, so the arrows step through it as it reads.
-    std::vector<kit::Preset> presets() const override {
-        std::vector<kit::Preset> out;
-        for (size_t k : kit::grouped(effect_columns_)) out.push_back({effect_names_[k], {float(k)}, -1, effect_columns_[k]});
-        return out;
+    // Two menus (make_presets): Algorithms, one algorithm at a time, and Effects, the bank's own.
+    std::vector<kit::Preset> presets() const override { return presets_; }
+    // A preset's Effect is recalled again even where the host held it (choosing an effect again loads it afresh), and
+    // the algorithm it names loads once the recall has (take_edits).
+    void preset_named(const std::vector<float>& values) override {
+        named_.assign(NumParams, false);
+        for (size_t i = 0; i < values.size() && i < named_.size(); i++) named_[i] = !std::isnan(values[i]);
     }
 
     // The OS's RAM (the effect and its edits, the user banks, the System/MIDI settings), under the engine's
@@ -464,6 +480,7 @@ private:
         auto& ch = *out;
         ch[Effect].names = effect_names_;
         ch[Effect].columns = effect_columns_;
+        ch[Routing].names = pages_->routings;
         for (int l = 0; l < 2; l++) {
             ch[size_t(lfo_param(l, 0))].names = pages_->lfo_rates;
             ch[size_t(lfo_param(l, 1))].names = pages_->lfo_shapes;
@@ -538,6 +555,8 @@ private:
         };
         const int fx = effect_index(p.effect);
         if (fx >= 0) offer_int(Effect, fx);
+        offer_int(Routing, p.ebuf[dppro::kPresetRouting] % Pages::kRoutings);
+        for (int c = 0; c < 2; c++) offer_int(bypass_param(c), p.bypass[c] ? 1 : 0);   // the panel's Bypass keys
         for (int l = 0; l < 2; l++)
             for (int k = 0; k < 3; k++) offer_int(lfo_param(l, k), posted_lfo_[l][k]);
         for (int c = 0; c < 2; c++) {
@@ -583,14 +602,19 @@ private:
     }
 
     // ---- control thread: the host's moves to the OS ----
-    // A parameter the host has moved since its last call (not to a value offered for it to adopt) is sent. A recall
-    // in the same call goes alone (both chips then hold what it loads), as does a chip's algorithm or variation load
-    // (that chip's other moves wait for what it loads).
+    // A parameter the host has moved since its last call (not to a value offered for it to adopt), or one a preset
+    // names (preset_named), is sent. A recall in the same call goes alone (both chips then hold what it loads), but
+    // for a chip's algorithm asked with it, which loads after it; so does a chip's algorithm or variation load (that
+    // chip's other moves wait for what it loads).
     void take_edits(const std::vector<float>& v) {
         const bool first = host_seen_.empty();
         if (first) host_seen_ = v;
+        std::vector<bool> named;
+        named.swap(named_);   // this call's only
+        named.resize(NumParams, false);
         auto changed = [&](int i) { return !first && std::fabs(v[size_t(i)] - host_seen_[size_t(i)]) >= 1e-6f; };
         auto moved = [&](int i) {
+            if (named[size_t(i)]) return true;
             if (!changed(i)) return false;
             for (int h = 0; h < std::min(hist_n_[i], kHist); h++)
                 if (std::fabs(v[size_t(i)] - hist_[i][h]) < 1e-6f) return false;   // an adopted offer
@@ -608,6 +632,37 @@ private:
             wants_.effect = effect_number(iv(Effect, 0, Pages::kEffects - 1));
             wants_.effect_serial++;
             sent = loads_asked_ = true;
+        }
+        // a chip's algorithm asked with the recall (a preset names both; the Variation, -1, the effect's own, asks for
+        // none), or by a new instance's first values without saved RAM (not No Effect, the defaults' Algorithm)
+        for (int c = 0; c < 2 && (recall || (first && !with_state_)); c++) {
+            const int d = iv(cp(c, Algo), 0, Pages::kAlgorithms - 1);
+            const bool ask = first ? d > 0 : moved(cp(c, Algo)) || moved(cp(c, Var));
+            if (!ask || v[size_t(cp(c, Var))] < -0.5f) continue;
+            const Pages::Algorithm& a = pages_->algorithm(d);
+            Wants::Chip& w = wants_.chip[c];
+            w.family = a.family, w.index = a.index;
+            w.var = iv(cp(c, Var), 0, std::max(0, int(a.variations.size()) - 1));
+            w.algo_serial++;
+            w.after_effect = wants_.effect_serial;
+            sent = loads_asked_ = true;
+        }
+        // the routing: an edit of the effect (a recall brings the effect's own)
+        if (moved(Routing) && !recall) {
+            wants_.routing = iv(Routing, 0, Pages::kRoutings - 1);
+            wants_.routing_serial++;
+            sent = true;
+        }
+        // Bypass and Solo: the host's own, through recalls and loads (the first values too: a session's come back)
+        bool mutes = first;
+        for (int c = 0; c < 2; c++) mutes = mutes || moved(bypass_param(c)) || moved(solo_param(c));
+        if (mutes) {
+            for (int c = 0; c < 2; c++) {
+                wants_.bypass[c] = v[size_t(bypass_param(c))] >= 0.5f;
+                wants_.solo[c] = v[size_t(solo_param(c))] >= 0.5f;
+            }
+            wants_.mute_serial++;
+            sent = true;
         }
         for (int l = 0; l < 2 && !recall; l++) {
             if (!moved(lfo_param(l, 0)) && !moved(lfo_param(l, 1)) && !moved(lfo_param(l, 2))) continue;
@@ -628,12 +683,14 @@ private:
                 w.family = a.family, w.index = a.index;
                 w.var = moved(cp(c, Var)) ? iv(cp(c, Var), 0, int(a.variations.size()) - 1) : 0;
                 w.algo_serial++;
+                w.after_effect = wants_.effect_serial;
                 sent = loads_asked_ = true;
                 continue;
             }
             if (moved(cp(c, Var)) && vw.ok && v[size_t(cp(c, Var))] > -0.5f) {   // -1, the effect's own values, loads nothing
                 w.var = iv(cp(c, Var), 0, std::max(0, int(vw.al->variations.size()) - 1));
                 w.var_serial++;
+                w.after_effect = wants_.effect_serial;
                 sent = loads_asked_ = true;
                 continue;
             }
@@ -712,6 +769,43 @@ private:
         if (first) offer(engine_.panel());   // what the OS holds against the host's first values
     }
 
+    // The menus, in the order presets() gives them:
+    //   Algorithms  each algorithm's variations under the algorithm's name, in the OS's own order (its Algorithm
+    //               list), No Effect aside: the 3000 Serial Template recalled and the variation loaded on ESP-A,
+    //               ESP-B left on No Effect, as the bank's own one-chip effects stand (2019 SmaLL PlaTe 1, 2022, 2033).
+    //               The Effect and ESP-A's Algorithm and Variation are its values; ESP-B is not, so one added there
+    //               keeps the name on the box (the Effects menu's template then holds too: these come first, to win).
+    //   Effects     the 134 ROM effects by number and name, under their FX types (effect_column) in the order the
+    //               menu shows them, so the arrows step through it as it reads; the 19 bank effects not in the
+    //               Stereo: Serial routing carry theirs after the name (the templates' names say it).
+    void make_presets() {
+        presets_.clear();
+        for (int d = 1; d < Pages::kAlgorithms; d++) {
+            const Pages::Algorithm& a = pages_->listed(d);
+            for (size_t j = 0; j < a.variations.size(); j++) {
+                kit::Preset pr;
+                pr.name = a.variations[j];
+                pr.values.assign(size_t(cp(0, Var)) + 1, std::nanf(""));
+                pr.values[Effect] = float(kSerialTemplate);
+                pr.values[size_t(cp(0, Algo))] = float(d);
+                pr.values[size_t(cp(0, Var))] = float(j);
+                pr.column = a.name;
+                pr.menu = "Algorithms";
+                pr.shown = a.name + ": " + a.variations[j];
+                presets_.push_back(std::move(pr));
+            }
+        }
+        for (size_t k : kit::grouped(effect_columns_)) {
+            kit::Preset pr{effect_names_[k], {float(k)}, -1, effect_columns_[k], "Effects", ""};
+            const std::string& routing = pages_->routings[pages_->effect_routing[k] % Pages::kRoutings];
+            if (k < 128 && pages_->effect_routing[k] != 0) {
+                pr.shown = pr.name;
+                pr.name += "  (" + routing.substr(routing.find(": ") == std::string::npos ? 0 : routing.find(": ") + 2) + ")";
+            }
+            presets_.push_back(std::move(pr));
+        }
+    }
+
     static constexpr int kHist = 4;
     static constexpr int kNone = std::numeric_limits<int>::min();
     Engine engine_;
@@ -724,6 +818,8 @@ private:
     std::unique_ptr<Pages> pages_;
     std::vector<std::string> effect_names_;
     kit::Columns effect_columns_;   // each effect's heading in the menus (effect_column)
+    std::vector<kit::Preset> presets_;   // make_presets
+    std::vector<bool> named_;            // the parameters the preset being set names (preset_named), for one call
     // control thread
     Wants wants_;
     std::vector<float> host_seen_;
@@ -800,11 +896,20 @@ kit::Info make_info() {
                 i.params.push_back({id, nm, kind, 0, hi, def, {}, ""});
             }
     }
-    // the boxes (each page must fit 900 pt): "Effect" on every page (the effect, both Tweak knobs, the kit's Mix; with
-    // no ROMs the Mix alone, beside the ROM button); "Tweak & LFOs" (the LFOs, both chips' Set Tweak slots); per chip one
-    // page of its algorithm, variation and mixer over its first 24 parameters, one of the rest (only where the
+    i.params.push_back({"routing", "Routing", K::Int, 0, float(Pages::kRoutings - 1), 0, {}, ""});
+    for (int c = 0; c < 2; c++) {
+        const std::string X(1, char('A' + c)), esp = "ESP-" + X;
+        i.params.push_back({"bypass" + X, esp + " Bypass", K::Bool, 0, 1, 0, {}, ""});
+        i.params.push_back({"solo" + X, esp + " Solo", K::Bool, 0, 1, 0, {}, ""});
+    }
+    // the boxes (each page must fit 900 pt): "Effect" over the pages, the strip (Info::units: the effect and the
+    // routing; each chip's card with its algorithm, Bypass and Solo; both Tweak knobs and the kit's Mix; with no ROMs a
+    // box of the Mix alone, beside the ROM button); "Tweak & LFOs" (the LFOs, both chips' Set Tweak slots); per chip one
+    // page of its variation and mixer (two columns) over its first 24 parameters, one of the rest (only where the
     // algorithm has them: 18 of the 42 do), and one of its four modulation slots
-    kit::group(i.params, "Effect", {{"effect", "Effect"}, {"knob1", "Tweak Knob 1"}, {"knob2", "Tweak Knob 2"}});
+    kit::group(i.params, "Effect",
+               {{"effect", "Effect"}, {"routing", "Routing"}, {"algoA", "ESP-A"}, {"algoB", "ESP-B"}, {"knob1", "Tweak Knob 1"},
+                {"knob2", "Tweak Knob 2"}});
     kit::group(i.params, "E: LFOs",
                {{"lfo1Rate", "LFO 1 Rate"}, {"lfo1Shape", "LFO 1 Shape"}, {"lfo1Phase", "LFO 1 Phase"}, {"lfo2Rate", "LFO 2 Rate"},
                 {"lfo2Shape", "LFO 2 Shape"}, {"lfo2Phase", "LFO 2 Phase"}});
@@ -817,10 +922,10 @@ kit::Info make_info() {
                           g_par2 = X + "2: Parameters", g_mod = X + "M: Mod";   // + the slot, a box each: "Mod1", as the OS writes it ("Src1=")
         for (int k = 0; k < kChipParams; k++) {
             K& p = i.params[size_t(cp(c, k))];
-            if (k == Knob) continue;
-            if (k == Algo || k == Var || (k >= Mix0 && k < Par0)) {
+            if (k == Knob || k == Algo) continue;   // on the strip
+            if (k == Var || (k >= Mix0 && k < Par0)) {
                 p.group = g_esp;
-                p.short_name = k == Algo ? "Algorithm" : k == Var ? "Variation" : "Mixer " + std::to_string(k - Mix0 + 1);
+                p.short_name = k == Var ? "Variation" : "Mixer " + std::to_string(k - Mix0 + 1);
                 p.group_pos = k;
             } else if (k >= Par0 && k < Tweak0) {
                 p.group = k - Par0 < kFirstPage ? g_par : g_par2;
@@ -839,10 +944,22 @@ kit::Info make_info() {
         }
         for (const auto& g : {g_esp, g_par, g_par2}) i.groups.push_back(g);
         for (int s = 0; s < 4; s++) i.groups.push_back(g_mod + std::to_string(s + 1));
-        i.wide_groups.push_back(g_par), i.wide_groups.push_back(g_par2);
+        i.wide_groups.push_back(g_esp), i.wide_groups.push_back(g_par), i.wide_groups.push_back(g_par2);
         i.pages.push_back({esp, X + ": "});
         i.pages.push_back({esp + " " + std::to_string(kFirstPage + 1) + "-49", X + "2: "});
         i.pages.push_back({esp + " Mod", X + "M: "});
+    }
+    // the strip: the routing as the manual draws them (chapter 4), each chip's card showing its own pages
+    {
+        using U = kit::Info::Units;
+        i.units.group = "Effect";
+        for (int c = 0; c < 2; c++) {
+            const std::string X(1, char('A' + c));
+            U::Unit u{"ESP-" + X, X, "algo" + X, "bypass" + X, "solo" + X, -1};
+            for (size_t k = 0; k < i.pages.size(); k++)
+                if (i.pages[k].label == u.label) u.page = int(k);
+            i.units.units.push_back(u);
+        }
     }
     // soft slots: named by what the chip runs (Readouts::label), hidden where it has no such entry
     for (int c = 0; c < 2; c++) {
@@ -856,7 +973,7 @@ kit::Info make_info() {
         if (p.kind == K::Int && p.id != "knob1" && p.id != "knob2" && p.id.find("SrcM") == std::string::npos) p.listed = true;
     // what the loaded effect holds: no value is a fitting default
     for (auto& p : i.params)
-        if (p.id != "effect") p.no_default = true;
+        if (p.id != "effect" && p.kind != K::Bool) p.no_default = true;
     i.hide_unused = true;
     kit::describe(i.params, {
         {"effect",
@@ -870,6 +987,20 @@ kit::Info make_info() {
         {"lfo2Shape", "LFO 2's wave shape."},
         {"lfo1Phase", "LFO 1's phase, shown for the tempo-synced rates only (as on the LFO page)."},
         {"lfo2Phase", "LFO 2's phase, as LFO 1's."},
+        {"routing",
+         "How the two chips are joined, as the Routing page sets it (the manual's chapter 4): Serial, ESP-A into ESP-B; "
+         "Feedback, the same with ESP-B's output back into ESP-A; Parallel-S, both on the stereo input, summed; Parallel-M, "
+         "both on the stereo input, ESP-A to the left output and ESP-B to the right; Dual Mono, the left input through "
+         "ESP-A to the left output and the right through ESP-B to the right; Stereo Mix, the left input to ESP-A and the "
+         "right to ESP-B, summed. Each routing has its own mixer parameters. Some algorithms refuse some routings: the "
+         "routing then stays."},
+        {"bypassA", "ESP-A's Bypass key: the chip out of the signal by the System page's Bypass mode for it (Bypass, the "
+                    "default: the signal passes it dry). Stays on through effect changes, as the host's own switch."},
+        {"bypassB", "ESP-B's Bypass key, as ESP-A's."},
+        {"soloA", "Hear ESP-A alone (the plugin's, not the unit's): ESP-B silenced, in Serial and Feedback by passing the "
+                  "signal through it dry (its Bypass), in the other routings by muting its output. With both soloed "
+                  "nothing is silenced."},
+        {"soloB", "Hear ESP-B alone, as ESP-A's Solo."},
     });
     for (int c = 0; c < 2; c++) {
         const std::string X(1, char('A' + c)), esp = "ESP-" + X;

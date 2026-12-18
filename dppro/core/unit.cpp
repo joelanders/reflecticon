@@ -383,6 +383,48 @@ bool Unit::set_lfo(int lfo, int rate, int shape, int phase) {
 	return true;
 }
 
+namespace {
+constexpr uint32_t kRouting = 0x20483D;   // the edit buffer's routing byte (preset +$15)
+constexpr uint32_t kMuteSet = 0x565A6, kMuteClear = 0x563CA;
+}  // namespace
+
+bool Unit::set_routing(int r) {
+	std::lock_guard<std::mutex> lk(mu_);
+	if (r < 0 || r > 5 || calls_n_ + 7 > kCalls) return false;
+	auto now = [](Unit &u, Call &c) { c.args[1] = u.m.r8(kRouting); };   // (chip, routing, 0, bits): the routing held then
+	push_(mk_(0x112C6, {1}, {}, true, 0));
+	push_(mk_(0x154F6, {1}, {}, true, 0));
+	for (uint32_t c = 0; c < 2; c++) {
+		Call m = mk_(kMuteSet, {c, 0, 0, 2}, {}, true, 0);
+		m.prepare = now;
+		push_(m);
+	}
+	push_(mk_(0x1549E, {(uint32_t)r}, {}, true, 0));
+	for (uint32_t c = 0; c < 2; c++) {
+		Call m = mk_(kMuteClear, {c, 0, 0, 2}, {}, true, 0);
+		m.prepare = now;
+		push_(m);
+	}
+	return true;
+}
+
+bool Unit::mute(int chip, int bits, bool on) {
+	std::lock_guard<std::mutex> lk(mu_);
+	if (chip < 0 || chip > 1 || bits <= 0 || bits > 7 || calls_n_ + 1 > kCalls) return false;
+	auto now = [](Unit &u, Call &c) { c.args[1] = u.m.r8(kRouting); };
+	Call m = mk_(on ? kMuteSet : kMuteClear, {(uint32_t)chip, 0, 0, (uint32_t)bits}, {}, true, 0);
+	m.prepare = now;
+	push_(m);
+	return true;
+}
+
+bool Unit::bypass_key(int chip) {
+	std::lock_guard<std::mutex> lk(mu_);
+	if (chip < 0 || chip > 1 || calls_n_ + 1 > kCalls) return false;
+	push_(mk_(chip ? 0x22E12 : 0x22DD6, {}, {}, true, 0));
+	return true;
+}
+
 bool Unit::loading() {
 	std::lock_guard<std::mutex> lk(mu_);
 	if (call_state_ != 0 || m.r32(kLoadState) != kLoadIdle) return true;
