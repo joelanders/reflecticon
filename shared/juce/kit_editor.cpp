@@ -101,8 +101,13 @@ void StepCombo::fill(const std::vector<std::string>& names, const Columns& colum
     widths_.clear();
     tail_ = tail, row_ = 0;
     const bool cols = columns.size() == names.size() && !names.empty();
-    for (size_t k = 0; k < names.size(); k++) {
-        if (cols && (k == 0 || columns[k] != columns[k - 1])) {   // a group starts, under its heading
+    std::vector<size_t> order;   // the items gathered under their headings (kit::grouped); their ids stay k + 1
+    if (cols) order = grouped(columns);
+    else
+        for (size_t k = 0; k < names.size(); k++) order.push_back(k);
+    for (size_t at = 0; at < order.size(); at++) {
+        const size_t k = order[at];
+        if (cols && (at == 0 || columns[k] != columns[order[at - 1]])) {   // a group starts, under its heading
             groups_.push_back({getNumItems(), 0, juce::String::fromUTF8(columns[k].c_str())});
             if (groups_.back().heading.isNotEmpty()) getRootMenu()->addSectionHeader(groups_.back().heading);
         }

@@ -26,7 +26,8 @@ public:
     void step(int n);
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     // Fills the list: names as items 1..n, in the groups `columns` gives (a heading per name, as
-    // kit::Columns), each under its heading. Without them the menu is one column, or JUCE's even ones where
+    // kit::Columns), each under its heading, gathered in kit::grouped's order (the ids stay 1..n; the wheel
+    // and arrows step in the menu's order). Without them the menu is one column, or JUCE's even ones where
     // the screen is too short. tail: rows the caller adds after them.
     void fill(const std::vector<std::string>& names, const Columns& columns = {}, int tail = 0);
     // The menu's columns for a screen with free x free_h pt (the display's, less its menu bar and Dock):

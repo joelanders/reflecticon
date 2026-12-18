@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <thread>
 
@@ -132,13 +133,56 @@ int main(int argc, char** argv) {
         m->set_params(v);
         auto r = m->readouts();
         check(r.param[size_t(kEffect)] == "2000 DepTh oF SpaCe", "after a cold start: [" + r.param[size_t(kEffect)] + "] display [" + r.panel + "]");
-        check(m->presets().size() == 134, "the menu: " + std::to_string(m->presets().size()) + " ROM effects");
+        const auto ps = m->presets();
+        check(ps.size() == 134, "the menu: " + std::to_string(ps.size()) + " ROM effects");
+        // the menu by Effect Finder's FX types: each effect once, under its type, the types in blocks, in the
+        // order the bank first has one; the Effect row's list under the same headings
+        {
+            std::vector<int> seen(134, 0);
+            std::vector<std::string> order;
+            std::map<int, std::string> col;
+            bool values_ok = true;
+            for (const auto& p : ps) {
+                const int k = p.values.size() == 1 ? int(p.values[0]) : -1;
+                if (k < 0 || k >= 134) {
+                    values_ok = false;
+                    continue;
+                }
+                seen[size_t(k)]++, col[k] = p.column;
+                if (order.empty() || order.back() != p.column) order.push_back(p.column);
+            }
+            std::string heads;
+            for (const auto& h : order) heads += (heads.empty() ? "" : ", ") + h + " " +
+                                                 std::to_string(std::count_if(ps.begin(), ps.end(), [&](const kit::Preset& p) { return p.column == h; }));
+            check(values_ok && std::count(seen.begin(), seen.end(), 1) == 134, "each effect once in the menu");
+            check(heads == "Hall 22, Plate 16, Non-Lin 4, Room 10, Delay 12, PitchMod 26, Dynamics 21, Spatial 1, Amp/Spkr 11, "
+                           "EQ/Filtr 1, Utility 4, Templates 6",
+                  "its columns, as the bank's FX types: " + heads);
+            check(col[0] == "Hall" && col[73] == "PitchMod" && col[74] == "PitchMod" && col[85] == "Amp/Spkr" && col[94] == "Amp/Spkr" &&
+                      col[112] == "Dynamics" && col[127] == "Utility" && col[128] == "Templates",
+                  "2000 [" + col[0] + "], 2073 MulTi-PhaSor and 2074 LiQuiD PhaSor (Delay too) [" + col[73] + "] [" + col[74] +
+                      "], 2085 RoTarY [" + col[85] + "], 2094 Amp In A RooM (a Room reverb too) [" + col[94] + "], 2112 [" +
+                      col[112] + "], 2127 ToNe Generator! [" + col[127] + "], 3000 [" + col[128] + "]");
+            const auto rc = m->readouts();
+            bool same = rc.choices && rc.choices->size() > size_t(kEffect);
+            if (same) {
+                const auto& c = (*rc.choices)[size_t(kEffect)];
+                same = c.columns.size() == 134 && c.names.size() == 134;
+                for (int k = 0; same && k < 134; k++) same = c.columns[size_t(k)] == col[k];
+            }
+            check(same, "the Effect row's list under the same headings");
+        }
+        auto menu_name = [&](int k) {
+            for (const auto& p : ps)
+                if (p.values.size() == 1 && int(p.values[0]) == k) return p.name;
+            return std::string();
+        };
         const int cases[] = {5, 1, 127, 128, 133, 0};
         for (int k : cases) {
             v[size_t(kEffect)] = float(k);
             m->set_params(v);
             r = m->readouts();
-            const std::string want = m->presets()[size_t(k)].name;
+            const std::string want = menu_name(k);
             check(r.param[size_t(kEffect)] == want, "effect " + std::to_string(k) + ": [" + r.param[size_t(kEffect)] + "] display [" + r.panel + "] status [" + r.status + "]");
             adopt(*m, v);
         }

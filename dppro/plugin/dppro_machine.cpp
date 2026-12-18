@@ -46,6 +46,18 @@ int effect_index(int n) {
     if (n >= 3000 && n <= 3005) return 128 + (n - 3000);
     return -1;
 }
+// The effect menus' columns: each effect under one of Effect Finder's FX types (Pages::effect_fx), the first it
+// carries of Utility, Amp/Spkr, its kind of reverb (Hall, Plate, Room, Non-Lin, else Reverb), PitchMod, Delay,
+// Dynamics, EQ/Filtr, Spatial; most effects carry several (a chorus with delay, a reverb with its kind). The menus
+// gather them (kit::grouped), the types in the order the ROM bank first has one: Hall, Plate, Non-Lin, Room,
+// Delay, PitchMod, Dynamics, Spatial, Amp/Spkr, EQ/Filtr, Utility; last the six routing templates, which carry none.
+std::string effect_column(const Pages& pg, int k) {
+    static const int kFirst[] = {11, 10, 2, 3, 1, 4, 0, 6, 5, 8, 9, 7};   // those types' bits, in that order
+    const uint16_t fx = pg.effect_fx[size_t(k)];
+    for (int t : kFirst)
+        if (fx >> t & 1) return pg.fx_types[size_t(t)];
+    return "Templates";
+}
 std::string num4(int n) {
     char b[12];
     std::snprintf(b, sizeof b, "%04d", n);
@@ -105,7 +117,10 @@ public:
             *err = "the OS's tables could not be read (not the DP Pro 1.10 ROMs?)";
             return false;
         }
-        for (int k = 0; k < Pages::kEffects; k++) effect_names_.push_back(num4(effect_number(k)) + " " + pages_->effects[size_t(k)]);
+        for (int k = 0; k < Pages::kEffects; k++) {
+            effect_names_.push_back(num4(effect_number(k)) + " " + pages_->effects[size_t(k)]);
+            effect_columns_.push_back(effect_column(*pages_, k));
+        }
         ram_.assign(size_t(dppro::kRam), 0);
         offer_vec_.assign(NumParams, std::nanf(""));
         for (int& x : offered_) x = kNone;
@@ -222,10 +237,11 @@ public:
         return o;
     }
 
-    // The menu: the 134 ROM effects by number and name.
+    // The menu: the 134 ROM effects by number and name, under their FX types (effect_column) in the order the menu
+    // shows them, so the arrows step through it as it reads.
     std::vector<kit::Preset> presets() const override {
         std::vector<kit::Preset> out;
-        for (int k = 0; k < Pages::kEffects; k++) out.push_back({effect_names_[size_t(k)], {float(k)}});
+        for (size_t k : kit::grouped(effect_columns_)) out.push_back({effect_names_[k], {float(k)}, -1, effect_columns_[k]});
         return out;
     }
 
@@ -447,6 +463,7 @@ private:
         auto out = std::make_shared<std::vector<kit::Readouts::Choice>>(size_t(NumParams));
         auto& ch = *out;
         ch[Effect].names = effect_names_;
+        ch[Effect].columns = effect_columns_;
         for (int l = 0; l < 2; l++) {
             ch[size_t(lfo_param(l, 0))].names = pages_->lfo_rates;
             ch[size_t(lfo_param(l, 1))].names = pages_->lfo_shapes;
@@ -706,6 +723,7 @@ private:
     bool with_state_ = false;
     std::unique_ptr<Pages> pages_;
     std::vector<std::string> effect_names_;
+    kit::Columns effect_columns_;   // each effect's heading in the menus (effect_column)
     // control thread
     Wants wants_;
     std::vector<float> host_seen_;

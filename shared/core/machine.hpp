@@ -89,10 +89,32 @@ inline void describe(std::vector<Param>& params, std::initializer_list<std::pair
             if (p.id == id) p.help = text;
 }
 
-// A long list's menu in columns, as the unit groups its items (user and ROM banks, banks of 8, octaves):
-// a heading per item, as many as there are items. A column starts wherever the heading changes, under
-// it ("" = no heading). Empty: the editor's own columns, as even as the screen's height needs.
+// A long list's menu in columns, as the unit groups its items (user and ROM banks, banks of 8, octaves,
+// effect types): a heading per item, as many as there are items. Items with the same heading are shown
+// together under it ("" = no heading), the headings in the order each first comes in the list, the items
+// in theirs (grouped()); a list whose headings already run in blocks is shown as it is. Empty: the
+// editor's own columns, as even as the screen's height needs.
 using Columns = std::vector<std::string>;
+
+// The order a menu shows a list with these headings in: the items gathered under their headings, the
+// headings in the order each first comes, each group's items in list order.
+inline std::vector<size_t> grouped(const Columns& c) {
+    std::vector<size_t> order, first(c.size());
+    order.reserve(c.size());
+    for (size_t k = 0; k < c.size(); k++) {
+        first[k] = k;
+        for (size_t j = 0; j < k; j++)
+            if (c[j] == c[k]) {
+                first[k] = first[j];
+                break;
+            }
+    }
+    for (size_t g = 0; g < c.size(); g++)
+        if (first[g] == g)
+            for (size_t k = g; k < c.size(); k++)
+                if (first[k] == g) order.push_back(k);
+    return order;
+}
 
 // Columns for n items, each column given by its first item and heading: columns(201, {{0, "User 00-49"},
 // {51, "ROM 50-99"}, ...}), in item order.

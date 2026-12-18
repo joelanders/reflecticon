@@ -15,6 +15,10 @@
 //                       (The Mod page's destination Min/Max and Range fields print from a value cache only the
 //                       screen's entry fills, so the machine formats those itself: plugin/dppro_machine.cpp.)
 //   the effects         134 ROM presets of 340 bytes from $6261A, the name first; the routing names at $A04C6
+//   the FX types        Effect Finder's FX criterion: bits 0-11 of an effect's word +$16 (bit 15: slot in use),
+//                       one per type in the order of its names' table at $14016 (entries 1-12 of $14012, entry 0
+//                       "All"). The OS's save ($1B85E) packs the 12 flags so and sets Reverb with any of Room,
+//                       Hall, Plate or Non-Lin; the Finder's App criterion is the word at +$18.
 //
 // Research: notes 2026-12-07-1555 (the reader, checked against the panel on all 854 pages of each chip),
 // 2026-12-07-1915 (the Mod pages and lists).
@@ -51,7 +55,7 @@ public:
         int code;
         std::string name;
     };
-    static constexpr int kAlgorithms = 42, kRoutings = 6, kEffects = 134;
+    static constexpr int kAlgorithms = 42, kRoutings = 6, kEffects = 134, kFxTypes = 12;
 
     // Copies the booted unit (before audio starts: nothing may run it meanwhile) and reads the tables that
     // need no drawing. false if the ROM does not look like OS 1.10.
@@ -73,10 +77,14 @@ public:
             algos_.push_back(std::move(a));
         }
         for (int r = 0; r < kRoutings; r++) routings.push_back(cstr(m.r32(0xA04C6 + 4 * uint32_t(r)), 24));
-        for (int k = 0; k < kEffects; k++) effects.push_back(trim_both(cstr(0x6261A + 340 * uint32_t(k), 19)));
+        for (int k = 0; k < kEffects; k++) {
+            effects.push_back(trim_both(cstr(0x6261A + 340 * uint32_t(k), 19)));
+            effect_fx.push_back(uint16_t(m.r16(0x6261A + 340 * uint32_t(k) + 0x16) & 0x0FFF));
+        }
+        for (int t = 0; t < kFxTypes; t++) fx_types.push_back(cstr(m.r32(0x14016 + 4 * uint32_t(t)), 12));
         for (int c = 0; c < 2; c++)
             for (int r = 0; r < kRoutings; r++) mixers_[c][r].family = -1;
-        if (routings[0] != "Stereo: Serial") return false;
+        if (routings[0] != "Stereo: Serial" || fx_types[0] != "Reverb" || fx_types[kFxTypes - 1] != "Utility") return false;
         read_lists();
         return !sources.empty();
     }
@@ -143,6 +151,8 @@ public:
     }
 
     std::vector<std::string> routings, effects;
+    std::vector<uint16_t> effect_fx;     // per effect, its Effect Finder FX types: bit t is fx_types[t]
+    std::vector<std::string> fx_types;   // the FX criterion's 12 types, as Effect Finder names them
     std::vector<std::string> sources, maps, methods, lfo_shapes, lfo_rates, lfo_phases;
 
     // A RAM copy (kRam bytes from $200000) to read values from, with the edit buffer `ebuf` over it (the

@@ -336,6 +336,15 @@ int main(int argc, char** argv) {
               "pans and note values are numbers");
     }
 
+    {
+        std::printf("-- a menu's columns (kit::grouped)\n");
+        const kit::Columns banks = kit::columns(6, {{0, "User"}, {3, "ROM"}});
+        check(kit::grouped(banks) == std::vector<size_t>{0, 1, 2, 3, 4, 5}, "headings in blocks (banks): the list as it is");
+        check(kit::grouped({"Hall", "Plate", "Hall", "Delay", "Plate", ""}) == std::vector<size_t>{0, 2, 1, 4, 3, 5},
+              "headings scattered (effect types): gathered, in the order each first comes, the items in list order");
+        check(kit::grouped({}).empty(), "no headings: nothing");
+    }
+
     std::printf("5. kit::Seqlock\n");
     {
         // 155 bytes of fields (156 with the padding): not a whole number of 8-byte words
