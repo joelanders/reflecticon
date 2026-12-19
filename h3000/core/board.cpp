@@ -352,8 +352,8 @@ uint8_t H3000Board::Lcd::read_data()
 }
 
 // ---------------------------------------------------------------- LCD text as UTF-8
-// Custom glyphs (codes 0-7, aliased at 8-15) are matched against the bitmaps the 2.16 OS loads; anything else
-// falls back to a block-element guess from how many pixels are lit. See the levels-and-lcd note for the bitmaps.
+// Custom glyphs (codes 0-7, aliased at 8-15) are named by the CGRAM slot the 2.16 OS loads each into; the other
+// slots fall back to a block-element guess from how many pixels are lit.
 static std::string utf8(uint32_t cp)
 {
     std::string s;
@@ -367,28 +367,26 @@ static std::string utf8(uint32_t cp)
     return s;
 }
 
-static uint32_t glyph_codepoint(const uint8_t *g)
+static uint32_t glyph_codepoint(int slot, const uint8_t *g)
 {
-    struct Known { uint8_t rows[8]; uint32_t cp; };
-    static const Known known[] = {
-        // The five glyphs the 2.16 OS loads at boot ($EDC7, inline table at $EDCB; LCD codes 08-0C = CGRAM 0-4).
-        {{0x1E, 0x1C, 0x18, 0x18, 0x18, 0x1C, 0x1E, 0x00}, 0x2768}, // 08 selected-softkey "(" -> MEDIUM LEFT PAREN ORNAMENT
-        {{0x0F, 0x07, 0x03, 0x03, 0x03, 0x07, 0x0F, 0x00}, 0x2769}, // 09 selected-softkey ")" -> MEDIUM RIGHT PAREN ORNAMENT
-        {{0x1C, 0x1C, 0x1C, 0x1C, 0x1C, 0x1C, 0x1C, 0x00}, 0x258C}, // 0A left 3 columns  -> LEFT HALF BLOCK
-        {{0x07, 0x07, 0x07, 0x07, 0x07, 0x07, 0x07, 0x00}, 0x2590}, // 0B right 3 columns -> RIGHT HALF BLOCK
-        {{0x0E, 0x0E, 0x04, 0x1F, 0x04, 0x04, 0x0A, 0x11}, 0x1FBC5},// 0C stick figure    -> STICK FIGURE (legacy computing)
-    };
-    for (const auto &k : known)
-        if (!std::memcmp(k.rows, g, 8)) return k.cp;
     int lit = 0;
     for (int r = 0; r < 8; r++) for (int b = 0; b < 5; b++) lit += (g[r] >> b) & 1;
     if (lit == 0) return ' ';
+    // The 2.16 OS loads five glyphs at boot, into CGRAM 0-4 (LCD codes 08-0C; see the levels-and-lcd note):
+    // what each is for, by slot.
+    switch (slot) {
+    case 0: return 0x2768;   // selected soft key "(" -> MEDIUM LEFT PARENTHESIS ORNAMENT
+    case 1: return 0x2769;   // selected soft key ")" -> MEDIUM RIGHT PARENTHESIS ORNAMENT
+    case 2: return 0x258C;   // left three columns    -> LEFT HALF BLOCK
+    case 3: return 0x2590;   // right three columns   -> RIGHT HALF BLOCK
+    case 4: return 0x1FBC5;  // a stick figure        -> STICK FIGURE (legacy computing)
+    }
     return lit > 30 ? 0x2588 : lit > 15 ? 0x2593 : 0x2591;  // full / dark / light shade
 }
 
 std::string H3000Board::lcd_char_utf8(uint8_t c, const uint8_t *cgram)
 {
-    if (c < 16) return utf8(glyph_codepoint(&cgram[(c & 7) * 8]));
+    if (c < 16) return utf8(glyph_codepoint(c & 7, &cgram[(c & 7) * 8]));
     if (c >= 32 && c < 0x7E) return std::string(1, char(c));
     switch (c) {
     case 0x7E: return utf8(0x2192);

@@ -102,6 +102,7 @@ public:
     }
 
     const Menus* menus() const { return menus_.get(); }
+    int dropped() const { return dropped_; }   // parameters with no slot
     int program() const { return program_; }
     const Slot& slot(int k) const { return slot_[size_t(k)]; }
     const Menus::Param* param(int k) const {
@@ -208,19 +209,35 @@ private:
         mix(im.sram.data() + 0x1000, 0x1000);
         return h ? h : 1;
     }
+    // Rows the plugin does not read right yet, left off the slots (shared/README H3000 "Not yet"): DIATONIC's
+    // scale rows share one note cursor, so the host cannot set a note's interval, and they read the cursor's
+    // raw value (21931 cents); its note range reads the whole range on both rows.
+    static bool not_yet(int alg, const std::string& name) {
+        if (alg == 100)
+            for (const char* n : {"scale1 note", "scale1 interval", "scale2 note", "scale2 interval", "lownote", "highnote"})
+                if (name == n) return true;
+        if (alg == 101)
+            for (const char* n : {"low note", "highnote"})
+                if (name == n) return true;
+        return false;
+    }
     void assign() {
         for (auto& s : slot_) s = Slot{};
         const auto& ps = menus_->params;
         std::vector<int> top, below;
+        auto shown = [&](size_t i) { return !not_yet(menus_->algorithm, ps[i].name); };
         for (size_t i = 0; i < ps.size(); i++)   // the top's own, then its levels page (under its sub-heading, last)
-            if (ps[i].where.empty()) top.push_back(int(i));
+            if (ps[i].where.empty() && shown(i)) top.push_back(int(i));
         for (size_t i = 0; i < ps.size(); i++)
-            if (ps[i].where == "levels") top.push_back(int(i));
+            if (ps[i].where == "levels" && shown(i)) top.push_back(int(i));
         for (size_t i = 0; i < ps.size(); i++)
-            if (!ps[i].where.empty() && ps[i].where != "levels") below.push_back(int(i));
+            if (!ps[i].where.empty() && ps[i].where != "levels" && shown(i)) below.push_back(int(i));
         int at = 0;
-        for (int i : top)
+        dropped_ = 0;
+        for (int i : top) {
             if (at < kMainSlots) put(at++, i);
+            else dropped_++;
+        }
         // below the top: a submenu at a time, onto the next page where it does not fit what is left of this one
         at = kMainSlots;
         for (size_t a = 0; a < below.size();) {
@@ -228,7 +245,10 @@ private:
             while (b < below.size() && ps[size_t(below[b])].where == ps[size_t(below[a])].where) b++;
             const int n = int(b - a), page_end = at < kMainSlots + kPageSlots ? kMainSlots + kPageSlots : kSlots;
             if (at + n > page_end && n <= kSlots - page_end && at > kMainSlots && page_end < kSlots) at = page_end;
-            for (size_t j = a; j < b && at < kSlots; j++) put(at++, below[j]);
+            for (size_t j = a; j < b; j++) {
+                if (at < kSlots) put(at++, below[j]);
+                else dropped_++;
+            }
             a = b;
         }
     }
@@ -246,6 +266,7 @@ private:
     std::map<int, std::shared_ptr<Menus>> cache_;
     std::shared_ptr<Menus> menus_;
     std::array<Slot, kSlots> slot_{};
+    int dropped_ = 0;   // the running program's parameters that got no slot (the slots ran out)
     uint32_t load_serial_ = 0;
     int program_ = -1;
     uint64_t values_hash_ = 0;

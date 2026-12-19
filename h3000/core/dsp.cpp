@@ -86,13 +86,22 @@ struct Pel final : Tms32010Bus
     int idx = 0;                       // 0..2 = PEL1..3
     Tms32010 cpu{this};
     uint16_t ram[2048] = {};           // 2 x 2018 at PA11 = 1 (0x800-0xFFF)
-    uint16_t prom[32] = {};            // S288 pair at PA11 = 0, mirrored through 0x000-0x7FF
+    uint16_t prom[32] = {};            // S288 pair at PA11 = 0, mirrored through 0x000-0x7FF (from set_boot_proms)
+    bool loader_model = true;          // no PROM words given: DspCore::loader_step stands in for them
+    bool prom_words = false;           // set_boot_proms gave the words (TBLR below 0x800 reads them)
+    static constexpr uint16_t kNoPromWord = 0xFFFF;  // TBLR below 0x800 without the words; see loader_step
     uint64_t t = 0;                    // global PEL cycle at which the next instruction starts
     bool held = true;                  // RS low
     int trace_pc = -1;
     std::vector<uint64_t> trace;
 
-    uint16_t prog_read(uint16_t a) override { return (a & 0x800) ? ram[a & 0x7FF] : prom[a & 31]; }
+    uint16_t prog_read(uint16_t a) override
+    {
+        if (a & 0x800) return ram[a & 0x7FF];
+        if (cpu.pc & 0x800) low_reads++;    // TBLR (a fetch from the loader has pc below 0x800)
+        return prom_words ? prom[a & 31] : kNoPromWord;
+    }
+    uint64_t low_reads = 0;            // TBLR reads below 0x800 (the PROMs as data), counted
     void prog_write(uint16_t a, uint16_t v) override { if (a & 0x800) ram[a & 0x7FF] = v; } // PROM: no effect
     uint16_t port_in(int pa) override;
     void port_out(int pa, uint16_t v) override;
@@ -186,36 +195,52 @@ struct DspCore
         for (int i = 0; i < 3; i++) {
             pel[i].d = this;
             pel[i].idx = i;
-            build_boot_prom(i);
         }
     }
 
-    // The boot loader as decoded by tools/bootprom.py from PROMSL{n}A/B (identical but for the
-    // LACK n at word 4). load_boot_proms() replaces it with the real dumps.
-    void build_boot_prom(int i)
+    // ---- the PEL boot loader, as behaviour ------------------------------------------------------
+    // Below 0x800 each PEL fetches from its pair of S288 PROMs (U1n3/U1n4, mirrored every 32 words).
+    // The PROM words are not part of this source. What the loader does is modelled here instead, one
+    // step per instruction it executes, with the cycle counts and port accesses at the same times, so
+    // the bus, the brain latches and the PEL program RAM see what the real loader would do:
+    //   after RS:  B to the loader; put n (PEL n = 1..3) and 0x0F in data words 0 and 2;
+    //   loop:      read the brain address (port 5). If its top nibble (the BP3..0 page bits) is n,
+    //              read the brain data (port 6) and table-write it to program address bits 11-0;
+    //              otherwise read port 6 once and drop the word;
+    //   then:      wait while BIO is low (BIOZ ENABLE held by the host), and go to 0x800.
+    // The host gives each word a fresh RS pulse, so every word starts the loader again from 0.
+    // set_boot_proms() replaces the model with the real dumps (Pel::loader_model = false).
+    static int loader_step(Pel &p)
     {
-        static const uint16_t w[24] = {
-            0xF900, 0x0004,             // 000 B 0x004
-            0xF900, 0x0802,             // 002 B 0x802      (interrupt vector)
-            0x7E01,                     // 004 LACK n
-            0x5000,                     // 005 SACL 0x00
-            0x7E0F, 0x5002,             // 006 LACK 0x0f ; SACL 0x02
-            0x2C02,                     // 008 LAC 0x02,12  -> 0xF000
-            0x4501,                     // 009 IN 0x01,PA5  brain address
-            0x7901,                     // 00a AND 0x01
-            0x1C00,                     // 00b SUB 0x00,12
-            0xFF00, 0x0011,             // 00c BZ 0x011
-            0x4602,                     // 00e IN 0x02,PA6  (dummy data read)
-            0xF900, 0x0014,             // 00f B 0x014
-            0x6601,                     // 011 ZALS 0x01
-            0x4602,                     // 012 IN 0x02,PA6  brain data
-            0x7D02,                     // 013 TBLW 0x02
-            0xF600, 0x0014,             // 014 BIOZ 0x014
-            0xF900, 0x0800,             // 016 B 0x800
-        };
-        for (int a = 0; a < 32; a++)
-            pel[i].prom[a] = a < 24 ? w[a] : 0x7F80; // NOP fill
-        pel[i].prom[4] = uint16_t(0x7E00 | (i + 1));
+        Tms32010 &c = p.cpu;
+        const uint16_t pc = c.pc;
+        auto d = [&](int a) -> uint16_t & { return c.ram[(c.dp << 7) | a]; };
+        auto next = [&](int words) { c.pc = uint16_t((pc + words) & 0xFFF); };
+        int cyc = 1;
+        switch (pc & 31) {
+        case 0x00: c.pc = 0x004; cyc = 2; break;                         // to the loader
+        case 0x02: c.pc = 0x802; cyc = 2; break;                         // interrupt vector -> RAM
+        case 0x04: c.acc = uint32_t(p.idx + 1); next(1); break;          // n
+        case 0x05: d(0) = uint16_t(c.acc); next(1); break;
+        case 0x06: c.acc = 0x0F; next(1); break;
+        case 0x07: d(2) = uint16_t(c.acc); next(1); break;
+        case 0x08: c.acc = uint32_t(int32_t(int16_t(d(2))) * 4096); next(1); break; // page mask
+        case 0x09: d(1) = p.port_in(5); next(1); cyc = 2; break;          // brain address
+        case 0x0A: c.acc = c.acc & d(1); next(1); break;
+        case 0x0B: c.acc = uint32_t(int32_t(c.acc) - int32_t(int16_t(d(0))) * 4096); next(1); break;
+        case 0x0C: c.pc = c.acc == 0 ? 0x011 : uint16_t((pc + 2) & 0xFFF); cyc = 2; break; // ours?
+        case 0x0E: d(2) = p.port_in(6); next(1); cyc = 2; break;          // not ours: drop the data
+        case 0x0F: c.pc = 0x014; cyc = 2; break;
+        case 0x11: c.acc = d(1); next(1); break;
+        case 0x12: d(2) = p.port_in(6); next(1); cyc = 2; break;          // brain data
+        case 0x13: p.prog_write(uint16_t(c.acc & 0xFFF), d(2)); next(1); cyc = 3; break;
+        case 0x14: c.pc = p.bio_pin() == 0 ? 0x014 : 0x016; cyc = 2; break; // wait for release
+        case 0x16: c.pc = 0x800; cyc = 2; break;
+        default: next(1); break;                                         // unused words
+        }
+        c.cycles += uint64_t(cyc);
+        if (c.intm) c.intm_cycles += uint64_t(cyc);
+        return cyc;
     }
 
     // ---- time helpers --------------------------------------------------------------------------
@@ -599,7 +624,7 @@ struct DspCore
             if (e <= p->t) { process_events_upto(p->t); continue; }
             if (p->trace_pc >= 0 && p->cpu.pc == p->trace_pc)
                 p->trace.push_back(p->t);
-            int cyc = p->cpu.step();
+            int cyc = (p->loader_model && !(p->cpu.pc & 0x800)) ? loader_step(*p) : p->cpu.step();
             p->t += uint64_t(cyc);
         }
         fsyn_advance(end * CLK1_PER_CYC);
@@ -761,6 +786,9 @@ void DspSection::debug_write_pel_data(int pel, uint8_t addr, uint16_t value) { m
 uint16_t DspSection::debug_read_pel_data(int pel, uint8_t addr) const { return m->pel[(pel - 1) % 3].cpu.ram[addr]; }
 uint16_t DspSection::debug_delay_word(uint16_t addr) const { return m->delay_mem[addr]; }
 uint16_t DspSection::debug_boot_prom_word(int pel, int addr) const { return m->pel[(pel - 1) % 3].prom[addr & 31]; }
+uint64_t DspSection::debug_prom_data_reads(int pel) const { return m->pel[(pel - 1) % 3].low_reads; }
+void DspSection::debug_use_loader_model(bool on) { for (auto &p : m->pel) p.loader_model = on; }
+uint16_t DspSection::debug_read_pel_prog(int pel, uint16_t addr) const { return m->pel[(pel - 1) % 3].prog_read(addr); }
 
 void DspSection::debug_log_bus(int samples) { m->log_samples = samples; }
 
@@ -818,5 +846,7 @@ void DspSection::set_boot_proms(const uint8_t a[3][32], const uint8_t b[3][32])
             for (int i = 0; i < 8; i++) w |= uint16_t(((a[n][ra2] >> i) & 1) << DA[i]);
             for (int i = 0; i < 8; i++) w |= uint16_t(((b[n][ra2] >> i) & 1) << DB[i]);
             m->pel[n].prom[pa] = w;
+            m->pel[n].loader_model = false;
+            m->pel[n].prom_words = true;
         }
 }

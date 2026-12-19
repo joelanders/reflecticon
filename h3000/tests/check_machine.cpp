@@ -1,4 +1,12 @@
 // check_machine ROM_DIR: the H3000 machine, JUCE-free.
+//
+// The editor's size is checked by the kit's shot tool, not here (it needs JUCE). Every page with a button and the
+// hardware view must fit 1512 x 900 pt on every ROM program, with the row names present (a program loads in 2-4 s
+// and its menus are walked after that: hence the 8 s wait), and with no ROMs; each exits 1 if not:
+//   H3000_ROMPATH=ROM_DIR h3000_editor_shot fit presets wait=8
+//   env -u H3000_ROMPATH CFFIXED_USER_HOME="$(mktemp -d)" h3000_editor_shot fit
+// (h3000_editor_shot: build-dir/h3000/h3000_editor_shot_artefacts/Release/h3000_editor_shot)
+//
 //   1. boot from an erased battery RAM: the OS's reset, program 100 running, the 325 ROM programs listed;
 //   2. a program loaded from the host's Program parameter (typed on the keys), heard: 102 DUAL SHIFT turns a
 //      1 kHz sine into 2 kHz on the left and 1.5 kHz on the right (its default +1200 / +700 cents);
@@ -10,10 +18,14 @@
 //      and heard (102's right pitch to 0 cents: the right output at the input's frequency); one in a submenu
 //      and a toggle; an edit on the panel's keys and one with the knob offered back to the host; a session
 //      (battery RAM and host values) restored with nothing retyped; another program's parameters;
-//   7. the kit's checks every machine runs (shared/tests/host_checks.hpp run_standard_checks).
+//   7. in kit::Host's order (set_params, then readouts and the panel, then audio; adopted every 0.1 s as
+//      kit::Processor adopts): a program the host chooses is never adopted back to the old one while it loads, nor a
+//      slot the host moves back to its old value; a program that is not in the ROMs does not hold up the next load;
+//   8. the kit's checks every machine runs (shared/tests/host_checks.hpp run_standard_checks).
 #define KIT_COUNT_ALLOCATIONS
 #include "../plugin/h3000_machine.hpp"
 #include "../plugin/h3000_panel.hpp"
+#include "../core/engine.hpp"
 #include "../../shared/tests/host_checks.hpp"
 #include <algorithm>
 #include <cmath>
@@ -289,10 +301,16 @@ int main(int argc, char** argv) {
         const float o2 = offered(ld);
         const std::string knob_reading = m->readouts().param[size_t(ld)];
         check(o2 > o1 + 1e-4f && knob_reading != "120 mS", "the knob, 5 counts up: offered " + std::to_string(o2) + " (" + knob_reading + ")");
-        adopt_into(host);
+        {   // a host that writes what the panel offered back as ordinary values (no adopted() call): the machine
+            // must still know them for its own and type nothing
+            const auto st = m->panel();
+            for (size_t i = 0; i < st.adopt.size() && i < host.size(); i++)
+                if (!std::isnan(st.adopt[i])) host[i] = st.adopt[i];
+        }
         m->set_params(host);
         run(*m, 0.5);
-        check(!busy(*m), "the adopted values are not typed back");
+        check(!busy(*m), "the offered values, written back by the host, are not typed back");
+        m->adopted(host);
 
         // a session: the battery RAM and the host's values, restored, nothing retyped
         const std::string saved = m->state();
@@ -330,7 +348,134 @@ int main(int argc, char** argv) {
         check(offers > 10, "its values offered to the host: " + std::to_string(offers) + " parameters");
     }
 
-    std::printf("7. the kit's checks\n");
+    std::printf("7. in kit::Host's order\n");
+    {
+        kit_test::Params p(t.info);
+        kit::Host* hp = nullptr;
+        kit_test::render(t, roms, p, 48000, 0.3, [](int) { return 256; }, &hp);
+        std::unique_ptr<kit::Host> h(hp);
+        uint32_t seen = 0;
+        // adopts as kit::Processor::adoptPanelSettings: on a new adopt_serial, the non-NaN values; returns what
+        // parameter `watch` was set to by an adoption (NaN: none)
+        auto adopt = [&](int watch) {
+            const auto ps = h->panel();
+            float got = std::nanf("");
+            if (ps.adopt_serial == seen || ps.adopt.empty()) return got;
+            seen = ps.adopt_serial;
+            h->adopt([&] {
+                for (size_t i = 0; i < ps.adopt.size() && i < p.v.size(); i++)
+                    if (!std::isnan(ps.adopt[i]) && std::abs(ps.adopt[i] - p.v[i].load()) > 1e-6f) {
+                        if (int(i) == watch) got = ps.adopt[i];
+                        p.v[i].store(ps.adopt[i]);
+                    }
+            });
+            return got;
+        };
+        auto watch = [&](int param, float want, double seconds) {   // the adoptions of `param` other than `want`
+            int wrong = 0;
+            for (int k = 0; k < int(seconds * 10); k++) {
+                kit_test::run_audio(*h, 0.1);
+                const float a = adopt(param);
+                if (!std::isnan(a) && std::abs(a - want) > 1e-4f) wrong++;
+            }
+            return wrong;
+        };
+        watch(-1, 0, 3);
+        int flips = 0;
+        for (const char* to : {"102 ", "210 ", "117 ", "542 ", "102 "}) {
+            const float idx = float(program_index(*m, to));
+            p.v[size_t(Program)].store(idx);
+            h->sync();
+            flips += watch(Program, idx, 6);
+        }
+        check(flips == 0 && h->readouts().param[size_t(Program)].rfind("102 ", 0) == 0,
+              "five programs chosen by the host, none adopted back to the program before (" + std::to_string(flips) + ")");
+        int bounces = 0;
+        std::string reads;
+        for (const char* name : {"left pitch", "left mix"}) {
+            const auto lab = h->readouts().label;
+            int i = -1;
+            for (size_t j = 0; j < lab.size(); j++)
+                if (lab[j] == name) i = int(j);
+            if (i < 0) { bounces++; continue; }
+            const float v0 = p.v[size_t(i)].load(), v1 = v0 > 0.5f ? v0 - 0.15f : v0 + 0.15f;
+            p.v[size_t(i)].store(v1);
+            h->sync();
+            bounces += watch(i, v1, 5);
+            bounces += std::abs(p.v[size_t(i)].load() - v1) > 1e-4f;
+            reads += std::string(reads.empty() ? "" : ", ") + name + " " + h->readouts().param[size_t(i)];
+        }
+        check(bounces == 0, "slots moved by the host on 102 not adopted back to their old values (" + reads + ")");
+    }
+    {   // a session saved after a load the host has not adopted yet: restored, the host's old slot values (the
+        // program before's) are not typed into it
+        auto a = t.boot(roms, "", &err);
+        if (a) {
+            a->prepare(48000, 512);
+            auto v = defaults();
+            auto take = [&] {
+                const auto st = a->panel();
+                for (size_t i = 0; i < st.adopt.size() && i < v.size(); i++)
+                    if (!std::isnan(st.adopt[i])) v[i] = st.adopt[i];
+                a->adopted(v);
+            };
+            v[size_t(Program)] = float(program_index(*a, "102 "));
+            a->set_params(v);
+            settle(*a), run(*a, 1.5), take(), run(*a, 0.5), take();
+            v[size_t(Program)] = float(program_index(*a, "209 "));
+            a->set_params(v);
+            settle(*a), run(*a, 1.5);   // 209 runs; its values offered, not adopted
+            const std::string saved = a->state();
+            auto b = t.boot(roms, saved, &err);
+            if (b) {
+                b->prepare(48000, 512);
+                const auto before = b->readouts();
+                b->set_params(v);
+                run(*b, 0.3);
+                const bool typing = busy(*b);
+                settle(*b), run(*b, 1.0);
+                const auto after = b->readouts();
+                int moved = 0;
+                for (size_t i = 2; i < after.param.size(); i++) moved += after.param[i] != before.param[i];
+                check(!typing && moved == 0 && after.param[size_t(Program)].rfind("209 ", 0) == 0,
+                      "a session saved before the host adopted a load's values: restored on " + after.param[size_t(Program)] +
+                          ", nothing typed (" + std::to_string(moved) + " rows changed)");
+            }
+        }
+    }
+    {   // a program the ROMs do not hold (113 without BROM2; the host's list cannot choose it, so straight on the
+        // engine): the driver gives up and leaves its screen, and the next load goes through
+        std::vector<uint8_t> rb[4];
+        for (size_t i = 0; i < 4; i++) rb[i] = roms.bytes(i);
+        h3000::Roms r;
+        r.os = rb[0].data(), r.os_len = rb[0].size();
+        for (int i = 0; i < 3; i++) r.effect[i] = rb[size_t(i + 1)].data(), r.effect_len[i] = rb[size_t(i + 1)].size();
+        h3000::Engine e;
+        if (e.boot(r)) {
+            e.prepare(48000, 480);
+            std::vector<float> z(480), l(480), rr(480);
+            const float* ins[2] = {z.data(), z.data()};
+            std::string got;
+            uint32_t serial = 0;
+            for (int want : {113, 209}) {
+                h3000::Target tg;
+                tg.program = want, tg.serial = ++serial;
+                e.set_target(tg);
+                double s = 0;
+                for (; s < 30; s += 0.01) {
+                    e.process(ins, l.data(), rr.data(), 480);
+                    const auto sn = e.snapshot();
+                    if (sn.done_serial == serial && !sn.busy) break;
+                }
+                const auto sn = e.snapshot();
+                got += std::to_string(want) + ": " + (sn.gave_up ? "gave up" : "loaded") + " in " + std::to_string(int(s + 0.5)) + " s, running " +
+                       std::to_string(sn.program) + "; ";
+                if (want == 209) check(sn.program == 209 && !sn.gave_up, "a load after one that could not be: " + got);
+            }
+        }
+    }
+
+    std::printf("8. the kit's checks\n");
     {
         kit_test::Spec spec;
         spec.change_param = Program, spec.change_to = float(p102), spec.settle_seconds = 4.0;

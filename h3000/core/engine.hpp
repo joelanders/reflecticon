@@ -104,7 +104,7 @@ struct Roms {
     size_t os_len = 0;
     const uint8_t* effect[3] = {};   // the effect sockets the OS pages in (BP5:4 = 0, 1, 2)
     size_t effect_len[3] = {};
-    const uint8_t (*prom_a)[32] = nullptr, (*prom_b)[32] = nullptr;   // the PEL boot PROMs, or null (built-in loader)
+    const uint8_t (*prom_a)[32] = nullptr, (*prom_b)[32] = nullptr;   // the PEL boot PROMs, or null (the model of the loader)
 };
 
 struct Target {
@@ -127,6 +127,7 @@ struct Edit {
     uint32_t serial = 0;
 };
 struct Edits {
+    uint32_t post = 0;   // which posting this is (set_edits): the snapshot's edits_taken says the engine has it
     int program = -1;    // the running program these are for: dropped if another runs
     int pages = 0, menus = 0;
     char label[kNavPages][4][9] = {};          // each menu page's soft-key labels
@@ -154,6 +155,7 @@ struct Snapshot {
     int adopt_bypass = -1;
     uint32_t adopt_serial = 0;
     uint32_t edits_gave_up = 0;      // edits dropped, counted
+    uint32_t edits_taken = 0;        // the last Edits::post the driver has taken (its edits are then in busy)
     uint64_t midi_dropped = 0, midi_overruns = 0;
     uint64_t bus_conflicts = 0, bad_ops = 0;
 };
@@ -203,7 +205,9 @@ public:
         snapshot_battery();
         offer_state();
         publish();
-        return program_of_id(running_id()) >= 0 && b.cpu.bad_ops == 0;
+        // a session's battery RAM may run a user program (not one of the ROMs' 100-799): the OS running it will do
+        const uint16_t id = running_id();
+        return b.cpu.bad_ops == 0 && (program_of_id(id) >= 0 || (restored && id != 0 && id != 0xFFFF && load_done()));
     }
 
     std::string battery() const {
@@ -288,6 +292,7 @@ private:
     static constexpr int kMinHold = ms(60), kQuiet = ms(400);
     static constexpr int kKnobStep = ms(4);                         // a quadrature step: >= 2 NMIs at 689 Hz
     static constexpr int kMaxTries = 3;
+    static constexpr int kTargetMs = 15000;   // the longest one target is worked on (a load takes 2-4 s)
     static constexpr int kEditSteps = 48;
 
     // ---- the unit, one sample at a time ----
@@ -348,11 +353,25 @@ private:
     struct Act {
         int key;
         int hold, gap;
+        int tries = 0;   // presses again after one the screen did not answer
+        bool watch = false;   // a program-load key: held until the screen answers it
     };
+    static bool keypad_key(int k) {
+        if (k == KDot || k == KMinus) return true;
+        for (int d = 0; d < 10; d++)
+            if (k == digit_key(d)) return true;
+        return false;
+    }
     bool drv_active() const { return act_at_ < act_n_; }
+    uint64_t lcd_hash() const {
+        const uint8_t* d = b_->lcd_ddram();
+        uint64_t h = 1469598103934665603ull;
+        for (int i = 0; i < 40; i++) h = (h ^ d[i]) * 1099511628211ull, h = (h ^ d[0x40 + i]) * 1099511628211ull;
+        return h;
+    }
 
     void take_target() {
-        if (edits_mb_.take(ed_)) ed_cur_ = -1;
+        if (edits_mb_.take(ed_)) ed_cur_ = -1, edits_taken_ = ed_.post;
         Target t;
         if (mailbox_.take(t)) {
             next_ = t;
@@ -360,6 +379,10 @@ private:
             tries_ = 0;
             last_step_ = -1;
             sel_waits_ = 0;
+            escapes_ = 0;
+            const int run = program_of_id(running_id());
+            slow_ = run >= 0 && run < 800 && slow_for_[run] ? slow_for_[run] : 1;
+            target_at_ = t_;
         }
     }
 
@@ -409,10 +432,26 @@ private:
                 key_raw(a.key, true);
                 holding_ = a.key;
                 act_until_ = t_ + uint64_t(a.hold);
+                pressed_at_ = t_;
+                pressed_lcd_ = lcd_hash();
+            } else if (a.watch && lcd_hash() == pressed_lcd_ && t_ - pressed_at_ < uint64_t(ms(kMaxHoldMs))) {
+                // held until the screen shows the OS took it: while some programs run (652 PSYCHO-PANNER, 223 GATED
+                // REVERB with a signal) the OS scans its keys slowly and a short press is lost
+                act_until_ = t_ + uint64_t(ms(5));
             } else {              // release, then the gap
                 key_raw(holding_, false);
                 holding_ = -1;
-                act_until_ = t_ + uint64_t(a.gap);
+                // as long a gap as the OS took to see the press, so it sees the release too (a digit typed twice)
+                act_until_ = t_ + (a.watch ? std::max(uint64_t(a.gap), t_ - pressed_at_) : uint64_t(a.gap));
+                // a keypad key the screen never answered was taken for the one before it, still held (the second 5
+                // of 558 while 557 runs with a signal in): press it again after the gap, up to twice
+                // (only on the program selection screen, which shows every digit: a value typed for a parameter is not
+                // shown until ENT)
+                if (a.watch && lcd_hash() == pressed_lcd_ && keypad_key(a.key) && selected_program() != -1 && a.tries < 2) {
+                    a.tries++;
+                    act_until_ = t_ + uint64_t(ms(kMaxHoldMs));
+                    return;
+                }
                 act_at_++;
                 if (!drv_active()) {
                     verify_pending_ = true;
@@ -444,21 +483,43 @@ private:
             finish(false);
             return;
         }
+        if (t_ - target_at_ > uint64_t(ms(kTargetMs))) {   // going round without getting there: leave the screen, give up
+            act_n_ = act_at_ = 0;
+            plan(KCxl);
+            plan(KCxl);
+            settle_ = ms(400);
+            finish(true);
+            return;
+        }
         act_n_ = act_at_ = 0;
         want_program_ = -1;
         int step;
+        watching_ = !prog_ok;
         if (!prog_ok) {
             // As the owner's manual loads a program (p. 8): PROGRAM shows "Selected Program : [nnn] NAME"; the digits
             // choose one; ENT loads it (no Load soft key needed: panel-keys note). Each step reads the screen first:
             // the OS takes a while to find a program's name in the ROMs, and an ENT before the soft-key line is
             // back is lost; PROGRAM pressed on that screen goes on to "Current Edit".
             const int sel = selected_program();
+            // digits typed and the selection is not that number: keys were lost (the OS scans its keys slowly while
+            // some programs run: 652 PSYCHO-PANNER), so type slower from now on for this target
+            if (last_step_ == 2 && sel != next_.program && slow_ < 8) {
+                slow_ *= 2;
+                if (cur >= 0 && cur < 800) slow_for_[cur] = uint8_t(slow_);   // and from the start next time
+            }
             if (sel == next_.program && program_screen_ready()) {
                 plan(KEnt);
                 settle_ = ms(2500);
                 want_program_ = next_.program;
                 loaded_at_ = 0;
                 step = 3;
+            } else if (sel >= 0 && sel != next_.program && !program_screen_ready() && sel_waits_ >= 15) {
+                // a selection screen that never finished (the OS still looking for a program the ROMs do not
+                // hold: 113 without BROM2): digits typed there are lost. CXL leaves it
+                sel_waits_ = 0;
+                plan(KCxl);
+                settle_ = ms(400);
+                step = 4;
             } else if ((sel >= 0 || sel == -2) && !program_screen_ready() && sel_waits_ < 15) {
                 // the selection screen not drawn yet (its soft-key line not up): give the OS up to 1.5 s before
                 // typing, then type anyway (a number half typed, line 2 blank, takes three digits whole)
@@ -491,8 +552,17 @@ private:
         }
         if (step == last_step_) {
             if (++tries_ >= kMaxTries) {
+                // the same step three times and nothing changed: get out of whatever screen this is (CXL, as the
+                // user would) and start over, twice; then give up, leaving the screen too, so a failed load
+                // never holds up the next one
                 act_n_ = act_at_ = 0;
-                finish(true);
+                plan(KCxl);
+                plan(KCxl);
+                settle_ = ms(400);
+                last_step_ = -1;
+                tries_ = 0;
+                sel_waits_ = 0;
+                if (++escapes_ > 2) finish(true);
                 return;
             }
         } else {
@@ -526,7 +596,7 @@ private:
         return d[0] >= '1' && d[0] <= '9' && d[3] == ' ';
     }
     void plan(int key) {
-        if (act_n_ < int(acts_.size())) acts_[size_t(act_n_++)] = {key, kHold, kGap};
+        if (act_n_ < int(acts_.size())) acts_[size_t(act_n_++)] = {key, kHold * slow_, kGap * slow_, 0, watching_};
     }
 
     // ---- the driver: parameter edits ----
@@ -582,6 +652,7 @@ private:
     // After a run of edits: back up to the top of the menus, as a user leaves a submenu (PATCH FACTORY's
     // patching pages keep the output 15 dB down while they are up)
     void go_home() {
+        watching_ = false;
         if (ed_home_ <= 0) return;
         ed_home_--;
         char lab[4][9];
@@ -603,6 +674,7 @@ private:
         plan(KParameter);
     }
     void drive_edit() {
+        watching_ = false;
         int k = -1;
         for (int i = 0; i < kEditSlots && k < 0; i++)
             if (ed_.edit[i].menu >= 0 && ed_.edit[i].serial != ed_done_[i]) k = i;
@@ -612,8 +684,12 @@ private:
         }
         ed_home_ = 12;
         const Edit& e = ed_.edit[k];
-        if (program_of_id(running_id()) != ed_.program || e.menu >= ed_.menus) {   // another program runs: not for it
+        if (program_of_id(running_id()) != ed_.program) {   // another program runs: not for it
             for (int i = 0; i < kEditSlots; i++) ed_done_[i] = ed_.edit[i].serial;
+            return;
+        }
+        if (e.menu >= ed_.menus || e.menu >= kNavMenus) {   // past what the navigation table holds: cannot be reached
+            edit_done(k, true);
             return;
         }
         if (k != ed_cur_) ed_cur_ = k, ed_steps_ = 0, ed_typed_ = 0;
@@ -728,6 +804,7 @@ private:
         p.bypassed = bypassed();
         p.busy = have_next_ || drv_active() || verify_pending_ || edit_pending() || ed_home_ > 0;
         p.edits_gave_up = ed_gave_up_;
+        p.edits_taken = edits_taken_;
         p.driver_key = holding_;
         p.done_serial = done_serial_;
         p.gave_up = gave_up_last_;
@@ -762,7 +839,14 @@ private:
     Target next_;
     bool have_next_ = false, verify_pending_ = false, gave_up_last_ = false;
     uint32_t done_serial_ = 0;
-    int tries_ = 0, last_step_ = -1, sel_waits_ = 0;
+    int tries_ = 0, last_step_ = -1, sel_waits_ = 0, escapes_ = 0;
+    uint64_t target_at_ = 0;   // when the target came
+    uint64_t pressed_at_ = 0, pressed_lcd_ = 0;   // the key held now: when, and the screen then
+    bool watching_ = false;   // plan() is planning program-load keys (Act::watch)
+    static constexpr int kMaxHoldMs = 400;     // a key the screen does not answer is let go after this
+    int slow_ = 1;             // key hold and gap multiplier for this target (keys lost: 2, 4, 8)
+    uint8_t slow_for_[800] = {};   // the multiplier a running program needed before (0: none)
+    uint32_t edits_taken_ = 0;
     uint64_t program_at_ = 0;   // when PROGRAM was last pressed
     int adopt_program_ = -2, adopt_bypass_ = -2;
     uint32_t adopt_serial_ = 0;

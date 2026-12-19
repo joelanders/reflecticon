@@ -30,7 +30,7 @@ public:
     static constexpr size_t kNvramSize = 0x2000;
     void set_nvram(const uint8_t *p, size_t n);
     const uint8_t *nvram() const { return m_nvram.data(); }
-    // The PEL boot PROMs: power_on() leaves the built-in loader (dsp.cpp build_boot_prom) unless
+    // The PEL boot PROMs: power_on() leaves the model of the loader (dsp.cpp loader_step) unless
     // these are loaded after it (dsp.load_boot_proms / dsp.set_boot_proms).
 
     void power_on();

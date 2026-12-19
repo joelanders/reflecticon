@@ -25,11 +25,23 @@ All of it is ours. The 6809 and TMS32010 interpreters were written from the make
 data sheet and *6809 Programming Manual*; TI's *TMS32010 User's Guide*, 1985, and *First-Generation TMS320 User's
 Guide*, 1987, from bitsavers.org). Nothing is derived from MAME.
 
-The PELs' boot PROMs (32 words each, S288 pairs U113/U114, U123/U124, U133/U134) are an optional ROM role in the
-research project; this machine uses the built-in loader in `dsp.cpp` instead. That loader is 24 TMS32010 words
-decoded from the PROM dumps (the research project's `tools/bootprom.py`), so it is the PROMs' contents as code:
-word for word the same as the dumps for all three PELs, which differ only in the PEL number at word 4. [OPEN: the
-repository ships no ROM contents; whether this short loader may stay, or the six PROM dumps become a ROM role.]
+The PELs' boot PROMs (32 words each, S288 pairs U113/U114, U123/U124, U133/U134) are not in this repository, as
+words or as code. `dsp.cpp` (`loader_step`) models what the loader does instead: after RS it takes the brain address
+from the host; if the address's page bits name this PEL it reads the brain data and table-writes it to program RAM,
+otherwise it reads and drops the data; then it waits while the host holds BIOZ ENABLE and jumps to 0x800. Each of
+those steps takes the cycles and bus accesses the TMS32010 instructions would, so the bus, the brain latches and
+program RAM see the same thing at the same time. Checked against the real dumps (the research project's, from the
+H3500 DFX set; `tools/loader_model/loadereq.cpp`): executing the model with the dumps' words available for data
+reads gives program RAM, battery RAM and every output sample identical to running the PROMs, after boot and over ten
+program loads.
+
+One algorithm reads the PROMs as data: DIATONIC SHIFT's pitch tracker on PEL3 (100, and the presets on it: 202, 625,
+626) runs its peak pick with its table pointer at 0 now and then, a few TBLR reads of words 0-5 per pass (counted
+over all 325 programs, `tools/loader_model/sweep.cpp`; no other program reads below 0x800). Without the words those
+reads return 0xFFFF (`kNoPromWord`), which ends that scan at its first word, as the PROMs' first word (negative)
+does. The output then is not sample for sample the PROM run's: the shifted voices land on the same notes (a 440 Hz
+input on 100 and 625: 523 and 660 Hz both ways) with their splices at other times. `DspSection::set_boot_proms`
+still takes the dumps, for the research project's comparisons.
 
 ## The parameters
 
@@ -56,10 +68,27 @@ parameter list was used.
 
 ## What the emulation assumes
 
-The research project's notes give each assumption with its evidence. The ones that matter here:
+The research project's notes give each assumption with its evidence; the code tags each `[GUESS]` (about 25). The
+ones that change the sound:
 
-- The wire-OR of the ACIA's IRQ with the PEL IRQ (not traced on the schematic).
-- The analog path's levels: the converters' full scale is the plugin's +-1.0.
-- The DRAM write timing comes from a gate-level simulation of the bus PAL and the counters, not from a measured unit.
-- The input bargraphs' driver is not traced: the panel leaves them dark.
-- The LCD's glyphs above 0x7F (a few the OS uses: degree, arrows, block) are not drawn yet.
+- **The feedback path's level** (`board.hpp`, `kFbScale` / `kFbSign`): the gain round the analog feedback loop rests
+  on the Murata filter's insertion loss, taken as 0 dB, which makes the feedback 0.52 of the input at U6A (the level
+  budget allows 0.52 to 2.3), and on that filter not inverting. Every program with feedback rings on this figure.
+- **The Murata 9th-order low-pass filters** (U5, U28 "AFL811WF", `board.cpp`): no datasheet found; modelled as a
+  9th-order filter from the parts' class, not measured.
+- **The converters' full scale** (`board.hpp`): U4B swings 9 V p-p at converter full scale (the analog-path note's
+  level budget), which is the plugin's +-1.0; the dry and processed references at the same level.
+- **BIO's polarity** (`dsp.cpp`, `bio_at`): BIO is taken from the latch's inverted output; with the other output the
+  loader could not wait for the host. Decided by what works, not traced.
+- **An erased battery RAM** (`board.cpp`): blank RAM reads 0xFF. A new instance starts from it and answers the OS's
+  reset question; what the OS leaves in DIATONIC's scale tables after that reset is what 100 and 101 read (see
+  shared/README, "Not yet").
+- **Bus timing**: where in a PEL cycle IN and OUT drive the global bus, the host slot, the refresh window and the
+  DRAM write timing (`dsp.cpp`, from the schematic and a gate-level simulation of the bus PAL and counters, not from a
+  measured unit).
+- **The wire-OR of the ACIA's IRQ with the PEL IRQ** (`board.cpp`; not traced on the schematic): MIDI in.
+
+The input bargraphs follow two LM3915s in bar mode on the pre-emphasised input after the input MDAC (the research
+project's note 2026-12-19-1508, bargraphs and glyphs): from the schematic, not a measured unit. The LCD's glyphs
+above 0x7F come from the HD44780's A00 character table; the five glyphs the OS loads into CGRAM at boot are named
+by slot for the text readout (`board.cpp`, `glyph_codepoint`), with no bitmaps copied from the OS.

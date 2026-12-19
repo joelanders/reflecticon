@@ -24,9 +24,30 @@ namespace {
 // Slot0 + k: the running program's parameter k (h3000::Settings: its menus in the unit's order, the top's in
 // slots 0-23, the submenus' in 24-79).
 enum P { Program = 0, Bypass, Slot0, NumParams = Slot0 + h3000::Settings::kSlots };
-// Program is an index into the effect ROMs' program list (h3000::list_programs: 325 programs in the SE 2.16
-// and SV ROMs), not the program's number: the numbers run 100-747 with gaps.
+// Program is an index into the program list, not the program's number (the numbers run 100-747 with gaps). The
+// index is pinned (never change it: sessions and automation keep it): first the 325 programs of the SE 2.16 and SV
+// ROMs in number order, as kPinned lists them, then any program another ROM adds (BROM2's 113 TIME SQUEEZE and its
+// presets), appended in number order so nothing before it moves.
 constexpr int kMaxPrograms = 512;
+constexpr std::pair<int, int> kPinned[] = {{100, 112}, {114, 119}, {200, 257}, {500, 747}};
+
+std::vector<h3000::Program> pinned_order(const std::vector<h3000::Program>& found) {
+    std::vector<h3000::Program> out;
+    std::vector<bool> used(found.size());
+    for (auto [from, to] : kPinned)
+        for (int n = from; n <= to; n++) {
+            h3000::Program p;
+            p.number = n;
+            p.name = "(not in these ROMs)";
+            p.algorithm = -1;
+            for (size_t i = 0; i < found.size(); i++)
+                if (found[i].number == n) p = found[i], used[i] = true;
+            out.push_back(p);
+        }
+    for (size_t i = 0; i < found.size(); i++)
+        if (!used[i]) out.push_back(found[i]);
+    return out;
+}
 
 std::string hundreds(int number) { return std::to_string(number / 100) + "00s"; }
 
@@ -34,17 +55,27 @@ class H3000Machine final : public kit::Machine {
 public:
     bool boot(const kit::RomSet& roms, const std::string& state, std::string* err) {
         for (size_t i = 0; i < 4; i++) rom_[i] = roms.bytes(i);
-        programs_ = h3000::list_programs({&rom_[1], &rom_[2], &rom_[3]});
-        if (programs_.empty()) {
+        const auto found = h3000::list_programs({&rom_[1], &rom_[2], &rom_[3]});
+        if (found.empty()) {
             *err = "no programs in the effect ROMs (not the H3000's?)";
             return false;
         }
+        programs_ = pinned_order(found);
         h3000::Roms r;
         r.os = rom_[0].data(), r.os_len = rom_[0].size();
         for (int i = 0; i < 3; i++) r.effect[i] = rom_[size_t(i + 1)].data(), r.effect_len[i] = rom_[size_t(i + 1)].size();
-        const bool bat = state.size() == h3000::Engine::kBattery;
+        // a session: the battery RAM, then 4 bytes: "H3" and the program the host's slot values were for (int16, high
+        // byte first; -1: none). The battery RAM alone is taken too.
+        const bool bat = state.size() == h3000::Engine::kBattery || state.size() == h3000::Engine::kBattery + kTrailer;
         restored_ = bat;
-        if (!engine_.boot(r, bat ? reinterpret_cast<const uint8_t*>(state.data()) : nullptr, bat ? state.size() : 0)) {
+        slots_for_restored_ = -1;
+        if (state.size() == h3000::Engine::kBattery + kTrailer && state.compare(h3000::Engine::kBattery, 2, "H3") == 0) {
+            const auto* t = reinterpret_cast<const uint8_t*>(state.data()) + h3000::Engine::kBattery;
+            slots_for_restored_ = int16_t(uint16_t(t[2] << 8 | t[3]));
+        } else if (state.size() == h3000::Engine::kBattery) {
+            slots_for_restored_ = -2;   // a session from before the tag: as before, type what differs
+        }
+        if (!engine_.boot(r, bat ? reinterpret_cast<const uint8_t*>(state.data()) : nullptr, bat ? h3000::Engine::kBattery : 0)) {
             *err = "the OS did not start (not the H3000 SE 2.16 ROM set?)";
             return false;
         }
@@ -79,12 +110,14 @@ public:
         auto changed = [&](int i) { return first || std::abs(v[size_t(i)] - host_[size_t(i)]) > 1e-4f; };
         if (snap.done_serial == serial_) pending_ = h3000::Target{};
         bool any = false;
-        if (changed(Program)) {
-            const int idx = std::clamp(int(std::lround(v[Program])), 0, int(programs_.size()) - 1);
+        const int want_idx = std::clamp(int(std::lround(v[Program])), 0, int(programs_.size()) - 1);
+        if (changed(Program) && programs_[size_t(want_idx)].algorithm >= 0) {   // not a pinned place these ROMs leave empty
+            const int idx = want_idx;
             pending_.program = programs_[size_t(idx)].number;
+            unit_program_ = std::nanf("");
             any = true;
         }
-        if (changed(Bypass)) pending_.bypass = v[Bypass] > 0.5f ? 1 : 0, any = true;
+        if (changed(Bypass)) pending_.bypass = v[Bypass] > 0.5f ? 1 : 0, unit_bypass_ = std::nanf(""), any = true;
         // the slots the host moved (not to a value offered to it), typed on the unit, unless a program loads
         // in the same call: its own values then come back to the host. A session's first call types the slots
         // the unit does not hold as the session does (a setting the OS keeps in its SRAM, not the battery RAM:
@@ -92,7 +125,9 @@ public:
         const bool reload = changed(Program) && !first && pending_.program != snap.program;
         if (reload) withdraw_slots();
         bool sent = false;
-        for (int k = 0; k < h3000::Settings::kSlots && (!first || restored_) && !reload; k++) {
+        // a restored session's slot values are typed only into the program they were for
+        const bool restore_ok = restored_ && (slots_for_restored_ == -2 || slots_for_restored_ == snap.program);
+        for (int k = 0; k < h3000::Settings::kSlots && (!first || restore_ok) && !reload; k++) {
             const int i = Slot0 + k;
             if (!changed(i) || !slots_live()) continue;
             const float x = v[size_t(i)];
@@ -109,7 +144,9 @@ public:
             sent = true;
         }
         host_ = v;
+        note_slots_for();
         if (sent) {
+            edits_.post = ++edits_posted_;
             settings_.nav(edits_);
             engine_.set_edits(edits_);
             gave_up_seen_ = snap.edits_gave_up;
@@ -133,6 +170,7 @@ public:
     void adopted(const std::vector<float>& values) override {
         std::lock_guard<std::mutex> g(ctl_);
         host_ = values;
+        note_slots_for();
     }
 
     kit::Readouts readouts() const override {
@@ -158,12 +196,16 @@ public:
         if (s.busy) o.status = "typing on the panel...";
         else if (s.gave_up) o.status = "the unit did not take the last program or bypass";
         else if (s.edits_gave_up != gave_up_seen_) o.status = "the unit did not take a setting (it refused the value, or could not be reached)";
+        else if (slots_live() && settings_.dropped() > 0)
+            o.status = std::to_string(settings_.dropped()) + " of this program's settings have no row (only " +
+                       std::to_string(h3000::Settings::kSlots) + " fit): set them on the hardware panel";
         return o;
     }
 
     std::vector<kit::Preset> presets() const override {
         std::vector<kit::Preset> out;
         for (size_t i = 0; i < programs_.size(); i++) {
+            if (programs_[i].algorithm < 0) continue;
             kit::Preset p;
             p.name = names_[i];
             p.values = {float(i), 0.0f};
@@ -173,22 +215,45 @@ public:
         return out;
     }
 
-    // STRING MODELLER (algorithm 118) programs play notes held by MIDI, so they report an endless tail,
-    // as do the factory programs that ring past 60 s in a sweep of all 325 (the research
-    // project's tools/sweep/tails.py: a 0.5 s noise burst, then silence, the output with the analog model, to 60 dB under
-    // the burst's peak). 541 ECHO RAMP and 648 decay at about 1 dB/s (about 66 s), 675 A 440 is a tone generator, and 664
-    // and 669 sound from silence (an open emulation fault). The other 320 end within 25.1 s (656 RUNTHRUMYMIND), so
-    // Info::tail_seconds is 40. Measured at factory settings: an edited feedback or decay can ring longer.
+    // Info::tail_seconds (70 s) covers the factory programs: in a sweep of all 325 (the research project's
+    // tools/sweep/tails.py: a 0.5 s noise burst, then silence, with the analog model, to 60 dB under the burst's
+    // peak) 541 ECHO RAMP and 648 MAJOR WIND HARP ring longest, about 66 s; the other 320 end within 25.1 s. Endless
+    // only where the unit holds: 675 A 440, a tone generator, and a feedback row at its top (the loop then holds:
+    // fbtop in the H3000 notes). 664 and 669 sound from silence, an emulation fault (shared/README "Not yet").
     double tail_seconds() const override {
-        const int number = engine_.snapshot().program;
-        const int idx = index_of(number);
-        if (idx >= 0 && programs_[size_t(idx)].algorithm == 118) return std::numeric_limits<double>::infinity();
-        for (int endless : {541, 648, 664, 669, 675})
-            if (number == endless) return std::numeric_limits<double>::infinity();
+        constexpr double endless = std::numeric_limits<double>::infinity();
+        if (engine_.snapshot().program == 675) return endless;
+        std::lock_guard<std::mutex> g(ctl_);
+        if (!slots_live()) return -1;
+        for (int k = 0; k < h3000::Settings::kSlots; k++) {
+            const auto& sl = settings_.slot(k);
+            if (sl.param >= 0 && sl.max > 0 && sl.held() == sl.max && settings_.names(k).empty() && feedback_row(settings_.label(k)))
+                return endless;
+        }
         return -1;
     }
+    // a feedback amount ("l fdback", "feedback 3", "fb 2", "global fb"), not a feedback tap or delay
+    static bool feedback_row(const std::string& name) {
+        for (const char* not_amount : {"tap", "dly", "delay", "from"})
+            if (name.find(not_amount) != std::string::npos) return false;
+        if (name.find("fdback") != std::string::npos || name.find("feedback") != std::string::npos) return true;
+        const size_t f = name.find("fb");
+        if (f == std::string::npos) return false;
+        for (size_t i = f + 2; i < name.size(); i++)
+            if (name[i] != ' ' && !(name[i] >= '0' && name[i] <= '9')) return false;
+        return true;
+    }
 
-    std::string state() const override { return engine_.battery(); }
+    // the battery RAM and which program the host's slot values are for (-1: none yet, or a load on its way), so a
+    // session saved between a load and the host's adoption of its values does not type the old ones into it
+    std::string state() const override {
+        std::string s = engine_.battery();
+        const int p = slots_for_.load(std::memory_order_relaxed);
+        s += "H3";
+        s += char((p >> 8) & 0xFF);
+        s += char(p & 0xFF);
+        return s;
+    }
 
     void panel_key(int id, bool down) override {
         if (id >= 0 && id < h3000::kNumKeyIds) engine_.panel_key(id, down);
@@ -207,12 +272,21 @@ public:
         if (s.driver_key >= 0) st.held.push_back(s.driver_key);
         std::lock_guard<std::mutex> g(ctl_);
         refresh();
-        if (s.adopt_serial != engine_adopt_seen_) engine_adopt_seen_ = s.adopt_serial, adopt_serial_++;
+        // The program and bypass the unit settled on, offered to the host when the change was the unit's own (its
+        // keys, MIDI): while a host change is on its way the unit still shows the old program, which is no offer.
+        if (s.adopt_serial != engine_adopt_seen_) {
+            engine_adopt_seen_ = s.adopt_serial;
+            if (target_done(s)) {
+                const int idx = index_of(s.adopt_program);
+                unit_program_ = idx >= 0 ? float(idx) : std::nanf("");
+                unit_bypass_ = s.adopt_bypass >= 0 ? float(s.adopt_bypass) : std::nanf("");
+                adopt_serial_++;
+            }
+        }
         if (adopt_serial_) {
             st.adopt = offer_vec_;
-            const int idx = index_of(s.adopt_program);
-            st.adopt[Program] = idx >= 0 && s.adopt_serial ? float(idx) : std::nanf("");
-            st.adopt[Bypass] = s.adopt_bypass >= 0 && s.adopt_serial ? float(s.adopt_bypass) : std::nanf("");
+            st.adopt[Program] = unit_program_;
+            st.adopt[Bypass] = unit_bypass_;
             st.adopt_serial = adopt_serial_;
         }
         offer_.report(st);
@@ -265,9 +339,12 @@ private:
     }
     // A slot whose value on the unit is not what the host holds (a panel edit, a load), offered to the host
     // once the unit is quiet
+    // once the unit is quiet and has taken everything the host sent (else the host's newest value looks like
+    // one the unit does not hold, and the old one would go back to the host)
     void offer() const {
         const auto s = engine_.snapshot();
         if (host_.empty() || s.busy || !image_quiet_ || !slots_live()) return;
+        if (s.edits_taken != edits_posted_ || !target_done(s)) return;
         bool any = false;
         for (int k = 0; k < h3000::Settings::kSlots; k++) {
             const int i = Slot0 + k;
@@ -283,7 +360,7 @@ private:
             offered_raw_[size_t(k)] = sl.value;
             any = true;
         }
-        if (any) adopt_serial_++;
+        if (any) adopt_serial_++, slots_for_.store(-1, std::memory_order_relaxed);
     }
     void withdraw_slots() const {
         bool any = false;
@@ -292,6 +369,7 @@ private:
             offer_vec_[size_t(Slot0 + k)] = std::nanf("");
             offered_raw_[size_t(k)] = kNone;
         }
+        slots_for_.store(-1, std::memory_order_relaxed);
         if (any) adopt_serial_++;
     }
     // Program's names, and per slot of the running program: its names where the unit shows names for its
@@ -317,6 +395,18 @@ private:
         return slot_choices_;
     }
 
+    bool target_done(const h3000::Snapshot& s) const { return s.done_serial == serial_; }
+    // which program the host's slot values are for: the running one once nothing it offered is still waiting
+    // for the host, else none
+    void note_slots_for() const {
+        bool waiting = false;
+        for (int k = 0; k < h3000::Settings::kSlots && !host_.empty(); k++) {
+            const float o = offer_vec_[size_t(Slot0 + k)];
+            waiting = waiting || (!std::isnan(o) && std::abs(o - host_[size_t(Slot0 + k)]) > 1e-4f);
+        }
+        const auto s = engine_.snapshot();
+        slots_for_.store(slots_live() && !waiting && target_done(s) && !host_.empty() ? settings_.program() : -1, std::memory_order_relaxed);
+    }
     int index_of(int number) const {
         for (size_t i = 0; i < programs_.size(); i++)
             if (programs_[i].number == number) return int(i);
@@ -340,6 +430,9 @@ private:
     std::atomic<int> owner_{0};   // 0 free, 1 control (typing before audio), 2 audio
     std::atomic<bool> audio_started_{false};
     bool restored_ = false;   // booted from a session's battery RAM
+    int slots_for_restored_ = -1;   // the program the restored session's slot values were for (-2: not told)
+    static constexpr size_t kTrailer = 4;
+    mutable std::atomic<int> slots_for_{-1};
     std::vector<float> host_;
     h3000::Target pending_;
     uint32_t serial_ = 0;
@@ -352,6 +445,8 @@ private:
     mutable uint32_t load_seen_ = 0, image_seen_ = 0, engine_adopt_seen_ = 0, adopt_serial_ = 0, gave_up_seen_ = 0;
     mutable bool image_quiet_ = false;
     mutable std::vector<float> offer_vec_;
+    mutable float unit_program_ = std::nanf(""), unit_bypass_ = std::nanf("");   // the unit's own change, offered
+    uint32_t edits_posted_ = 0;
     mutable std::array<int, h3000::Settings::kSlots> offered_raw_{}, posted_raw_{};
     kit::Readouts::Choice program_choice_;
     mutable std::shared_ptr<const std::vector<kit::Readouts::Choice>> slot_choices_;
@@ -375,7 +470,7 @@ kit::Info make_info() {
     i.settings_name = "ReflecticonH3000";
     i.rom_env = "H3000_ROMPATH";
     i.inputs = 2;
-    i.tail_seconds = 40;
+    i.tail_seconds = 70;   // see tail_seconds()
     i.midi_input = true;
     using K = kit::Param;
     i.params = {

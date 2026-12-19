@@ -41,7 +41,8 @@ inline kit::PanelLayout h3000_layout() {
     L.pixel_w = kLcdGlass.w;
     L.pixel_h = kLcdGlass.h;
     L.notes = "Drawn from the owner's manual's front-panel drawing (no photographs yet). The input bargraphs follow the "
-              "service manual's LM3915 circuit; their colours are not from photographs. The power switch is drawn only.";
+              "service manual's LM3915 circuit; their colours are not from photographs. The power switch is drawn only. Colours and caps "
+              "are assumed: the panel is from the line drawing alone.";
     auto add = [&](const E& e) { L.elements.push_back(e); };
     auto text = [&](float x, float y, const std::string& t, float size, int justify = E::Centre) {
         E e;
@@ -134,11 +135,7 @@ inline kit::PanelLayout h3000_layout() {
 
     // POWER (drawn only) and BYPASS (callouts 14, 10)
     frame(X(928), Y(150), X(972), Y(272));
-    {
-        E s;
-        s.kind = E::Switch, s.x = X(940), s.y = Y(172), s.w = X(962) - X(940), s.h = Y(206) - Y(172), s.style = 1;
-        add(s);
-    }
+    key(X(950), Y(189), 14.0f, 14.0f, -1, "", E::DarkSquare);   // a square push switch, as the drawing shows it
     text(X(950), Y(214), "POWER", 2.0f);
     key(X(950), Y(249), 15.0f, 15.0f, Key::KBypass, "", E::DarkSquare, "b");
     text(X(950), Y(233), "BYPASS", 2.0f);

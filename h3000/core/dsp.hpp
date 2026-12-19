@@ -64,11 +64,14 @@ public:
     void fasthand_write(uint16_t cpu_addr);
     // U83 Q0 -> U69 7406 -> 6809 IRQ (sheet 10); same bit as read_status_quick() bit 7.
     bool irq_asserted() const;
-    // Replace the built-in boot PROM words with ones descrambled from the real S288 dumps
+    // Run the PELs' boot code from the real S288 dumps instead of the built-in model of the loader
     // (dir holds PROMSL{1,2,3}{A,B}.U1x3/U1x4, wiring as tools/bootprom.py). Returns false if a file
-    // is missing; the built-in table (assembled from the same listing) stays in place then.
+    // is missing; the model stays in place then.
     bool load_boot_proms(const char *dir);
-    uint16_t debug_boot_prom_word(int pel, int addr) const;
+    uint16_t debug_boot_prom_word(int pel, int addr) const;   // 0 unless set_boot_proms gave the words
+    uint16_t debug_read_pel_prog(int pel, uint16_t addr) const;
+    void debug_use_loader_model(bool on);
+    uint64_t debug_prom_data_reads(int pel) const;   // TBLR below 0x800, counted   // after set_boot_proms: execute the model, keep the words for TBLR
     // Record the global PEL-cycle time every time PEL `pel` is about to execute `pc` (one pc per PEL).
     void debug_trace_pc(int pel, uint16_t pc);
     const std::vector<uint64_t> &debug_pc_times(int pel) const;
