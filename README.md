@@ -56,7 +56,7 @@ The other machines:
 
 <img width="750" alt="Ursa Major StarGate 323" src="https://github.com/user-attachments/assets/3927fccf-d8ca-4546-b5b1-eb27a39d312d" />
 
-<img width="750" alt="Quantec QRS" src="https://github.com/user-attachments/assets/ff6a9852-7f0c-4259-b0ff-0b9231b89bf7" />
+<img width="750" alt="Quantec QRS" src="https://github.com/user-attachments/assets/1bb567a1-1c72-4a94-8b7e-eac09a281059" />
 
 <img width="750" alt="Ursa Major Space Station SST-282" src="https://github.com/user-attachments/assets/9ab14f80-dd69-4a79-9d64-def8f04d4755" />
 
@@ -64,7 +64,7 @@ The other machines:
 
 <img width="750" alt="Behringer REV2496 V-Verb" src="https://github.com/user-attachments/assets/5af11a52-8665-47a3-add7-28842642341f" />
 
-<img width="750" alt="V-Verb, easy controls" src="https://github.com/user-attachments/assets/b861964f-6433-4894-92fc-b4b5433d286c" />
+<img width="750" alt="V-Verb, easy controls" src="https://github.com/user-attachments/assets/c68565ca-c1b0-42a8-8906-f812a51c5ba8" />
 
 <img width="300" alt="Sony DRE-2000" src="https://github.com/user-attachments/assets/dc247d5a-a0f9-4e67-96f7-1677f20ab853" />
 
@@ -77,6 +77,10 @@ The other machines:
 <img width="750" alt="Korg DVP-1" src="https://github.com/user-attachments/assets/52bfde3f-b065-4392-a9b4-5964aea2a34c" />
 
 <img width="750" alt="Eventide H949 Harmonizer" src="https://github.com/user-attachments/assets/25de8438-46a7-45a1-ad40-d8df8eb80c39" />
+
+<img width="750" alt="Eventide H910 Harmonizer" src="https://github.com/user-attachments/assets/1ccce8e4-6d64-4dee-9679-eac9d810cad4" />
+
+<img width="750" alt="TC Electronic TC 2290" src="https://github.com/user-attachments/assets/d1bce8ab-0463-4c0e-862e-2d0fd9f51415" />
 
 ## What's inside each one
 
