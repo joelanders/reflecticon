@@ -92,3 +92,21 @@ The input bargraphs follow two LM3915s in bar mode on the pre-emphasised input a
 project's note 2026-12-19-1508, bargraphs and glyphs): from the schematic, not a measured unit. The LCD's glyphs
 above 0x7F come from the HD44780's A00 character table; the five glyphs the OS loads into CGRAM at boot are named
 by slot for the text readout (`board.cpp`, `glyph_codepoint`), with no bitmaps copied from the OS.
+The text readouts map the whole A00 upper half to Unicode (`lcd_a00.hpp`, from the HD44780U data sheet's table:
+katakana A0-DF, Greek and mathematical signs E0-FF, 0x5C as the yen sign, 0x7E/0x7F as arrows), so 219's decay
+reads "∞+5 sec" and 675's ruler "千".
+
+Assumed, not from a unit:
+- **The master levels on a fresh boot** (`engine.hpp`, `boot`): with the battery RAM erased the OS sets its four
+  masters (LEVELS, battery RAM $0284-$0287) to -8 dB, which leaves processed output about 16 dB under bypass. The
+  driver turns them to 0 dB on the LEVELS pages, as the owner's manual (p. 9) has the user set them, and reloads 100.
+  A session's saved battery RAM keeps whatever levels it had.
+- **Soft functions** (`menus.hpp`, `functions_first`, `add_functions`): a program that sets up soft functions
+  ("feedback = 85.00" on 541 ECHO RAMP, owner's manual p. 9) opens on them. They are found by pressing PARAMETER
+  until a page comes round again: if the first screen never does, it was the soft functions, and the menus start at
+  the page before the cycle closes (PARAMETER from the soft functions leaves line 2 only partly redrawn: 651
+  OCTAVE FILTERS). They become rows of their own, edited with FUNCTION, the soft key, the digits and ENT, and the
+  driver tells their page from a menu page with the same labels by the program's soft-key hook ($603C).
+- **Readouts of note ranges and spacing**: 100/101/111's "low note"/"highnote" read the half of the LCD's
+  "D2 thru C6" they set, and a row is named with the LCD's spacing where the soft key's differs only in spaces
+  ("apdelay1" reads "ap delay 1").

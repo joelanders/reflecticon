@@ -134,6 +134,8 @@ struct Edits {
     int8_t page_menu[kNavPages] = {};          // and its menu
     int8_t page_index[kNavPages] = {};         // and its place in that menu
     int8_t parent[kNavMenus] = {}, parent_page[kNavMenus] = {}, parent_key[kNavMenus] = {};   // menu 0: the top
+    int8_t function_menu = -1;   // the program's soft functions (FUNCTION shows them), -1: none
+    uint16_t function_hook = 0;  // $603C while they are shown (their labels may be on another page too)
     Edit edit[kEditSlots];
 };
 
@@ -199,6 +201,27 @@ public:
                 key_raw(KSoft2, false);
                 run_silent(1.6);
             }
+            run_silent(3.0);
+            // the master levels (LEVELS, owner's manual p. 9) from the reset's -8 dB to 0 dB, on the unit's own
+            // keys: with both at 0 dB a program at unity is unity in -> out (a unit's own gain around its level
+            // attenuators is not known; the user sets them, as on a unit). The knob turns two counts a dB, and the
+            // OS holds a master at 0 dB at most.
+            auto press = [&](int k) {
+                key_raw(k, true);
+                run_silent(0.15);
+                key_raw(k, false);
+                run_silent(0.35);
+            };
+            for (int page = 0; page < 2; page++) {   // the inputs, then the outputs
+                press(KLevels);
+                for (int i = 0; i < 20; i++) {
+                    knob(1);
+                    run_silent(0.05);
+                }
+                run_silent(0.3);
+            }
+            // then 100 loaded again, for its first screen (a key from the levels page leaves part of it on line 2)
+            for (int k : {int(KProgram), int(KNum1), int(KNum0), int(KNum0), int(KEnt)}) press(k);
             run_silent(3.0);
         }
         b.model_analog_in = b.model_analog_out = true;
@@ -626,7 +649,11 @@ private:
     // flips its own label, MULTI-SHIFT's coarse/fine), the menu the driver was last in first. false: none.
     bool locate(const char lab[4][9], int* menu, int* page) const {
         int best = -1, best_n = 2;
+        // the soft functions' page only while they are shown, and none of the others then (651's first page, drawn
+        // over them, keeps their labels)
+        const bool functions = ed_.function_menu >= 0 && peek16(0x603C) == ed_.function_hook;
         for (int p = 0; p < ed_.pages && p < kNavPages; p++) {
+            if (ed_.function_menu >= 0 && (ed_.page_menu[p] == ed_.function_menu) != functions) continue;
             int n = 0;
             for (int k = 0; k < 4; k++) n += same_key(lab[k], ed_.label[p][k]);
             if (n > best_n || (n == best_n && best >= 0 && n >= 3 && ed_.page_menu[p] == ed_menu_ && ed_.page_menu[best] != ed_menu_)) best = p, best_n = n;
@@ -658,7 +685,7 @@ private:
         char lab[4][9];
         labels(lab);
         int menu = -1, page = -1;
-        if (!locate(lab, &menu, &page) || menu <= 0 || program_of_id(running_id()) != ed_.program) {
+        if (!locate(lab, &menu, &page) || menu <= 0 || menu == ed_.function_menu || program_of_id(running_id()) != ed_.program) {
             ed_home_ = 0;
             return;
         }
@@ -704,11 +731,20 @@ private:
         labels(lab);
         int menu = -1, page = -1;
         if (!locate(lab, &menu, &page)) {   // another screen (PROGRAM, FUNCTION, LEVELS): PARAMETER goes back
+            if (e.menu == ed_.function_menu && ed_unknown_ % 3 != 2) {
+                ed_unknown_++;
+                plan(KFunction);
+                return;
+            }
             plan(ed_unknown_++ % 3 == 2 ? KCxl : KParameter);
             return;
         }
         ed_unknown_ = 0;
         ed_menu_ = menu;
+        if (e.menu == ed_.function_menu && menu != e.menu) {   // the soft functions: FUNCTION
+            plan(KFunction);
+            return;
+        }
         if (menu == e.menu && page == e.page) {
             if (e.toggle) {
                 if (std::strcmp(lab[e.key], e.label) == 0) edit_done(k, false);

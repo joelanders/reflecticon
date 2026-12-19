@@ -60,8 +60,17 @@ public:
             m->build(side_, alg);
             it = cache_.emplace(alg, m).first;
         }
-        const bool changed = it->second != menus_;
-        menus_ = it->second;
+        // the program's soft functions, if it opens on them: a copy of the algorithm's menus with them added
+        std::shared_ptr<Menus> use = it->second;
+        auto f = functions_.find(load.program);
+        if (f == functions_.end()) {
+            auto m = std::make_shared<Menus>(*it->second);
+            side_.load(load);
+            f = functions_.emplace(load.program, m->add_functions(side_) ? m : nullptr).first;
+        }
+        if (f->second) use = f->second;
+        const bool changed = use != menus_;
+        menus_ = use;
         assign();
         values_hash_ = 0;
         (void)changed;
@@ -88,8 +97,10 @@ public:
                 r = toggle_name(p.names[size_t(std::clamp(v, 0, int(p.names.size()) - 1))]);
             } else if (menus_->select(side_, p)) {
                 v = int16_t(side_.peek16(0x6074));
-                if (p.kind == Menus::Param::List && v >= p.min && v - p.min < int(p.names.size())) r = p.names[size_t(v - p.min)];
+                if (p.kind == Menus::Param::List && v >= p.min && v - p.min < int(p.names.size()))
+                    r = range_half(p.name, p.names[size_t(v - p.min)]);
                 else if (p.kind == Menus::Param::Bar) r = bar_reading(p, v);
+                else if (p.menu == menus_->function_menu) r = Menus::function_text(side_);
                 else r = menus_->value_text(p, marked_text(side_.ddram(), side_.cgram()));
             } else {
                 continue;
@@ -112,7 +123,24 @@ public:
     // A slot's row name: the unit's own name for the parameter
     std::string label(int k) const {
         const Menus::Param* p = param(k);
-        return p ? p->name : std::string();
+        return p ? spaced(p->name, p->text) : std::string();
+    }
+    // A name as the LCD's line spaces it, where the two differ in spaces alone ("apdelay1", a soft key's label,
+    // on the line "ap delay 1: 9.8mS")
+    static std::string spaced(const std::string& name, const std::string& line) {
+        const std::string t = squeeze(line);
+        size_t i = 0, k = 0;
+        for (; i < t.size() && k < name.size(); i++) {
+            if (t[i] == ' ') continue;
+            while (k < name.size() && name[k] == ' ') k++;
+            if (k == name.size() || t[i] != name[k]) return name;
+            k++;
+        }
+        while (k < name.size() && name[k] == ' ') k++;
+        if (k < name.size() || i >= t.size() || (t[i] != ':' && t[i] != '=' && t[i] != ' ')) return name;
+        std::string s = t.substr(0, i);
+        while (!s.empty() && s.back() == ' ') s.pop_back();
+        return s;
     }
     // The sub-heading over a slot: the submenus it is in ("levels", "eq", "triggers"), less "expert >" on
     // the Expert pages (whose name says it); "" at the top
@@ -120,6 +148,7 @@ public:
         const Menus::Param* p = param(k);
         if (!p) return {};
         std::string w = p->where;
+        if (w.empty() && menus_->function_menu >= 0) return "parameters";   // after the soft functions
         if (k >= kMainSlots && w.compare(0, 9, "expert > ") == 0) w = w.substr(9);
         else if (k >= kMainSlots && w == "expert") w.clear();
         return w;
@@ -128,7 +157,11 @@ public:
     std::vector<std::string> names(int k) const {
         const Menus::Param* p = param(k);
         if (!p) return {};
-        if (p->kind == Menus::Param::List) return p->names;
+        if (p->kind == Menus::Param::List) {
+            std::vector<std::string> n;
+            for (auto& l : p->names) n.push_back(range_half(p->name, l));
+            return n;
+        }
         if (p->kind == Menus::Param::Toggle) {
             std::vector<std::string> n;
             for (auto& l : p->names) n.push_back(toggle_name(l));
@@ -141,7 +174,10 @@ public:
     void nav(Edits& e) const {
         e.program = program_;
         e.pages = e.menus = 0;
+        e.function_menu = -1;
         if (!menus_) return;
+        e.function_menu = int8_t(menus_->function_menu < kNavMenus ? menus_->function_menu : -1);
+        e.function_hook = menus_->function_hook;
         const auto& ms = menus_->menus;
         e.menus = int(std::min<size_t>(ms.size(), kNavMenus));
         for (int m = 0; m < e.menus; m++) {
@@ -214,24 +250,40 @@ private:
     // raw value (21931 cents); its note range reads the whole range on both rows.
     static bool not_yet(int alg, const std::string& name) {
         if (alg == 100)
-            for (const char* n : {"scale1 note", "scale1 interval", "scale2 note", "scale2 interval", "lownote", "highnote"})
-                if (name == n) return true;
-        if (alg == 101)
-            for (const char* n : {"low note", "highnote"})
+            for (const char* n : {"scale1 note", "scale1 interval", "scale2 note", "scale2 interval"})
                 if (name == n) return true;
         return false;
+    }
+    // The pitch trackers' range ("low note" / "lownote", "highnote") shares one LCD line, "range=  D2  thru  C6": each
+    // row shows its own end of it (a list's names were read with the other end where it stood)
+    static std::string range_half(const std::string& name, const std::string& text) {
+        const size_t t = text.find("thru");   // "D2  thru  C6", "49 Hzthru C4"
+        if (t == std::string::npos) return text;
+        std::string n;
+        for (char c : name) if (c != ' ') n += c;
+        auto trim = [](std::string x) {
+            while (!x.empty() && x.front() == ' ') x.erase(0, 1);
+            while (!x.empty() && x.back() == ' ') x.pop_back();
+            return x;
+        };
+        if (n == "lownote") return trim(text.substr(0, t));
+        if (n == "highnote") return trim(text.substr(t + 4));
+        return text;
     }
     void assign() {
         for (auto& s : slot_) s = Slot{};
         const auto& ps = menus_->params;
         std::vector<int> top, below;
         auto shown = [&](size_t i) { return !not_yet(menus_->algorithm, ps[i].name); };
-        for (size_t i = 0; i < ps.size(); i++)   // the top's own, then its levels page (under its sub-heading, last)
+        for (size_t i = 0; i < ps.size(); i++)   // the soft functions first, the top's own, then its levels page
+            if (ps[i].menu == menus_->function_menu && shown(i)) top.push_back(int(i));
+        for (size_t i = 0; i < ps.size(); i++)
             if (ps[i].where.empty() && shown(i)) top.push_back(int(i));
         for (size_t i = 0; i < ps.size(); i++)
             if (ps[i].where == "levels" && shown(i)) top.push_back(int(i));
         for (size_t i = 0; i < ps.size(); i++)
-            if (!ps[i].where.empty() && ps[i].where != "levels" && shown(i)) below.push_back(int(i));
+            if (!ps[i].where.empty() && ps[i].where != "levels" && ps[i].menu != menus_->function_menu && shown(i))
+                below.push_back(int(i));
         int at = 0;
         dropped_ = 0;
         for (int i : top) {
@@ -264,6 +316,7 @@ private:
 
     HostSide side_;
     std::map<int, std::shared_ptr<Menus>> cache_;
+    std::map<int, std::shared_ptr<Menus>> functions_;   // per program: its menus with its soft functions, or null
     std::shared_ptr<Menus> menus_;
     std::array<Slot, kSlots> slot_{};
     int dropped_ = 0;   // the running program's parameters that got no slot (the slots ran out)

@@ -11,6 +11,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include "lcd_a00.hpp"
 
 namespace h3000 {
 
@@ -24,8 +25,8 @@ inline std::string rom_text(const uint8_t* p, size_t n) {
     std::string s;
     for (size_t i = 0; i < n && p[i]; i++) {
         const uint8_t c = p[i];
-        // the LCD's A00 set: printable ASCII as is; the few others the names use shown as the nearest letter
-        s += c >= 0x20 && c < 0x7F ? char(c) : '?';
+        // as the LCD draws it (its A00 set: a few names end in one of its signs, 675 A 440 in 千)
+        s += a00_utf8(c);
     }
     while (!s.empty() && s.back() == ' ') s.pop_back();
     return s;

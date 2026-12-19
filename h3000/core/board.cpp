@@ -1,5 +1,6 @@
 // H3000 host board model. See board.hpp. Modelling guesses are marked [GUESS].
 #include "board.hpp"
+#include "lcd_a00.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -387,18 +388,7 @@ static uint32_t glyph_codepoint(int slot, const uint8_t *g)
 std::string H3000Board::lcd_char_utf8(uint8_t c, const uint8_t *cgram)
 {
     if (c < 16) return utf8(glyph_codepoint(c & 7, &cgram[(c & 7) * 8]));
-    if (c >= 32 && c < 0x7E) return std::string(1, char(c));
-    switch (c) {
-    case 0x7E: return utf8(0x2192);
-    case 0x7F: return utf8(0x2190);
-    case 0xDF: return utf8(0xB0);
-    case 0xE4: return utf8(0xB5);
-    case 0xF4: return utf8(0x3A9);
-    case 0xF6: return utf8(0x3A3);
-    case 0xF7: return utf8(0x3C0);
-    case 0xFF: return utf8(0x2588);
-    default: return "?";
-    }
+    return h3000::a00_utf8(c);
 }
 
 std::string H3000Board::lcd_text_utf8() const

@@ -112,6 +112,9 @@ struct Menus {
     };
 
     int algorithm = -1;
+    bool soft_functions = false;   // the program walked opened on its soft functions
+    int function_menu = -1;        // add_functions: the soft functions' menu, and $603C while they are shown
+    uint16_t function_hook = 0;
     std::vector<Menu> menus;
     std::vector<Param> params;
     std::vector<std::array<uint8_t, 0x1000>> snaps;   // SRAM 6000-6FFF per page
@@ -125,10 +128,113 @@ struct Menus {
         menus.clear(), params.clear(), snaps.clear();
         HostSide::State top;
         s.save(top);
-        walk(s, top, -1, -1, -1, "", 0);
+        HostSide::State start = top;   // a program opening on its soft functions: its menus' first page
+        soft_functions = functions_first(s, &start);
+        walk(s, start, -1, -1, -1, "", 0);
         s.restore(top);
         name_params();
         return !params.empty();
+    }
+
+    // s on a program's first screen: true if that is its soft functions (owner's manual p. 9: 541 ECHO RAMP's
+    // "feedback = 85.00"), with *menus the state of its menus' first page. PARAMETER from the soft functions goes
+    // to the menus' first page with line 2 only partly redrawn (651 OCTAVE FILTERS shows "delay freq feedback mix",
+    // its soft functions' labels, over "delay freq q factor pan"), and the first screen never comes round again;
+    // so the menus start at the page PARAMETER leads to just before the cycle closes: the first page, drawn whole.
+    // s is left as it was.
+    static bool functions_first(HostSide& s, HostSide::State* menus_top) {
+        HostSide::State top;
+        s.save(top);
+        bool sf = false;
+        std::vector<std::array<std::string, 4>> seen{soft_labels(s.ddram())};
+        std::vector<HostSide::State> at(1);
+        at[0] = top;
+        for (int p = 1; p < 17; p++) {
+            if (!s.key(HostSide::CParameter)) break;
+            const auto l = soft_labels(s.ddram());
+            // (the first press may leave the very same labels: a one-page menu, or soft functions whose labels
+            // the first page's redraw does not touch, 651's and 678's: go on and see)
+            const auto it = p == 1 ? seen.end() : std::find(seen.begin(), seen.end(), l);
+            if (it != seen.end()) {
+                if (it != seen.begin()) {
+                    sf = true;
+                    if (menus_top) *menus_top = at.back();
+                }
+                break;
+            }
+            seen.push_back(l);
+            at.emplace_back();
+            s.save(at.back());
+        }
+        s.restore(top);
+        return sf;
+    }
+
+    // The running program's soft functions as a menu of their own after the walk's ("soft functions", parent
+    // -1, one page; the driver reaches it with FUNCTION): per program, so on a copy of its algorithm's menus. s
+    // holds the program's first screen. Each is a number the OS selects as it does a parameter (its own routines
+    // $0EAE/$0EB9, the program's soft-key hooks in battery RAM: function_hook). false if it has none.
+    bool add_functions(HostSide& s) {
+        if (!functions_first(s, nullptr)) return false;
+        HostSide::State top;
+        s.save(top);
+        const int m = int(menus.size());
+        menus.push_back({});
+        menus[size_t(m)].label = "soft functions";
+        Page pg;
+        pg.labels = soft_labels(s.ddram());
+        pg.snap = keep_snap(s);
+        function_menu = m;
+        function_hook = s.peek16(0x603C);
+        int n = 0;
+        for (int k = 0; k < 4; k++) {
+            Slot& sl = pg.slot[size_t(k)];
+            sl.label = pg.labels[size_t(k)];
+            sl.kind = sl.label.empty() ? Slot::Blank : Slot::Other;
+            if (sl.label.empty()) continue;
+            if (sl.label.size() > 2 && sl.label.front() == '-' && sl.label.back() == '-') continue;   // a trigger ("--ramp--")
+            s.restore(top);
+            s.poke16(0x6044, 0);
+            if (!s.key(k + 1) || s.peek16(0x6044) != 0x91F8) continue;
+            Param q;
+            q.kind = Param::Number;
+            q.label = sl.label;
+            q.menu = m, q.page = 0, q.slot = k;
+            q.max = int16_t(s.peek16(0x606C));
+            q.min = int16_t(s.peek16(0x606E));
+            q.value = int16_t(s.peek16(0x6074));
+            q.entry = s.peek(0x6068) & 7;
+            q.decimals = s.peek(0x6099);
+            q.routine[0] = s.peek16(0x6070), q.routine[1] = s.peek16(0x6072);
+            q.where = "soft functions";
+            if (q.max <= q.min) continue;
+            // its name: line 1's right half up to '=' (" feedback  =   85.00"), else its soft key
+            const std::string line = function_line(s);
+            const size_t eq = line.find('=');
+            q.name = eq != std::string::npos ? squeeze(line.substr(0, eq)) : sl.label;
+            if (q.name.empty()) q.name = sl.label;
+            q.text = function_text(s);
+            sl.kind = Slot::Param;
+            sl.target = int(params.size());
+            params.push_back(q);
+            n++;
+        }
+        menus[size_t(m)].pages.push_back(pg);
+        s.restore(top);
+        if (n == 0) {
+            menus.pop_back();
+            function_menu = -1;
+            return false;
+        }
+        return true;
+    }
+    // A soft function's line: line 1's right half (the program's name on the left)
+    static std::string function_line(HostSide& s) { return lcd_chars(s.ddram() + 20, 20, ' '); }
+    // its reading: what follows '=' there ("85.00")
+    static std::string function_text(HostSide& s) {
+        const std::string l = function_line(s);
+        const size_t eq = l.find('=');
+        return eq == std::string::npos ? std::string() : squeeze(l.substr(eq + 1));
     }
 
     // Selects parameter p on `s` (holding the live unit's values) the way its soft key does: its page's
@@ -170,8 +276,22 @@ struct Menus {
     // A reading without the name: the parameter's text less its fixed prefix
     std::string value_text(const Param& p, const std::string& line) const {
         std::string t = line;
-        if (!p.prefix.empty() && t.compare(0, p.prefix.size(), p.prefix) == 0) t = t.substr(p.prefix.size());
-        return squeeze(t);
+        if (!p.prefix.empty() && t.compare(0, p.prefix.size(), p.prefix) == 0) return squeeze(t.substr(p.prefix.size()));
+        // the line spaced otherwise than when the menus were walked (ULTRA-TAP's "delay  1:     .1 mS"): its name
+        // and ':' or '=' all the same
+        // (spaces aside: "apdelay1" of "ap delay 1: 9.8mS")
+        t = squeeze(t);
+        size_t i = 0, k = 0;
+        for (; i < t.size() && k < p.name.size(); i++) {
+            if (t[i] == ' ') continue;
+            while (k < p.name.size() && p.name[k] == ' ') k++;
+            if (k == p.name.size() || t[i] != p.name[k]) break;
+            k++;
+        }
+        while (k < p.name.size() && p.name[k] == ' ') k++;
+        while (i < t.size() && t[i] == ' ') i++;
+        if (k == p.name.size() && k > 0 && i < t.size() && (t[i] == ':' || t[i] == '=')) t = squeeze(t.substr(i + 1));
+        return t;
     }
 
 private:
