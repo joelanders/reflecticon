@@ -27,10 +27,11 @@
 //                    output, its LED blinking (the manual's items 2-4 and its "Input Level" page; the legend under the
 //                    key). The six LEDs a channel light at their printed headroom (0, 3, 6, 12, 20, 30 dB) below the
 //                    converters' full scale: the peak since the panel last looked, falling 20 dB/s (kit::PeakMeter).
-//                    The analog input is the plugin's input, which meets the converter at full scale (no Input Level
-//                    knob); where the real meter taps the analog path, and how fast it falls, the manual does not say
-// Drawn but not driven (LEDs id -1, the rest artwork): the Input Level knob (item 1: the plugin's input meets the
-// converter at its full scale), the 32k LED (no OS source found; it can light only with a 32 kHz digital
+//                    The analog input is the plugin's input past the Input Level knob, what the converters get;
+//                    where the real meter taps the analog path, and how fast it falls, the manual does not say
+//   Input Level      the knob (item 1), host parameter "input": a gain before the converters, unity straight up
+//                    (dppro_machine.cpp)
+// Drawn but not driven (LEDs id -1, the rest artwork): the 32k LED (no OS source found; it can light only with a 32 kHz digital
 // input, which the plugin has not), the MIDI In and Digital In LEDs (the plugin sends the unit no MIDI and no digital
 // input), the Tap key's LED (no OS command for it found) and the power switch (item 27).
 #pragma once
@@ -80,8 +81,9 @@ inline kit::PanelLayout dppro_layout() {
     L.notes = "Drawn from photographs of a unit. The display, the four digits and the key LEDs are what the OS sends "
               "the panel, and the 48k LED is the OS's sample-rate LED. The Headroom meter is the plugin's own (a circuit "
               "of the panel on the unit): with Meter Function out (computer key h) it shows the input, its LED steady; "
-              "pushed in, the output, its LED blinking; 0 dB is the converters' full scale. Drawn but not driven: the "
-              "Input Level knob, the 32k, MIDI In, Digital In and Tap LEDs, and the power switch. The maker's name and "
+              "pushed in, the output, its LED blinking; 0 dB is the converters' full scale. The Input Level knob is the "
+              "I/O page's Input Level, unity straight up. Drawn but not driven: the 32k, MIDI In, Digital In and Tap "
+              "LEDs, and the power switch. The maker's name and "
               "logo are left off.";
     auto add = [&](E e) { L.elements.push_back(std::move(e)); };
     auto text = [&](float x, float y, const char* s, uint32_t colour, float size, int just = E::Centre) {
@@ -149,20 +151,14 @@ inline kit::PanelLayout dppro_layout() {
     text(2.0f, 16.9f, "DP", 0xffb9b0e8, 4.0f, E::Left);
     text(12.6f, 22.6f, "PRO", 0xffc9ced3, 8.6f, E::Left);
 
-    // the Input Level knob (item 1): a black knurled knob, its pointer at 8 o'clock; artwork, not driven
+    // the Input Level knob (item 1): a black knurled knob, the I/O page's Input Level (unity straight up, where the
+    // manual advises setting it; the photograph's unit had it at 8 o'clock)
     {
         const float cx = 46.0f, cy = 25.0f;
-        path(cx - 7, cy - 7, cx + 7, cy + 7, circle(cx, cy, 7.0f), 0xff070707);
-        path(cx - 7, cy - 7, cx + 7, cy + 7, circle(cx, cy, 6.5f), 0xff1c1c1e);
-        std::string knurl;
-        for (int i = 0; i < 40; i++) {
-            const float a = float(i) * 6.2831853f / 40.0f, s = std::sin(a), c = std::cos(a);
-            knurl += bar(cx + s * 5.5f, cy - c * 5.5f, cx + s * 6.5f, cy - c * 6.5f, 0.42f);
-        }
-        path(cx - 7, cy - 7, cx + 7, cy + 7, knurl, 0xff0b0b0c);
-        path(cx - 7, cy - 7, cx + 7, cy + 7, circle(cx, cy, 5.0f), 0xff252528);
-        const float px = -0.866f, py = 0.5f;   // 8 o'clock
-        path(cx - 7, cy - 7, cx + 7, cy + 7, bar(cx + px * 1.6f, cy + py * 1.6f, cx + px * 6.2f, cy + py * 6.2f, 0.75f), 0xffe6e6e6);
+        E e;
+        e.kind = E::Pot, e.x = cx - 7.0f, e.y = cy - 7.0f, e.w = e.h = 14.0f, e.param = "input", e.style = E::Dial300;
+        e.colour = 0xff252528;   // the cap, as dark as the knurled body round it
+        add(e);
         text(cx, 37.5f, "Input Level", kGrey, 2.3f);
         text(cx, 40.6f, "(Stereo)", kGrey, 2.3f);
     }

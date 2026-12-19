@@ -34,13 +34,18 @@ enum C { Algo, Var, Knob, Mix0, Par0 = Mix0 + kMix, Tweak0 = Par0 + kEntries, Mo
 // per modulation slot, from Mod0 + 8 * slot
 enum F { Src, SrcMin, SrcMax, Map, Dest, Method, DMin, DMax };
 static_assert(kChipParams == 100, "a chip's parameters");
-// after both chips': the strip (Info::units)
-enum S { Routing = Chip0 + 2 * kChipParams, BypassA, SoloA, BypassB, SoloB, NumParams };
+// after both chips': the strip (Info::units); then the I/O page: the Input Level knob, the plugin's output level and
+// its make-up switch (the levels go to the audio, never to the OS)
+enum S { Routing = Chip0 + 2 * kChipParams, BypassA, SoloA, BypassB, SoloB, InputLevel, OutputLevel, MakeUp, NumParams };
 constexpr int cp(int c, int k) { return Chip0 + c * kChipParams + k; }
 constexpr int mp(int c, int s, int f) { return cp(c, Mod0 + 8 * s + f); }
 constexpr int lfo_param(int l, int k) { return Lfo1Rate + 3 * l + k; }
 constexpr int bypass_param(int c) { return BypassA + 2 * c; }
 constexpr int solo_param(int c) { return SoloA + 2 * c; }
+// Input Level and Output Level, in dB: unity at 0, which is the middle of the knob's travel (straight up, as the manual
+// advises setting it). The unit's knob range is not documented; this one is ours.
+constexpr float kLevelMin = -20.0f, kLevelMax = 20.0f;
+float db_gain(float db) { return std::pow(10.0f, db / 20.0f); }
 
 // The effect menu: the 134 ROM effects, 2000-2127 then 3000-3005 (the user banks 0 and 1 are on the panel)
 int effect_number(int k) { return k < 128 ? 2000 + k : 3000 + (k - 128); }
@@ -133,7 +138,10 @@ public:
         return true;
     }
 
-    void prepare(int host_rate, int max_block) override { engine_.prepare(host_rate, max_block); }
+    void prepare(int host_rate, int max_block) override {
+        engine_.prepare(host_rate, max_block);
+        out_glide_ = float(1.0 - std::exp(-1.0 / (0.01 * double(std::max(host_rate, 1)))));   // 10 ms, as Input Level's
+    }
     long latency() const override { return engine_.latency(); }
     bool live_readouts() const override { return true; }
     // ThE BooMer (2040) holds a sub-bass limit cycle for good (research notes 2026-12-04-1541: Expert Reverb 2's loop
@@ -155,6 +163,14 @@ public:
     }
 
     void set_params(const std::vector<float>& v) override {
+        if (v.size() >= size_t(NumParams)) {
+            const float in = std::clamp(v[InputLevel], kLevelMin, kLevelMax), out = std::clamp(v[OutputLevel], kLevelMin, kLevelMax);
+            const bool make_up = v[MakeUp] >= 0.5f;
+            in_db_.store(in, std::memory_order_relaxed);
+            out_db_.store(out, std::memory_order_relaxed);
+            engine_.set_input_gain(db_gain(in));
+            out_gain_.store(db_gain(out - (make_up ? in : 0.0f)), std::memory_order_relaxed);
+        }
         offer_.host_set(v);
         refresh();
         take_edits(v);
@@ -176,6 +192,14 @@ public:
         kit::Readouts o;
         o.param.assign(NumParams, "");
         o.label.assign(NumParams, "");
+        auto db = [](float x) {
+            char b[24];
+            std::snprintf(b, sizeof b, "%+.1f dB", double(x));
+            return std::string(b);
+        };
+        o.param[InputLevel] = db(in_db_.load(std::memory_order_relaxed));
+        o.param[OutputLevel] = db(out_db_.load(std::memory_order_relaxed));
+        o.param[MakeUp] = " ";
         const Shown p = engine_.panel();
         if (!p.valid) return o;
         refresh();
@@ -285,10 +309,12 @@ public:
         s.leds.assign(kLeds, 0);
         for (int i = 0; i < kOsLeds; i++) s.leds[size_t(i)] = (lit >> i & 1) ? 255 : 0;
         // the Headroom meter: every meter is read on every look, so the one Meter Function switches to shows its own
-        // recent level rather than a peak saved up while it was not shown
+        // recent level rather than a peak saved up while it was not shown. The input side is the plugin's input past
+        // the Input Level knob (what the converters get); the output side is what they send, before Output Level.
         const bool output = meter_output_.load(std::memory_order_relaxed);
+        const float knob_db = in_db_.load(std::memory_order_relaxed);
         for (int c = 0; c < 2; c++) {
-            const float in_db = meter_in_[c].level_db(), out_db = meter_out_[c].level_db(), db = output ? out_db : in_db;
+            const float in_db = meter_in_[c].level_db() + knob_db, out_db = meter_out_[c].level_db(), db = output ? out_db : in_db;
             for (int k = 0; k < 6; k++) s.leds[size_t((c ? LedHeadroomR : LedHeadroomL) + k)] = db >= kHeadroomDb[k] ? 255 : 0;
         }
         s.leds[LedMeterFunction] = !output || blink_on ? 255 : 0;   // steady: the analog input; blinking: the digital output
@@ -320,6 +346,15 @@ public:
         owner_.store(0, std::memory_order_release);
         meter_out_[0].note(out_l, n);
         meter_out_[1].note(out_r, n);
+        // Output Level (with make-up), the plugin's, after the converters and the meter
+        const float g = out_gain_.load(std::memory_order_relaxed);
+        if (std::isnan(out_now_)) out_now_ = g;   // the first block: no glide from unity
+        if (out_now_ == g && g == 1.0f) return;
+        for (int i = 0; i < n; i++) {
+            out_now_ += (g - out_now_) * out_glide_;
+            if (std::fabs(out_now_ - g) < 1e-6f) out_now_ = g;
+            out_l[i] *= out_now_, out_r[i] *= out_now_;
+        }
     }
 
 private:
@@ -814,6 +849,9 @@ private:
     // the panel's Headroom meter (dppro_panel.hpp): the input the converters get and the output they send, per channel
     kit::PeakMeter meter_in_[2], meter_out_[2];
     std::atomic<bool> meter_output_{false};   // Meter Function pushed in: the output (out, as after power-up: the input)
+    // the I/O page (set_params): Input Level and Output Level in dB, the make-up switch, and the output's gain from them
+    std::atomic<float> in_db_{0.0f}, out_db_{0.0f}, out_gain_{1.0f};
+    float out_now_ = std::numeric_limits<float>::quiet_NaN(), out_glide_ = 1.0f / 480.0f;   // audio thread: Output Level's glide
     bool with_state_ = false;
     std::unique_ptr<Pages> pages_;
     std::vector<std::string> effect_names_;
@@ -902,6 +940,9 @@ kit::Info make_info() {
         i.params.push_back({"bypass" + X, esp + " Bypass", K::Bool, 0, 1, 0, {}, ""});
         i.params.push_back({"solo" + X, esp + " Solo", K::Bool, 0, 1, 0, {}, ""});
     }
+    i.params.push_back({"input", "Input Level", K::Float, kLevelMin, kLevelMax, 0, {}, "dB"});
+    i.params.push_back({"output", "Output Level", K::Float, kLevelMin, kLevelMax, 0, {}, "dB"});
+    i.params.push_back({"makeUp", "Make-up gain", K::Bool, 0, 1, 0, {}, ""});
     // the boxes (each page must fit 900 pt): "Effect" over the pages, the strip (Info::units: the effect and the
     // routing; each chip's card with its algorithm, Bypass and Solo; both Tweak knobs and the kit's Mix; with no ROMs a
     // box of the Mix alone, beside the ROM button); "Tweak & LFOs" (the LFOs, both chips' Set Tweak slots); per chip one
@@ -913,6 +954,7 @@ kit::Info make_info() {
     kit::group(i.params, "E: LFOs",
                {{"lfo1Rate", "LFO 1 Rate"}, {"lfo1Shape", "LFO 1 Shape"}, {"lfo1Phase", "LFO 1 Phase"}, {"lfo2Rate", "LFO 2 Rate"},
                 {"lfo2Shape", "LFO 2 Shape"}, {"lfo2Phase", "LFO 2 Phase"}});
+    kit::group(i.params, "I: In / Out", {{"input", "Input Level"}, {"output", "Output Level"}, {"makeUp", "Make-up gain"}});
     i.groups = {"Effect", "E: LFOs", "E: ESP-A Set Tweak", "E: ESP-B Set Tweak"};
     i.mix_group = "Effect";
     i.pages.push_back({"Tweak & LFOs", "E: "});
@@ -949,6 +991,10 @@ kit::Info make_info() {
         i.pages.push_back({esp + " " + std::to_string(kFirstPage + 1) + "-49", X + "2: "});
         i.pages.push_back({esp + " Mod", X + "M: "});
     }
+    // last, a page "I/O": the levels around the converters, as the DP/4's and DP/2's
+    i.groups.push_back("I: In / Out");
+    i.wide_groups.push_back("I: In / Out");   // as wide as the other pages, for the strip over it
+    i.pages.push_back({"I/O", "I: "});
     // the strip: the routing as the manual draws them (chapter 4), each chip's card showing its own pages
     {
         using U = kit::Info::Units;
@@ -973,7 +1019,7 @@ kit::Info make_info() {
         if (p.kind == K::Int && p.id != "knob1" && p.id != "knob2" && p.id.find("SrcM") == std::string::npos) p.listed = true;
     // what the loaded effect holds: no value is a fitting default
     for (auto& p : i.params)
-        if (p.id != "effect" && p.kind != K::Bool) p.no_default = true;
+        if (p.id != "effect" && p.id != "input" && p.id != "output" && p.kind != K::Bool) p.no_default = true;
     i.hide_unused = true;
     kit::describe(i.params, {
         {"effect",
@@ -1001,6 +1047,22 @@ kit::Info make_info() {
                   "signal through it dry (its Bypass), in the other routings by muting its output. With both soloed "
                   "nothing is silenced."},
         {"soloB", "Hear ESP-B alone, as ESP-A's Solo."},
+        {"input",
+         "The front panel's Input Level knob (one knob for both channels), before the converters, which clip at their "
+         "full scale: unity at 0 dB, the knob straight up, where the manual advises leaving it; then a host level of "
+         "0 dBFS meets the converters at full scale. The unit's range is not documented, so this one (-20 to +20 dB) "
+         "is the plugin's. The Headroom meter's Analog Input reading is past it: turn it down until the red 0 LEDs stay "
+         "dark on the loudest passages. The effects inside can clip too, mostly those that add level (parallel "
+         "routings sum both chips): turning the input down helps there as well."},
+        {"output",
+         "The plugin's own output level, after the converters (the unit has no output knob; each chip's mixer has an "
+         "Output Level of its own): unity at 0 dB, -20 to +20 dB. The Headroom meter's Digital Output reading is "
+         "before it. Below 100 % wet, the Mix's dry part passes neither level."},
+        {"makeUp",
+         "On: the output is raised by as much as Input Level lowers the input (and lowered as much as it raises it), "
+         "on top of Output Level, so turning the input down to keep the unit from clipping leaves the overall level "
+         "where it was, for most effects (not for compressors, gates and distortion, whose level depends on what they "
+         "get). Off (the default): Input Level is the knob alone, as on the unit."},
     });
     for (int c = 0; c < 2; c++) {
         const std::string X(1, char('A' + c)), esp = "ESP-" + X;
