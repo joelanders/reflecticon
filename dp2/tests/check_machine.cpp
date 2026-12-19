@@ -58,6 +58,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <memory>
 #include <random>
 #include <set>
@@ -867,6 +868,29 @@ int main(int argc, char** argv) {
                     named = named && pr[size_t(n)].name == name && pr[size_t(n)].values == std::vector<float>{float(n)};
                 check(named, "named as the display names them: [" + pr[0].name + "] [" + pr[2].name + "] ... [" + pr[99].name + "] [" +
                                  pr[105].name + "] [" + pr[150].name + "] ... [" + pr[199].name + "]");
+                // each under its type (ensoniq/effect_types.hpp, type_of); the lists' menus too: the 2U and 1U presets
+                // by type, the configurations by bank, -1's entry under none
+                size_t untyped = 0;
+                std::map<std::string, int> per;
+                for (const auto& x : pr) untyped += x.column.empty(), per[x.column]++;
+                std::string counts;
+                for (const auto& [k, c] : per) counts += (counts.empty() ? "" : ", ") + k + " " + std::to_string(c);
+                m->set_params(vals(2));
+                const auto r = m->readouts();
+                auto col = [&](int prm, size_t k) {
+                    const auto* c = r.choices && r.choices->size() > size_t(prm) ? &(*r.choices)[size_t(prm)] : nullptr;
+                    return c && k < c->columns.size() && c->columns.size() == c->names.size() ? c->names[k] + " " + c->columns[k] : std::string("(none)");
+                };
+                check(untyped == 0 && pr[2].column == "Hall" && pr[69].column == "Plate" && pr[105].column == "Delay" &&
+                          pr[150].column == "Amp/Speaker" && pr[199].column == "Utility" && col(param("program"), 0) == "the configuration's " &&
+                          col(param("program"), 3) == "02 Versatile Hall Hall" && col(param("presetA"), 1) == "00 Vocal Plate 1 Plate" &&
+                          col(param("presetA"), 64) == "63 Chorus-Reverb 1 Reverb" && col(param("presetA"), 185) == "184 EQ-Gate Dynamics" &&
+                          col(param("config"), 1) == "00 Mono Vocal Setup User 00-49",
+                      "under types, every one (" + std::to_string(untyped) + " not): [" + pr[2].name + "] " + pr[2].column + ", [" + pr[69].name +
+                          "] " + pr[69].column + ", [" + pr[105].name + "] " + pr[105].column + ", [" + pr[150].name + "] " + pr[150].column + ", [" +
+                          pr[199].name + "] " + pr[199].column + " (" + counts + "); the lists: [" + col(param("program"), 0) + "] [" + col(param("program"), 3) +
+                          "], 1U [" + col(param("presetA"), 1) + "] [" + col(param("presetA"), 64) + "] [" + col(param("presetA"), 185) + "], configurations [" +
+                          col(param("config"), 1) + "]");
                 bool same = true;
                 std::string seen;
                 // the RAM halves and the ROM halves of both banks, against what a load shows (199's own screen is
@@ -976,8 +1000,8 @@ int main(int argc, char** argv) {
                         preset_odd += !ok;
                     }
                 }
-                for (size_t i = 1; i < np; i++) {
-                    if (int(i) == pA || int(i) == pB || int(i) == cf) continue;
+                for (size_t i = 1; i < np; i++) {   // (the routing entries' names are the strip's: checked there)
+                    if (int(i) == pA || int(i) == pB || int(i) == cf || (int(i) >= param("routeIn") && int(i) <= param("routeOut"))) continue;
                     int u = 0, k = 0;
                     const bool slot = slot_of(int(i), &u, &k);
                     const dp2::CatalogEntry* c = slot ? ref.entry(n, u, k) : nullptr;
@@ -1067,6 +1091,110 @@ int main(int argc, char** argv) {
                                        (config_odd ? " (" + std::to_string(config_odd) + " not)" : std::string()));
             check(preset_odd == 0, "the 1-Unit Preset A and B lists: \"the configuration's\" (-1), then the 200 1U presets' names as the "
                                    "unit holds them" + (preset_odd ? " (" + std::to_string(preset_odd) + " not)" : std::string()));
+        }
+
+        // the strip (Info::units): the routing drawn from the units' +$24 bytes; the configuration's routing entries
+        // by the OS's names, set through it (program 50's serial to parallel, the program staying) and a new selection
+        // bringing its own; a 2-source configuration's (52) Output Select, and its units' bypass mode (its entries 2
+        // and 3 there, not 4 and 5); Solo heard as the OS's own bypass and kill leave the other unit
+        {
+            const int rIn = param("routeIn"), rAB = param("routeAB"), rOut = param("routeOut"), sA = param("soloA"), sB = param("soloB");
+            Params p(t.info);
+            auto h = live(p);
+            const auto r50 = set(*h, p, {{0, 50.0f}});
+            run_audio(*h, 1.0);
+            adopt(*h, p);
+            h->sync();
+            const auto r50b = h->readouts();
+            const auto& ch = *r50b.choices;
+            const auto names = [&](int i) {
+                std::string s;
+                for (auto& n : ch[size_t(i)].names) s += "[" + n + "]";
+                return s;
+            };
+            set(*h, p, {{rAB, 1.0f}});
+            run_audio(*h, 3.0);
+            const auto rpar = h->readouts();
+            const std::string alpha = h->panel().alpha;
+            set(*h, p, {{0, 2.0f}});
+            run_audio(*h, 2.0);
+            adopt(*h, p);
+            h->sync();
+            set(*h, p, {{0, 50.0f}});
+            run_audio(*h, 2.0);
+            const bool offered = adopt(*h, p) && p.v[size_t(rAB)].load() == 0.0f;
+            h->sync();
+            const auto rback = h->readouts();
+            check(r50b.routing == "1:A>B:Out" && r50b.param[size_t(rIn)] == "(1) Mono" && r50b.param[size_t(rAB)] == "[A~B] serial" &&
+                      r50b.param[size_t(rOut)].empty() && names(rAB) == "[[A~B] serial][[A+B] parallel][[A~B] feedback1][[A~B] feedback2]" &&
+                      names(rIn) == "[(1,2) Stereo][(1) Mono]" && rpar.routing == "1:(A+B):Out" && rpar.param[size_t(rAB)] == "[A+B] parallel" &&
+                      rpar.param[0] == "50 Phased Hall" && rpar.status.empty() && alpha.compare(0, 11, "Phased Hall") == 0 && offered &&
+                      rback.routing == "1:A>B:Out" && rback.param[size_t(rAB)] == "[A~B] serial" && r50.unit_notes.size() == 2,
+                  "program 50: routing [" + r50b.routing + "], input [" + r50b.param[size_t(rIn)] + "] of " + names(rIn) + ", units [" +
+                      r50b.param[size_t(rAB)] + "] of " + names(rAB) + "; set to parallel: [" + rpar.routing + "] [" + rpar.param[size_t(rAB)] +
+                      "], still [" + rpar.param[0] + "] (" + alpha.substr(0, 16) + ") " + rpar.status + "; 2 then 50 again: offered " +
+                      std::to_string(p.v[size_t(rAB)].load()) + ", [" + rback.routing + "] [" + rback.param[size_t(rAB)] + "]");
+            // 52: Output Select and the bypass mode, the readouts taken through the load as an editor's timer takes
+            // them: the OS's RAM says two sources before the battery RAM copy the names are read from does, and
+            // names read from that copy were Input Select's (route_names)
+            const auto r52 = set(*h, p, {{param("config"), 52.0f}});
+            for (int i = 0; i < 200; i++) {
+                run_audio(*h, 0.01);
+                h->refresh_readouts();
+                (void)h->readouts();
+            }
+            adopt(*h, p);
+            h->sync();
+            const auto r52b = h->readouts();
+            set(*h, p, {{rOut, 0.0f}, {mdB, 0.0f}});
+            run_audio(*h, 3.0);
+            const auto r52c = h->readouts();
+            check(r52b.routing == "1:A:1/2|2:B:1/2" && r52b.param[size_t(rOut)] == "1,2 Mixed Stereo" && r52b.param[size_t(rIn)].empty() &&
+                      r52b.param[size_t(rAB)].empty() && r52b.param[size_t(byB)] == "silent" && r52c.routing == "1:A:1|2:B:2" &&
+                      r52c.param[size_t(rOut)] == "A>1 B>2 DualMono" && r52c.param[size_t(byB)] == "dry" && r52c.status.empty(),
+                  "configuration 52: [" + r52b.routing + "] [" + r52b.param[size_t(rOut)] + "], B bypassed [" + r52b.param[size_t(byB)] +
+                      "]; Output Select to dual mono and B's mode to bypass: [" + r52c.routing + "] [" + r52c.param[size_t(rOut)] + "], B [" +
+                      r52c.param[size_t(byB)] + "] " + r52c.status);
+            (void)r52;
+            // Solo: a second of noise on both inputs after two of silence, the level out (dB) and how far it is from the
+            // OS's own bypass doing the same (the units' noise apart, it cannot match sample for sample)
+            auto level = [&](int program, std::vector<std::pair<int, float>> to) {
+                Params q(t.info);
+                auto g = live(q);
+                set(*g, q, {{0, float(program)}});
+                run_audio(*g, 1.0);
+                adopt(*g, q);
+                g->sync();
+                set(*g, q, to);
+                run_audio(*g, 2.0);
+                std::mt19937 rng(7);
+                std::normal_distribution<float> nd(0.0f, 0.1f);
+                std::vector<float> x(256), y(256), ol(256), orr(256);
+                double e = 0;
+                for (int b = 0; b < 48000 / 256; b++) {
+                    for (size_t i = 0; i < x.size(); i++) x[i] = nd(rng), y[i] = nd(rng);
+                    const float* in[2] = {x.data(), y.data()};
+                    g->process(in, ol.data(), orr.data(), 256);
+                    for (size_t i = 0; i < ol.size(); i++) e += double(ol[i]) * ol[i] + double(orr[i]) * orr[i];
+                }
+                g->refresh_readouts();
+                return std::make_pair(10.0 * std::log10(e / (2.0 * 48000) + 1e-30), g->readouts().status);
+            };
+            // program 2 (parallel: B silent beside a soloed A), 50 (serial: A passes dry into a soloed B)
+            const auto both2 = level(2, {}), soloA = level(2, {{sA, 1.0f}}), killB = level(2, {{byB, 1.0f}, {mdB, 1.0f}});
+            const auto soloB2 = level(2, {{sB, 1.0f}}), killA = level(2, {{byA, 1.0f}, {mdA, 1.0f}});
+            const auto soloB = level(50, {{sB, 1.0f}}), dryA = level(50, {{byA, 1.0f}}), both50 = level(50, {});
+            const auto soloAB = level(2, {{sA, 1.0f}, {sB, 1.0f}}), off = level(2, {{sA, 1.0f}, {sA, 0.0f}});
+            char b[400];
+            std::snprintf(b, sizeof b,
+                          "Solo (dB out): program 2 both %.2f, solo A %.2f / B killed %.2f, solo B %.2f / A killed %.2f, both soloed %.2f; "
+                          "program 50 both %.2f, solo B %.2f / A bypassed dry %.2f",
+                          both2.first, soloA.first, killB.first, soloB2.first, killA.first, soloAB.first, both50.first, soloB.first, dryA.first);
+            auto near = [](double x, double y) { return std::abs(x - y) < 0.5; };
+            check(near(soloA.first, killB.first) && near(soloB2.first, killA.first) && near(soloB.first, dryA.first) && near(soloAB.first, both2.first) &&
+                      std::abs(soloA.first - soloB2.first) > 1.0 && std::abs(soloB.first - both50.first) > 0.5 && soloA.second.empty(),
+                  b);
+            (void)off;
         }
 
         // a list's name picked: the slot set to the value the name stands for, through the OS, and shown as
@@ -1360,13 +1488,13 @@ int main(int argc, char** argv) {
             const kit::Param& PP = t.info.params[0];
             const kit::Param& PC = t.info.params[size_t(cf)];
             check(PA.listed && PB.listed && PA.kind == kit::Param::Int && PB.kind == kit::Param::Int && PA.min == -1 && PA.max == 199 && PB.min == -1 && PB.max == 199 &&
-                      PA.def == -1 && PA.group == "A: Unit A" && PB.group == "B: Unit B" && PA.name == "1-Unit Preset A" && PB.name == "1-Unit Preset B" &&
+                      PA.def == -1 && PA.group == "Presets" && PB.group == "Presets" && PA.name == "1-Unit Preset A" && PB.name == "1-Unit Preset B" &&
                       PP.listed && PP.kind == kit::Param::Int && PP.min == -1 && PP.max == 199 && PP.def == 2 && PP.name == "2-Unit Preset" &&
                       PC.listed && PC.kind == kit::Param::Int && PC.min == -1 && PC.max == 199 && PC.def == -1 && PC.name == "Configuration" &&
                       PP.group == "Presets" && PC.group == "Presets",
                   "the selection, named as the User's Guide names it: [" + PP.name + "] (" + PP.id + ", -1..199, default 2) and [" + PC.name +
                       "] (" + PC.id + ", -1..199, default -1) in [" + PP.group + "]; [" + PA.name + "] [" + PB.name + "] (" + PA.id + ", " + PB.id +
-                      ", -1..199, default -1) in the units' boxes [" + PA.group + "] [" + PB.group + "]; all lists (Param::listed)");
+                      ", -1..199, default -1) on the units' cards in the strip [" + PA.group + "] [" + PB.group + "]; all lists (Param::listed)");
             Params p(t.info);
             auto h = live(p);
             run_audio(*h, 0.3);
@@ -1573,14 +1701,16 @@ int main(int argc, char** argv) {
             const auto r2b = h.readouts();
             const std::string m23 = r0.param[size_t(a23)];
             const bool ids = a24 == 54 && S(1, 23) == 55 && param("presetA") == 56 && param("presetB") == 57 && param("config") == 58 &&
-                             param("analog") == 59 && t.info.params.size() == 60;
+                             param("analog") == 59 && param("routeIn") == 60 && param("routeAB") == 61 && param("routeOut") == 62 &&
+                             param("soloA") == 63 && param("soloB") == 64 && t.info.params.size() == 65;
             check(ids && shown.compare(16, 5, "A:DST") == 0 && r0.label[size_t(a24)] == "Gate Release Time" &&
                       r0.label[size_t(a23)] == "GainChange" && m23.size() > 2 && m23.compare(m23.size() - 2, 2, "dB") == 0 &&
                       r0.choices && (*r0.choices)[size_t(a23)].meter && r1b.param[size_t(a24)] == "10.0s" &&
                       r2b.param[size_t(a24)] == "500ms" && r1b.status.empty() && r2b.status.empty(),
                   "entry 24 (FuzzBox in user program 1's unit A, " + shown.substr(16, 16) + "): a24 [" + r0.label[size_t(a24)] + " " +
                       r0.param[size_t(a24)] + "], set to the top [" + r1b.param[size_t(a24)] + "], the middle [" + r2b.param[size_t(a24)] +
-                      "]; a23 [" + r0.label[size_t(a23)] + " " + r0.param[size_t(a23)] + "] (a meter); ids: a24 54, b24 55, presetA 56, presetB 57, config 58, analog 59 of " +
+                      "]; a23 [" + r0.label[size_t(a23)] + " " + r0.param[size_t(a23)] + "] (a meter); ids: a24 54, b24 55, presetA 56, presetB 57, config 58, analog 59, "
+                      "routeIn 60, routeAB 61, routeOut 62, soloA 63, soloB 64 of " +
                       std::to_string(t.info.params.size()) + (ids ? "" : " (not as they were)") +
                       (r.status.empty() ? "" : " (" + r.status + ")"));
             (void)r1, (void)r2;

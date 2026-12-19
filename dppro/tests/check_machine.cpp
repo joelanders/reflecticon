@@ -12,9 +12,16 @@
 //   5. the hardware panel: Select, the Value knob and Enter recall an effect the host adopts, the LEDs and digits; the
 //      Headroom meter on the input and, with Meter Function pushed in, on the output;
 //   6. a session: the RAM and the edits across a reboot (the OS's Wake Up set to Restart, its default), back on the
-//      main screen.
+//      main screen;
+//   7. the Algorithms menu: its shape, one chosen from an effect (one with the same algorithm on ESP-A, one holding
+//      already all the preset names but the effect), chosen again after an edit, an Effects preset after it, a new
+//      instance's first values; each algorithm's first variation loaded on ESP-A and heard apart from the bare
+//      template (`algorithms`: every variation, section 7 alone);
+//   8. the strip (Info::units): Solo in the side-by-side routings (the other chip's output muted, both soloed nothing),
+//      the Routing set from the host (read back, the effect marked edited, Solo kept through it), Solo in Serial the
+//      same samples as the other chip's Bypass, Bypass through a recall, the panel's Bypass key adopted.
 //
-// check_machine ROM_DIR 456 runs only sections 4, 5 and 6; check_machine ROM_DIR tails measures every effect's tail.
+// check_machine ROM_DIR 456 runs only sections 4, 5 and 6; check_machine ROM_DIR tails measures every preset's tail.
 #define KIT_COUNT_ALLOCATIONS
 #include "../plugin/dppro_machine.hpp"
 #include "../plugin/dppro_panel.hpp"
@@ -26,6 +33,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <thread>
 
@@ -96,10 +104,11 @@ int main(int argc, char** argv) {
     auto roms = kit_test::load_roms(t, argv[1]);
     std::printf("ROMs: %s\n", roms.describe(t.info.roms).c_str());
     if (!roms.complete()) return 2;
-    // `tails`: only the kit's tail check, over all 134 ROM effects (section 3 runs every 8th); KIT_TAIL_VERBOSE=1
-    // prints each effect's ring (shared/README.md, Tails)
-    // `tails FROM [TO]`: only the effects from list index FROM (to TO, inclusive; the defaults and effect 0 too), to
-    // split the sweep; KIT_TAIL_MEASURE=60 runs each 60 s instead of its tail
+    // `tails`: only the kit's tail check, over all 388 presets (section 3 runs every 23rd); KIT_TAIL_VERBOSE=1
+    // prints each one's ring (shared/README.md, Tails)
+    // `tails FROM [TO]`: only the presets from list index FROM (to TO, inclusive; the defaults and preset 0 too), to
+    // split the sweep (the Algorithms menu's 254 first, then the Effects menu's 134); KIT_TAIL_MEASURE=60 runs each
+    // 60 s instead of its tail
     if (argc > 2 && std::string(argv[2]) == "tails") {
         const int from = argc > 3 ? std::atoi(argv[3]) : 0, to = argc > 4 ? std::atoi(argv[4]) : 1 << 20;
         if (from <= 0) return kit_test::run_tail_check(t, roms, {}, 3.0, 1) ? 1 : 0;
@@ -110,8 +119,10 @@ int main(int argc, char** argv) {
         for (size_t k = size_t(from); k < ps.size() && int(k) <= to; k++) extra.push_back({ps[k].name, ps[k].values});
         return kit_test::run_tail_check(t, roms, extra, 3.0, 1 << 20) ? 1 : 0;
     }
+    // `algorithms`: only section 7, over every variation in the Algorithms menu (its own run checks each algorithm's first)
+    const bool sweep = argc > 2 && std::string(argv[2]) == "algorithms";
     // a second argument of section digits ("456") runs only those
-    const char* only = argc > 2 ? argv[2] : nullptr;
+    const char* only = sweep ? "-" : argc > 2 ? argv[2] : nullptr;
     auto want = [&](int n) { return !only || std::strchr(only, '0' + n); };
     int fails = 0;
     auto check = [&](bool ok, const std::string& what) {
@@ -132,13 +143,72 @@ int main(int argc, char** argv) {
         m->set_params(v);
         auto r = m->readouts();
         check(r.param[size_t(kEffect)] == "2000 DepTh oF SpaCe", "after a cold start: [" + r.param[size_t(kEffect)] + "] display [" + r.panel + "]");
-        check(m->presets().size() == 134, "the menu: " + std::to_string(m->presets().size()) + " ROM effects");
+        const auto all = m->presets();
+        std::vector<kit::Preset> ps;   // the Effects menu
+        for (const auto& p : all)
+            if (p.menu == "Effects") ps.push_back(p);
+        check(ps.size() == 134 && all.size() == 254 + 134 && all.front().menu == "Algorithms",
+              "the menus: Algorithms first, then Effects, its " + std::to_string(ps.size()) + " ROM effects (" + std::to_string(all.size()) + " in all)");
+        // the Effects menu by Effect Finder's FX types: each effect once, under its type, the types in blocks, in the
+        // order the bank first has one; the Effect row's list under the same headings
+        {
+            std::vector<int> seen(134, 0);
+            std::vector<std::string> order;
+            std::map<int, std::string> col;
+            bool values_ok = true;
+            for (const auto& p : ps) {
+                const int k = p.values.size() == 1 ? int(p.values[0]) : -1;
+                if (k < 0 || k >= 134) {
+                    values_ok = false;
+                    continue;
+                }
+                seen[size_t(k)]++, col[k] = p.column;
+                if (order.empty() || order.back() != p.column) order.push_back(p.column);
+            }
+            std::string heads;
+            for (const auto& h : order) heads += (heads.empty() ? "" : ", ") + h + " " +
+                                                 std::to_string(std::count_if(ps.begin(), ps.end(), [&](const kit::Preset& p) { return p.column == h; }));
+            check(values_ok && std::count(seen.begin(), seen.end(), 1) == 134, "each effect once in the menu");
+            check(heads == "Hall 22, Plate 16, Non-Lin 4, Room 10, Delay 12, PitchMod 26, Dynamics 21, Spatial 1, Amp/Spkr 11, "
+                           "EQ/Filtr 1, Utility 4, Templates 6",
+                  "its columns, as the bank's FX types: " + heads);
+            check(col[0] == "Hall" && col[73] == "PitchMod" && col[74] == "PitchMod" && col[85] == "Amp/Spkr" && col[94] == "Amp/Spkr" &&
+                      col[112] == "Dynamics" && col[127] == "Utility" && col[128] == "Templates",
+                  "2000 [" + col[0] + "], 2073 MulTi-PhaSor and 2074 LiQuiD PhaSor (Delay too) [" + col[73] + "] [" + col[74] +
+                      "], 2085 RoTarY [" + col[85] + "], 2094 Amp In A RooM (a Room reverb too) [" + col[94] + "], 2112 [" +
+                      col[112] + "], 2127 ToNe Generator! [" + col[127] + "], 3000 [" + col[128] + "]");
+            const auto rc = m->readouts();
+            bool same = rc.choices && rc.choices->size() > size_t(kEffect);
+            if (same) {
+                const auto& c = (*rc.choices)[size_t(kEffect)];
+                same = c.columns.size() == 134 && c.names.size() == 134;
+                for (int k = 0; same && k < 134; k++) same = c.columns[size_t(k)] == col[k];
+            }
+            check(same, "the Effect row's list under the same headings");
+        }
+        // the box's name for it: the menu's but for the routing after it
+        auto menu_name = [&](int k) {
+            for (const auto& p : ps)
+                if (p.values.size() == 1 && int(p.values[0]) == k) return p.shown.empty() ? p.name : p.shown;
+            return std::string();
+        };
+        {
+            int labelled = 0;
+            std::string seen;
+            for (const auto& p : ps) {
+                if (p.shown.empty()) continue;
+                labelled++;
+                if (int(p.values[0]) == 50 || int(p.values[0]) == 60) seen += "[" + p.name + "] ";
+            }
+            check(labelled == 19 && seen.find("CluB MoDeleR  (Parallel-S)") != std::string::npos,
+                  std::to_string(labelled) + " bank effects not in Stereo: Serial carry their routing: " + seen);
+        }
         const int cases[] = {5, 1, 127, 128, 133, 0};
         for (int k : cases) {
             v[size_t(kEffect)] = float(k);
             m->set_params(v);
             r = m->readouts();
-            const std::string want = m->presets()[size_t(k)].name;
+            const std::string want = menu_name(k);
             check(r.param[size_t(kEffect)] == want, "effect " + std::to_string(k) + ": [" + r.param[size_t(kEffect)] + "] display [" + r.panel + "] status [" + r.status + "]");
             adopt(*m, v);
         }
@@ -178,7 +248,8 @@ int main(int argc, char** argv) {
         auto dry = defaults();
         dry[size_t(kEffect)] = 133.0f;   // 3005 Stereo Mix Template
         spec.dry = dry;
-        spec.tail_preset_every = 8;   // every 8th of the 134 effects (each rings for tens of seconds at about 3x real time)
+        spec.tail_preset_every = 23;   // every 23rd of the 388 presets, 17 of them as before the Algorithms menu (each rings
+                                       // for tens of seconds at about 3x real time)
         fails += run_standard_checks(t, roms, spec);
     }
 
@@ -446,6 +517,267 @@ int main(int argc, char** argv) {
             // (Engine::boot waits for it): on OpeninG NitE at 6.34 s
             check(after.panel == before.panel, "the display the same, on the main screen: [" + after.panel + "]");
         }
+    }
+
+    std::printf("7. the Algorithms menu: one algorithm at a time\n");
+    if (want(7) || sweep) {
+        std::string err;
+        auto m = t.boot(roms, "", &err);
+        m->prepare(48000, 512);
+        auto v = defaults();
+        m->set_params(v);
+        adopt(*m, v);
+        const int algoA = param("algoA"), varA = param("varA"), algoB = param("algoB"), knob1 = param("knob1");
+        const char* kit_own = "the effect's own";   // Variation -1
+        std::vector<kit::Preset> al, fx;
+        for (const auto& p : m->presets()) (p.menu == "Algorithms" ? al : fx).push_back(p);
+        {
+            std::vector<std::string> heads;
+            bool shape = true;
+            for (const auto& p : al) {
+                if (heads.empty() || heads.back() != p.column) heads.push_back(p.column);
+                shape = shape && p.values.size() == size_t(varA) + 1 && p.values[size_t(kEffect)] == 128.0f && p.shown == p.column + ": " + p.name;
+                for (size_t i = 1; i < p.values.size(); i++) shape = shape && std::isnan(p.values[i]) == (int(i) != algoA && int(i) != varA);
+            }
+            std::sort(heads.begin(), heads.end());
+            check(al.size() == 254 && std::unique(heads.begin(), heads.end()) == heads.end() && heads.size() == 41 && shape &&
+                      al.front().shown == "Mastering Limiter: Unity Gain" && al.back().shown == "Signal Generator: Surface Noise",
+                  std::to_string(al.size()) + " variations under " + std::to_string(heads.size()) + " algorithms, each its own block, " +
+                      "each the Serial Template and ESP-A's Algorithm and Variation: [" + al.front().shown + "] .. [" + al.back().shown + "]");
+        }
+        auto find = [&](const std::vector<kit::Preset>& list, const std::string& shown) -> const kit::Preset& {
+            for (const auto& p : list)
+                if ((p.shown.empty() ? p.name : p.shown) == shown) return p;
+            std::fprintf(stderr, "no preset %s\n", shown.c_str());
+            std::exit(2);
+        };
+        // as the editor applies one (Host::apply_preset): told which it names, then the values in one call
+        auto pick = [&](kit::Machine& mm, std::vector<float>& vv, const kit::Preset& p) {
+            mm.preset_named(p.values);
+            for (size_t i = 0; i < p.values.size(); i++)
+                if (!std::isnan(p.values[i])) vv[i] = p.values[i];
+            mm.set_params(vv);
+            adopt(mm, vv);
+        };
+        auto holds = [&](const kit::Preset& p, const std::vector<float>& vv) {
+            for (size_t i = 0; i < p.values.size(); i++)
+                if (!std::isnan(p.values[i]) && std::fabs(vv[i] - p.values[i]) > 1e-4f) return false;
+            return true;
+        };
+        auto state = [&](kit::Machine& mm) {
+            const auto r = mm.readouts();
+            return r.param[size_t(kEffect)] + " | A " + r.param[size_t(algoA)] + ": " + r.param[size_t(varA)] + " | B " + r.param[size_t(algoB)];
+        };
+        auto loaded = [&](kit::Machine& mm, const std::vector<float>& vv, const kit::Preset& p) {
+            return state(mm) == "3000 Serial Template | A " + p.shown + " | B No Effect" && holds(p, vv);
+        };
+        const kit::Preset& plate = find(al, "Expert Reverb 2: Smooth Plate");
+        if (want(7)) {
+            pick(*m, v, plate);
+            check(loaded(*m, v, plate), "from 2000, [" + plate.shown + "]: [" + state(*m) + "], the host holds it");
+            const std::string knob = m->readouts().param[size_t(knob1)];
+            // ESP-A already on its algorithm: 2033 BroWn 224 ReVerB! is Expert Reverb 2 with its own values
+            v[size_t(kEffect)] = 33;
+            m->set_params(v);
+            adopt(*m, v);
+            const kit::Preset& brown = find(al, "Expert Reverb 2: Brown 224");
+            pick(*m, v, brown);
+            check(loaded(*m, v, brown), "from 2033 (the same algorithm), [" + brown.shown + "]: [" + state(*m) + "]");
+            // what it names held already, but for the effect: ESP-A set from the host on 2000, then the preset
+            v[size_t(kEffect)] = 0;
+            m->set_params(v);
+            adopt(*m, v);
+            v[size_t(algoA)] = plate.values[size_t(algoA)], v[size_t(varA)] = plate.values[size_t(varA)];
+            m->set_params(v);
+            adopt(*m, v);
+            const std::string before = state(*m);
+            pick(*m, v, plate);
+            check(before == "2000 DepTh oF SpaCe | A " + plate.shown + " | B Expert Reverb" && loaded(*m, v, plate),
+                  "from [" + before + "], [" + plate.shown + "]: [" + state(*m) + "]");
+            // chosen again after an edit: loaded afresh
+            v[size_t(knob1)] = knob == "77" ? 78.0f : 77.0f;
+            m->set_params(v);
+            adopt(*m, v);
+            const std::string edited = m->readouts().param[size_t(knob1)];
+            pick(*m, v, plate);
+            check(edited != knob && m->readouts().param[size_t(knob1)] == knob && loaded(*m, v, plate),
+                  "chosen again after a Tweak Knob 1 edit [" + edited + "]: back to [" + m->readouts().param[size_t(knob1)] + "]");
+            // a bank effect after it: the whole effect, ESP-B too
+            const kit::Preset& depth = find(fx, "2000 DepTh oF SpaCe");
+            pick(*m, v, depth);
+            check(state(*m) == "2000 DepTh oF SpaCe | A Spatial Delays: " + std::string(kit_own) + " | B Expert Reverb",
+                  "then [" + depth.name + "] from Effects: [" + state(*m) + "]");
+            // a new instance without saved RAM, its first values one of these (a session's parameters alone)
+            auto m2 = t.boot(roms, "", &err);
+            m2->prepare(48000, 512);
+            auto v2 = defaults();
+            for (size_t i = 0; i < brown.values.size(); i++)
+                if (!std::isnan(brown.values[i])) v2[i] = brown.values[i];
+            m2->set_params(v2);
+            adopt(*m2, v2);
+            check(loaded(*m2, v2, brown), "a new instance's first values [" + brown.shown + "]: [" + state(*m2) + "]");
+        }
+        // every variation (`sweep`) or each algorithm's first: ESP-A holds it under the Serial Template and it is heard,
+        // its output on the same noise (a second of it, then a second after) apart from the bare template's
+        auto m3 = t.boot(roms, "", &err);
+        m3->prepare(48000, 512);
+        auto v3 = defaults();
+        m3->set_params(v3);
+        adopt(*m3, v3);
+        const int kBlk = 256, kSec = 48000 / kBlk;
+        std::vector<float> noise(size_t(kSec * kBlk));
+        {
+            std::mt19937 rng(7);
+            std::normal_distribution<float> nd(0.0f, 0.1f);
+            for (auto& x : noise) x = nd(rng);
+        }
+        // the output after a pick: a second for the loads, then the noise, then a second's silence
+        auto hear = [&](const kit::Preset& p) {
+            pick(*m3, v3, p);
+            std::vector<float> out, in(static_cast<size_t>(kBlk)), l(static_cast<size_t>(kBlk)), r(static_cast<size_t>(kBlk));
+            for (int b = 0; b < 3 * kSec; b++) {
+                for (int j = 0; j < kBlk; j++) in[size_t(j)] = b >= kSec && b < 2 * kSec ? noise[size_t((b - kSec) * kBlk + j)] : 0.0f;
+                const float* ins[2] = {in.data(), in.data()};
+                m3->process(ins, l.data(), r.data(), kBlk);
+                if (b == kSec - 1) adopt(*m3, v3);
+                if (b >= kSec) out.insert(out.end(), l.begin(), l.end()), out.insert(out.end(), r.begin(), r.end());
+            }
+            adopt(*m3, v3);
+            return out;
+        };
+        auto rms = [](const std::vector<float>& a, const std::vector<float>* minus) {
+            double e = 0;
+            for (size_t i = 0; i < a.size(); i++) {
+                const double d = a[i] - (minus ? (*minus)[i] : 0.0f);
+                e += d * d;
+            }
+            return std::sqrt(e / double(std::max<size_t>(1, a.size())));
+        };
+        const std::vector<float> bare = hear(find(fx, "3000 Serial Template"));
+        std::printf("    the bare Serial Template on the noise: %.4f RMS out (%.4f in)\n", rms(bare, nullptr), rms(noise, nullptr));
+        int tried = 0, held = 0, heard = 0;
+        std::string missed;
+        for (size_t k = 0; k < al.size(); k++) {
+            if (!sweep && k > 0 && al[k].column == al[k - 1].column) continue;
+            tried++;
+            const std::vector<float> out = hear(al[k]);
+            const double apart = rms(out, &bare), level = rms(out, nullptr);
+            const bool ok = loaded(*m3, v3, al[k]), on = apart > 0.01;
+            held += ok;
+            heard += on;
+            char b[96];
+            std::snprintf(b, sizeof b, "%.4f RMS out, %.4f from the bare template", level, apart);
+            if (sweep) std::printf("    %-44s %s\n", al[k].shown.c_str(), b);
+            if (!ok || !on) missed += "\n       [" + al[k].shown + "]: [" + state(*m3) + "] " + b;
+        }
+        check(held == tried && heard == tried, std::to_string(tried) + (sweep ? " variations" : " algorithms' first variations") + ": " +
+                                                   std::to_string(held) + " loaded on ESP-A, " + std::to_string(heard) + " heard" + missed);
+    }
+
+    std::printf("8. the strip: the routing, Bypass and Solo\n");
+    if (want(8)) {
+        std::string err;
+        const int routing = param("routing"), bypassA = param("bypassA"), bypassB = param("bypassB"), soloA = param("soloA"),
+                  soloB = param("soloB");
+        auto m = t.boot(roms, "", &err);
+        m->prepare(48000, 512);
+        auto v = defaults();
+        m->set_params(v);
+        adopt(*m, v);
+        auto set = [&](kit::Machine& mm, std::vector<float>& vv, int i, float x) {
+            vv[size_t(i)] = x;
+            mm.set_params(vv);
+            run(mm, 1.0);
+            adopt(mm, vv);
+        };
+        // each output's peak for an impulse of 0.25 on both inputs (the templates pass it: No Effect on both chips)
+        auto peaks = [&](kit::Machine& mm) {
+            const auto out = run(mm, 0.5, 0.25f);
+            const size_t n = out.size() / 2;
+            float l = 0, r = 0;
+            for (size_t i = 0; i < n; i++) l = std::max(l, std::fabs(out[i])), r = std::max(r, std::fabs(out[n + i]));
+            run(mm, 0.3);
+            return std::array<float, 2>{l, r};
+        };
+        auto near = [](float a, float b) { return std::fabs(a - b) < 0.02f * std::max(0.05f, std::fabs(b)); };
+        auto str = [](std::array<float, 2> p) {
+            char b[48];
+            std::snprintf(b, sizeof b, "L %.3f R %.3f", p[0], p[1]);
+            return std::string(b);
+        };
+        set(*m, v, kEffect, 130);   // 3002 Parallel-S Template
+        const auto both = peaks(*m);
+        set(*m, v, soloA, 1);
+        const auto a = peaks(*m);
+        set(*m, v, soloB, 1);
+        const auto ab = peaks(*m);
+        set(*m, v, soloA, 0);
+        const auto b = peaks(*m);
+        check(near(a[0], both[0] / 2) && near(a[1], both[1] / 2) && near(ab[0], both[0]) && near(b[0], both[0] / 2),
+              "Parallel-S Template: both [" + str(both) + "], Solo A [" + str(a) + "], both soloed [" + str(ab) + "], Solo B [" + str(b) + "]");
+        // the routing from the host, Solo B standing through it
+        set(*m, v, routing, 3);
+        const auto r = m->readouts();
+        const auto pm = peaks(*m);
+        check(r.param[size_t(routing)] == "Stereo: Parallel-M" && v[size_t(routing)] == 3.0f && r.status.find("edited") != std::string::npos,
+              "Routing 3 from the host: [" + r.param[size_t(routing)] + "], status [" + r.status + "]");
+        check(pm[0] < 0.01f && pm[1] > 0.1f, "Parallel-M with Solo B: ESP-A's output (left) muted, ESP-B's (right) heard [" + str(pm) + "]");
+        set(*m, v, soloB, 0);
+        const auto pm0 = peaks(*m);
+        check(pm0[0] > 0.1f && near(pm0[1], pm[1]), "Solo B off: both again [" + str(pm0) + "]");
+        // Serial: Solo A is ESP-B's dry path, the same samples as its Bypass (two machines in step on the same noise)
+        auto m1 = t.boot(roms, "", &err), m2 = t.boot(roms, "", &err);
+        auto v1 = defaults(), v2 = defaults();
+        for (auto* mm : {m1.get(), m2.get()}) mm->prepare(48000, 512), mm->set_params(v1), run(*mm, 1.0);
+        adopt(*m1, v1), adopt(*m2, v2);
+        set(*m1, v1, bypassB, 1);
+        set(*m2, v2, soloA, 1);
+        auto noise = [](kit::Machine& mm) {
+            std::mt19937 rng(11);
+            std::normal_distribution<float> nd(0.0f, 0.1f);
+            std::vector<float> out, in(256), l(256), r2(256);
+            for (int k = 0; k < 2 * 48000 / 256; k++) {
+                for (auto& x : in) x = k < 48000 / 256 ? nd(rng) : 0.0f;
+                const float* ins[2] = {in.data(), in.data()};
+                mm.process(ins, l.data(), r2.data(), 256);
+                out.insert(out.end(), l.begin(), l.end()), out.insert(out.end(), r2.begin(), r2.end());
+            }
+            return out;
+        };
+        const auto o1 = noise(*m1), o2 = noise(*m2);
+        double e = 0, d = 0;
+        for (size_t i = 0; i < o1.size(); i++) e += double(o1[i]) * o1[i], d += double(o1[i] - o2[i]) * (o1[i] - o2[i]);
+        char db[96];
+        std::snprintf(db, sizeof db, "%.4f RMS, apart by %.2g", std::sqrt(e / double(o1.size())), std::sqrt(d / double(o1.size())));
+        check(d <= 1e-9 * std::max(e, 1e-12) && e > 0, std::string("2000 (Serial): Solo A and Bypass B the same samples (") + db + ")");
+        auto lit = [](kit::Machine& mm, int led) {
+            const auto s = mm.panel();
+            return s.leds.size() > size_t(led) && s.leds[size_t(led)] > 0;
+        };
+        check(lit(*m1, dpproplug::LedBypassB) && !lit(*m2, dpproplug::LedBypassB) && m1->readouts().param[size_t(bypassB)] == "On",
+              "Bypass B lights its key's LED (Solo does not)");
+        // Bypass stays through a recall (the OS clears its own; the host's stands)
+        set(*m1, v1, kEffect, 85);
+        run(*m1, 2.0);
+        adopt(*m1, v1);
+        check(v1[size_t(bypassB)] == 1.0f && m1->readouts().param[size_t(bypassB)] == "On" && lit(*m1, dpproplug::LedBypassB),
+              "Bypass B through a recall: [" + m1->readouts().param[size_t(kEffect)] + "], still on");
+        // the panel's Bypass A key: the host adopts it
+        m1->panel_key(dpproplug::KeyBypassA, true);
+        run(*m1, 0.12);
+        m1->panel_key(dpproplug::KeyBypassA, false);
+        run(*m1, 1.5);
+        check(adopt(*m1, v1) && v1[size_t(bypassA)] == 1.0f && v1[size_t(bypassB)] == 1.0f, "the panel's Bypass A key: offered, adopted");
+        m1->set_params(v1);
+        run(*m1, 1.0);
+        std::string more;
+        {
+            const auto s = m1->panel();
+            for (size_t i = 0; i < s.adopt.size(); i++)
+                if (!std::isnan(s.adopt[i]) && std::fabs(s.adopt[i] - v1[i]) > 1e-6f)   // offers stand while the host holds them
+                    more += " " + T().info.params[i].id + "=" + std::to_string(s.adopt[i]) + " (held " + std::to_string(v1[i]) + ")";
+        }
+        check(lit(*m1, dpproplug::LedBypassA) && more.empty(), "and it stands (its LED lit), nothing else offered" + more);
     }
 
     std::printf("%s (%d failed)\n", fails ? "FAIL" : "ok", fails);

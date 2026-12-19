@@ -20,7 +20,11 @@
 //      algorithm has bypass, bypass mode and slots, a ganged unit none, the Preset row only where one is
 //      taken; the Configuration and Preset dropdowns' names; the units shown against the OS's own EDIT pages
 //      on all 52 configurations and every 2U and 4U preset.
-// check_machine ROM_DIR [SECTIONS]: SECTIONS (e.g. "18") runs only those.
+//  10. the unit strip: every configuration's routing line (shared/core/routing.hpp) and routing rows, named as the
+//      OS names them; a routing change sent while audio runs, read back from the OS, and the OS's after a load
+//      adopted; Solo: the outputs with each part soloed add up to the whole, a unit soloed sounds as the OS's own
+//      bypass and kill leave it, and letting go gives the whole back.
+// check_machine ROM_DIR [SECTIONS]: SECTIONS (e.g. "18"; 0 is section 10) runs only those.
 //
 // The editor's size is checked outside this program, with the kit's shot tool (from the build dir, DP4_ROMPATH
 // set to the ROM folder, or the remembered paths). Every page with a button and the hardware view must fit
@@ -50,12 +54,14 @@
 #include "../core/engine.hpp"
 #include "../core/pagereader.h"
 #include "../../shared/tests/host_checks.hpp"
+#include "../../shared/core/routing.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <set>
 #include <thread>
 #include <atomic>
@@ -137,7 +143,7 @@ int main(int argc, char** argv) {
     std::printf("ROMs: %s\n", roms.describe(t.info.roms).c_str());
     if (!roms.complete()) return 2;
     const char* only = argc > 2 ? argv[2] : nullptr;
-    auto want = [&](int n) { return !only || std::strchr(only, '0' + n); };
+    auto want = [&](int n) { return !only || std::strchr(only, '0' + n % 10); };
     int fails = 0;
     auto check = [&](bool ok, const std::string& what) {
         std::printf("  %s %s\n", ok ? "ok  " : "FAIL", what.c_str());
@@ -1064,6 +1070,21 @@ int main(int argc, char** argv) {
                       name(155) == "2U 05 Horn Verb" && name(157) == "2U 07 Phased Hall" && values,
                   "the preset menu: " + std::to_string(ps.size()) + " (50 configurations, 4U and 2U presets 0-99): [" + name(0) + "] [" +
                       name(14) + "] [" + name(49) + "] [" + name(53) + "] [" + name(100) + "] [" + name(155) + "] [" + name(249) + "]");
+            // three menus, the 4U and 2U presets each under its type (ensoniq/effect_types.hpp, preset_type)
+            {
+                size_t untyped = 0;
+                std::map<std::string, int> per;
+                for (size_t i = 50; i < ps.size(); i++) untyped += ps[i].column.empty(), per[ps[i].menu.substr(0, 2) + " " + ps[i].column]++;
+                auto col = [&](size_t i) { return i < ps.size() ? ps[i].column : std::string("(none)"); };
+                std::string counts;
+                for (const auto& [k, n] : per) counts += (counts.empty() ? "" : ", ") + k + " " + std::to_string(n);
+                check(ps.size() == 250 && ps[0].menu == "Configurations" && ps[0].column.empty() && ps[53].menu == "4U Presets" &&
+                          ps[155].menu == "2U Presets" && untyped == 0 && col(53) == "Plate" && col(157) == "Hall" && col(118) == "Amp/Speaker" &&
+                          col(66) == "Pitch/Mod" && col(235) == "Dynamics",
+                      "the menus [" + ps[0].menu + "] [" + ps[53].menu + "] [" + ps[155].menu + "], every preset typed (" + std::to_string(untyped) +
+                          " not): [" + name(53) + "] " + col(53) + ", [" + name(157) + "] " + col(157) + ", [" + name(118) + "] " + col(118) + ", [" +
+                          name(66) + "] " + col(66) + ", [" + name(235) + "] " + col(235) + " (" + counts + ")");
+            }
             // chosen from the menu as the editor does (the first five parameters), with audio running
             audio(*h, 0.2);   // live: the menu's change comes while audio runs
             const std::string before_menu = slots_of(h->readouts());
@@ -1108,6 +1129,16 @@ int main(int argc, char** argv) {
             adopt(*h, p);
             const std::string r0 = h->readouts().param[size_t(a03)], l0 = h->readouts().label[size_t(a03)];
             const std::string slots43 = slots_of(h->readouts());
+            {   // Preset A's menu: the 1U presets under their types, "the configuration's" first with none
+                const auto r = h->readouts();
+                const auto* c = r.choices && r.choices->size() > size_t(PPresetA) ? &(*r.choices)[size_t(PPresetA)] : nullptr;
+                auto cc = [&](size_t k) { return c && k < c->columns.size() ? c->columns[k] : std::string("(none)"); };
+                check(c && c->columns.size() == 101 && c->names.size() == 101 && cc(0).empty() && cc(1) == "Plate" && cc(67) == "Amp/Speaker" &&
+                          cc(41) == "Dynamics" && cc(100) == "Utility",
+                      "Preset A's menu in config 43 (1U presets) under types: [" + (c ? c->names[0] : "") + "] [" + cc(0) + "], [" +
+                          (c ? c->names[1] : "") + "] " + cc(1) + ", [" + (c ? c->names[67] : "") + "] " + cc(67) + ", [" + (c ? c->names[41] : "") +
+                          "] " + cc(41) + ", [" + (c ? c->names[100] : "") + "] " + cc(100));
+            }
             p.v[PPresetA].store(54);
             h->sync();
             h->refresh_readouts();
@@ -1831,6 +1862,200 @@ int main(int argc, char** argv) {
                   std::to_string(values) + "); " + std::to_string(ganged_n) + " ganged (the key opens an earlier unit's page), nothing shown: " +
                   ganged_list + (ganged_n > 6 ? " ..." : "") + (first_bad.empty() ? "" : "; first " + first_bad));
         }
+    }
+
+    std::printf("10. the unit strip: the configuration's routing, Solo\n");
+    if (want(10)) {
+        const int rABCD = param("routeABCD"), rAB = param("routeAB"), rCD = param("routeCD");
+        auto defaults = [&] {
+            std::vector<float> v(t.info.params.size());
+            for (size_t i = 0; i < v.size(); i++) v[i] = t.info.params[i].def;
+            return v;
+        };
+        // every configuration: the line parses and names each unit once (a pair that runs one program as one box);
+        // AB - CD only with one source ($4979 = 0), a pair's row only where both its units run a program of their
+        // own; each row's readout its list's name for the value
+        {
+            std::string err;
+            auto m = t.boot(roms, "", &err);
+            const std::vector<uint8_t> os = roms.bytes(0), data = roms.bytes(1);
+            dp4::PageReader pr(os.data(), data.data());
+            int ok = 0;
+            std::string first_bad, lines;
+            const std::map<int, std::string> want_line = {{14, "1:A>B:1/2|3/4:(C+D):3/4"}, {41, "1:A:1/2|2:B:1/2|3/4:CD:3/4"},
+                                                          {43, "1:A:1|2:B:2|3:C:3|4:D:4"}, {44, "1/2:((A+B)+{C>D}):Out"}};
+            std::vector<std::string> names0, names43;
+            for (int c = 0; m && c < 52; c++) {
+                auto v = defaults();
+                v[PConfig] = float(c);
+                m->set_params(v);
+                const kit::Readouts r = m->readouts();
+                const std::string st = m->state();
+                pr.load(reinterpret_cast<const uint8_t*>(st.data()));
+                bool own[4];
+                for (int u = 0; u < 4; u++) own[u] = pr.unit(u).ok && pr.unit(u).last > 0;
+                const int sources = static_cast<uint8_t>(st[size_t(0x4979 - 0x4000)]);
+                std::string why;
+                const auto lanes = kit::routing::parse(r.routing);
+                std::string tags;
+                for (const auto& l : lanes) kit::routing::tags(l.body, tags);
+                std::string seen = tags;
+                std::sort(seen.begin(), seen.end());
+                if (lanes.empty()) why = "the line [" + r.routing + "] does not parse";
+                else if (seen != "ABCD") why = "the line [" + r.routing + "] names " + seen;
+                for (int u = 1; u < 4 && why.empty(); u++)   // a ganged unit in its pair's box
+                    if (!own[u] && r.routing.find(std::string(1, char('A' + u - 1)) + char('A' + u)) == std::string::npos)
+                        why = std::string("unit ") + char('A' + u) + " ganged, not boxed with its pair: [" + r.routing + "]";
+                const bool shown[3] = {!r.param[size_t(rABCD)].empty(), !r.param[size_t(rAB)].empty(), !r.param[size_t(rCD)].empty()};
+                const bool expect[3] = {sources == 0, own[0] && own[1], own[2] && own[3]};
+                for (int k = 0; k < 3 && why.empty(); k++) {
+                    if (shown[k] != expect[k]) why = "routing row " + std::to_string(k) + (shown[k] ? " shown" : " hidden");
+                    const auto& ch = (*r.choices)[size_t(rABCD + k)];
+                    const int x = static_cast<uint8_t>(st[size_t(dp4::kRouteAddr[k] - 0x4000)]);
+                    if (shown[k] && (x >= int(ch.names.size()) || ch.names[size_t(x)] != r.param[size_t(rABCD + k)]))
+                        why = "routing row " + std::to_string(k) + " reads [" + r.param[size_t(rABCD + k)] + "] for " + std::to_string(x);
+                }
+                auto it = want_line.find(c);
+                if (it != want_line.end()) {
+                    lines += " " + std::to_string(c) + " " + r.routing;
+                    if (r.routing != it->second && why.empty()) why = "the line [" + r.routing + "], not [" + it->second + "]";
+                }
+                if (c == 0) names0 = (*r.choices)[size_t(rABCD)].names;
+                if (c == 43) names43 = (*r.choices)[size_t(rAB)].names;
+                if (why.empty()) ok++;
+                else if (first_bad.empty()) first_bad = "config " + std::to_string(c) + ": " + why;
+            }
+            check(ok == 52, std::to_string(ok) + " of 52 configurations: the routing line names each unit once, a pair that runs one "
+                  "program boxed as one; AB - CD shown with one source only, a pair's routing where both its units run their own; each "
+                  "readout its list's name (" + lines + ")" + (first_bad.empty() ? "" : "; first " + first_bad));
+            check(names0 == std::vector<std::string>{"AB ~ CD serial", "AB + CD parallel"} &&
+                      names43 == std::vector<std::string>{"A>1 B>2 DualMono", "1-2 Mixed Stereo"},
+                  "named as the OS's pages name them: config 0 AB - CD [" + (names0.size() > 1 ? names0[0] + ", " + names0[1] : "") +
+                      "], config 43 AB [" + (names43.size() > 1 ? names43[0] + ", " + names43[1] : "") + "]");
+        }
+        // a routing change while audio runs: sent to the OS, which reloads the units (about 3 s), read back; then a
+        // configuration whose routing differs from the host's: the OS's offered, adopted, not sent back
+        {
+            Params p(t.info);
+            kit::Host* h = nullptr;
+            p.v[PConfig].store(5.0f);
+            render(t, roms, p, 48000, 0.2, [](int) { return 256; }, &h);
+            std::unique_ptr<kit::Host> host(h);
+            run_audio(*host, 1.0);
+            adopt(*host, p);
+            host->sync();
+            run_audio(*host, 0.5);
+            const std::string before = host->readouts().param[size_t(rAB)];
+            p.v[size_t(rAB)].store(1.0f);
+            host->sync();
+            double took = -1;
+            for (int k = 0; k < 40 && took < 0; k++) {
+                run_audio(*host, 0.25);
+                const auto r = host->readouts();
+                if (r.param[size_t(rAB)] == "[A+B] parallel" && r.status.empty()) took = (k + 1) * 0.25;
+            }
+            run_audio(*host, 0.5);
+            const std::string st = host->machine_state();
+            const auto r = host->readouts();
+            check(before == "[A~B] serial" && took > 0 && st.size() > 0x51FD - 0x4000 && st[size_t(0x4930 - 0x4000)] == 1 &&
+                      (st[size_t(0x51FD - 0x4000)] & 4) && r.routing == "1:(A+B):1/2|3:(C+D):3/4",
+                  "config 5, AB [A~B] serial -> [A+B] parallel with audio running: read back after " + std::to_string(took) +
+                      " s, $4930 = " + std::to_string(st.size() > 0x4930 - 0x4000 ? int(st[size_t(0x4930 - 0x4000)]) : -1) +
+                      ", the configuration marked edited, the line [" + r.routing + "]");
+            p.v[PConfig].store(7.0f);
+            host->sync();
+            run_audio(*host, 4.0);
+            const bool adopted = adopt(*host, p);
+            host->sync();
+            run_audio(*host, 1.0);
+            const std::string st7 = host->machine_state();
+            check(adopted && std::lround(p.v[size_t(rAB)].load()) == 3 && st7[size_t(0x4930 - 0x4000)] == 3 &&
+                      host->readouts().param[size_t(rAB)] == "[A{B] feedback2",
+                  "config 7 loaded over it: its [A{B] feedback2 adopted (" + std::to_string(p.v[size_t(rAB)].load()) +
+                      "), the OS's $4930 = " + std::to_string(int(st7[size_t(0x4930 - 0x4000)])) + ", not sent back");
+        }
+        // Solo on config 5 (A into B on 1/2, C beside D on 3/4, all heard): a fresh host per case, the case's
+        // switches set after the load (and some 3 s later), then an impulse 6 s after the load
+        auto solo_run = [&](const std::map<std::string, float>& set, const std::map<std::string, float>& after = {}) {
+            Params p(t.info);
+            kit::Host* h = nullptr;
+            p.v[PConfig].store(5.0f);
+            render(t, roms, p, 48000, 0.2, [](int) { return 256; }, &h);
+            std::unique_ptr<kit::Host> host(h);
+            run_audio(*host, 1.0);
+            for (auto& [id, x] : set) p.v[size_t(param(id.c_str()))].store(x);
+            host->sync();
+            run_audio(*host, 3.0);
+            for (auto& [id, x] : after) p.v[size_t(param(id.c_str()))].store(x);
+            host->sync();
+            run_audio(*host, 2.0);   // every case the same time from the load: the units' LFOs at the same phase
+            const int n = 3 * 48000;
+            std::vector<float> in(static_cast<size_t>(n), 0.0f), l(static_cast<size_t>(n), 0.0f), rr(static_cast<size_t>(n), 0.0f);
+            in[100] = 0.5f;
+            for (int a = 0; a < n; a += 256) {
+                const float* ins[2] = {in.data() + a, in.data() + a};
+                host->process(ins, l.data() + a, rr.data() + a, 256);
+            }
+            return Run{l, rr};
+        };
+        auto diff = [](const Run& x, const Run& y) {
+            float d = 0;
+            for (size_t i = 0; i < x.l.size(); i++) d = std::max({d, std::fabs(x.l[i] - y.l[i]), std::fabs(x.r[i] - y.r[i])});
+            return d;
+        };
+        auto sum = [](std::initializer_list<const Run*> rs) {
+            Run o{std::vector<float>((*rs.begin())->l.size()), std::vector<float>((*rs.begin())->l.size())};
+            for (const Run* x : rs)
+                for (size_t i = 0; i < o.l.size(); i++) o.l[i] += x->l[i], o.r[i] += x->r[i];
+            return o;
+        };
+        auto level = [](const Run& x) { return std::max(peak(x.l), peak(x.r)); };
+        const Run all = solo_run({});
+        const Run sAB = solo_run({{"soloA", 1}, {"soloB", 1}}), sC = solo_run({{"soloC", 1}}), sD = solo_run({{"soloD", 1}});
+        const Run sA = solo_run({{"soloA", 1}}), sB = solo_run({{"soloB", 1}});
+        const float top = level(all), e = diff(all, sum({&sAB, &sC, &sD}));
+        check(top > 0.01f && level(sAB) > 0.003f && level(sC) > 0.003f && level(sD) > 0.003f && e < 2e-3f * top,
+              "config 5: Solo A+B, Solo C and Solo D add up to all four (peak " + std::to_string(top) + ", the sum off by " +
+                  std::to_string(e) + "; each part's peak " + std::to_string(level(sAB)) + ", " + std::to_string(level(sC)) + ", " +
+                  std::to_string(level(sD)) + ")");
+        // A alone: B passes it on dry, C and D silent; as the OS's own bypass leaves them (B bypassed dry, C and D
+        // bypassed with kill). B alone: A dry into it.
+        const Run osA = solo_run({{"modeB", 0}, {"modeC", 1}, {"modeD", 1}}, {{"bypassB", 1}, {"bypassC", 1}, {"bypassD", 1}});
+        const Run osB = solo_run({{"modeA", 0}, {"modeC", 1}, {"modeD", 1}}, {{"bypassA", 1}, {"bypassC", 1}, {"bypassD", 1}});
+        const float eA = diff(sA, osA), eB = diff(sB, osB);
+        check(level(sA) > 0.003f && level(sB) > 0.003f && diff(sA, sB) > 0.1f * level(sA) && eA < 2e-3f * level(sA) && eB < 2e-3f * level(sB),
+              "Solo A sounds as the OS's bypass of B (dry) with C and D killed, off by " + std::to_string(eA) + " of " +
+                  std::to_string(level(sA)) + "; Solo B as A bypassed dry, off by " + std::to_string(eB) + " of " + std::to_string(level(sB)));
+        // a Solo held through loads: the OS reads back every level it writes and stops on a mismatch
+        // (esp_write_gpr $C5A9), so a held level reads back as the OS wrote it. Config 5 with Solo C, then config 46
+        // loaded, then its AB routing changed (the OS reloads A and B)
+        {
+            Params p(t.info);
+            kit::Host* h = nullptr;
+            p.v[PConfig].store(5.0f);
+            render(t, roms, p, 48000, 0.2, [](int) { return 256; }, &h);
+            std::unique_ptr<kit::Host> host(h);
+            run_audio(*host, 0.5);
+            p.v[size_t(param("soloC"))].store(1.0f);
+            p.v[PConfig].store(46.0f);
+            host->sync();
+            run_audio(*host, 5.0);
+            adopt(*host, p);
+            host->sync();
+            run_audio(*host, 0.5);
+            const auto r1 = host->readouts();
+            p.v[size_t(rAB)].store(1.0f);
+            host->sync();
+            run_audio(*host, 5.0);
+            const auto r2 = host->readouts();
+            check(r1.param[PConfig] == "46 Arpeggios" && r1.status.empty() && r2.param[size_t(rAB)] == "[A+B] parallel" && r2.status.empty() &&
+                      host->panel().valid,
+                  "Solo C held through a load (config 5 -> [" + r1.param[PConfig] + "], status [" + r1.status +
+                      "]) and a routing change (AB [" + r2.param[size_t(rAB)] + "], status [" + r2.status + "]): the OS runs on");
+        }
+        const Run back = solo_run({{"soloC", 1}}, {{"soloC", 0}});
+        const float eBack = diff(back, all);
+        check(eBack < 2e-3f * top, "Solo C let go: all four again, off by " + std::to_string(eBack) + " of " + std::to_string(top));
     }
 
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);

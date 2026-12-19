@@ -89,10 +89,32 @@ inline void describe(std::vector<Param>& params, std::initializer_list<std::pair
             if (p.id == id) p.help = text;
 }
 
-// A long list's menu in columns, as the unit groups its items (user and ROM banks, banks of 8, octaves):
-// a heading per item, as many as there are items. A column starts wherever the heading changes, under
-// it ("" = no heading). Empty: the editor's own columns, as even as the screen's height needs.
+// A long list's menu in columns, as the unit groups its items (user and ROM banks, banks of 8, octaves,
+// effect types): a heading per item, as many as there are items. Items with the same heading are shown
+// together under it ("" = no heading), the headings in the order each first comes in the list, the items
+// in theirs (grouped()); a list whose headings already run in blocks is shown as it is. Empty: the
+// editor's own columns, as even as the screen's height needs.
 using Columns = std::vector<std::string>;
+
+// The order a menu shows a list with these headings in: the items gathered under their headings, the
+// headings in the order each first comes, each group's items in list order.
+inline std::vector<size_t> grouped(const Columns& c) {
+    std::vector<size_t> order, first(c.size());
+    order.reserve(c.size());
+    for (size_t k = 0; k < c.size(); k++) {
+        first[k] = k;
+        for (size_t j = 0; j < k; j++)
+            if (c[j] == c[k]) {
+                first[k] = first[j];
+                break;
+            }
+    }
+    for (size_t g = 0; g < c.size(); g++)
+        if (first[g] == g)
+            for (size_t k = g; k < c.size(); k++)
+                if (first[k] == g) order.push_back(k);
+    return order;
+}
 
 // Columns for n items, each column given by its first item and heading: columns(201, {{0, "User 00-49"},
 // {51, "ROM 50-99"}, ...}), in item order.
@@ -109,9 +131,13 @@ inline Columns columns(size_t n, std::initializer_list<std::pair<size_t, std::st
 
 struct Preset {
     std::string name;
-    std::vector<float> values;   // plain values for the first values.size() params, in table order
+    std::vector<float> values;   // plain values for the first values.size() params, in table order; NaN = leave it
     float mix = -1;              // the kit's wet/dry in % (e.g. 30 for an echo), < 0 = leave it
     std::string column;          // the presets menu's column it goes in, as Columns (a heading per preset)
+    // The presets menu it goes in: "" the one menu most machines have. A machine whose presets name menus gets a
+    // box for each, side by side in the order each name first comes, that name shown while it holds none of them.
+    std::string menu;
+    std::string shown;           // the box's text while the parameters hold it, where its name is not enough
 };
 
 // What the machine shows besides its parameters, refreshed after each set_params().
@@ -138,6 +164,10 @@ struct Readouts {
         Columns columns;      // its menu's columns: a heading per name, or empty
     };
     std::shared_ptr<const std::vector<Choice>> choices;
+    // Info::units: how the processors are joined now, as shared/core/routing.hpp reads it ("In:A>B:Out"), or "" (no
+    // drawing); per Units::Unit, what its card says where its program's list is not shown ("joined to C"), or "".
+    std::string routing;
+    std::vector<std::string> unit_notes;
 };
 
 class Machine {
@@ -163,6 +193,10 @@ public:
     virtual double tail_seconds() const { return -1; }
     // Factory presets known once booted (e.g. read from the firmware's own table).
     virtual std::vector<Preset> presets() const { return {}; }
+    // The next set_params() sets a preset (Host::apply_preset; `values` its Preset::values, NaN where it names
+    // none). A machine whose settings hang together (a recall that also loads a chip) may take every value the
+    // preset names as asked for, even one the host already held.
+    virtual void preset_named(const std::vector<float>& /*values*/) {}
     // Machine state for the session beyond the parameters (e.g. battery RAM), handed back to boot.
     virtual std::string state() const { return {}; }
 
@@ -235,6 +269,27 @@ struct Info {
     // then the right, so one long list (an algorithm's parameters) reads in order. Such a box goes
     // under everything before it, the boxes after it under it.
     std::vector<std::string> wide_groups;
+    // A unit of several processors joined by a routing (the DP/Pro's two ESPs, the DP/4's four units). In the easy
+    // controls the box Units::group is a strip across the window over the page buttons: its first line (first_line,
+    // else its first two rows); under it a card per processor, per_row to a line (its label, which shows its first
+    // page; its program, Unit::runs's list, or where that is not shown Readouts::unit_notes; its Bypass and Solo
+    // switches, each where its parameter is in use); beside these the routing drawn (Readouts::routing,
+    // shared/core/routing.hpp), each processor dimmed while it is silenced (its Bypass on, or another's Solo on and
+    // its own off); its other rows across the bottom, three to a line. Unit::bypass and solo are in no box. What
+    // Bypass and Solo do is the machine's. Shown while a machine runs (without one the box is a box as any other).
+    struct Units {
+        std::string group;                    // the box (Param::group) that is the strip; Unit::runs belong to it
+        std::vector<std::string> first_line;  // parameter ids on the first line (the kit's Mix: "mix"), or the box's first two rows
+        int per_row = 2;                      // cards to a line
+        struct Unit {
+            std::string label, tag;           // on its card ("ESP-A") and in the routing ("A": one letter)
+            std::string runs, bypass, solo;   // parameter ids: its program (a list), its Bypass and Solo (Bools)
+            int page = -1;                    // the page (Info::pages index) its label shows; pages whose label starts
+                                              // with its label are its own (its card is marked while one shows)
+        };
+        std::vector<Unit> units;
+    };
+    Units units;
 };
 
 struct MachineType {

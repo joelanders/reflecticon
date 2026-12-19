@@ -287,7 +287,8 @@ inline int run_tail_check(const kit::MachineType& t, const kit::RomSet& roms, st
     int run = 0;
     for (auto& c : cases) {
         Params p(t.info);
-        for (size_t i = 0; i < c.values.size() && i < p.v.size(); i++) p.v[i].store(c.values[i]);
+        for (size_t i = 0; i < c.values.size() && i < p.v.size(); i++)
+            if (!std::isnan(c.values[i])) p.v[i].store(c.values[i]);
         kit::Host h(t, p.ptrs());
         std::string err;
         h.prepare(48000, 512);

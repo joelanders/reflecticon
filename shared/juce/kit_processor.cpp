@@ -290,14 +290,18 @@ void Processor::applyPreset(const Preset& p) {
         prm->setValueNotifyingHost(prm->convertTo0to1(plain));
         prm->endChangeGesture();
     };
-    for (size_t i = 0; i < p.values.size() && i < type_.info.params.size(); i++) {
-        const auto& info = type_.info.params[i];
-        if (info.tempo_sync && syncChoice(i) > 0)   // the preset's time, not the tempo's
-            if (auto* sp = params.getParameter(syncId(info))) set(sp, 0.0f);
-        set(params.getParameter(info.id), p.values[i]);
-    }
-    if (p.mix >= 0)
-        if (auto* m = params.getParameter("mix")) set(m, p.mix);
+    host_->apply_preset(p.values, [&] {
+        for (size_t i = 0; i < p.values.size() && i < type_.info.params.size(); i++) {
+            if (std::isnan(p.values[i])) continue;
+            const auto& info = type_.info.params[i];
+            if (info.tempo_sync && syncChoice(i) > 0)   // the preset's time, not the tempo's
+                if (auto* sp = params.getParameter(syncId(info))) set(sp, 0.0f);
+            set(params.getParameter(info.id), p.values[i]);
+        }
+        if (p.mix >= 0)
+            if (auto* m = params.getParameter("mix")) set(m, p.mix);
+        updateSynced();   // the synced values the machine reads, before it is handed the set
+    });
 }
 
 void Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {

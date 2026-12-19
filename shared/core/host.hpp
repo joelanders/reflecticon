@@ -187,6 +187,28 @@ public:
         applied_ = scratch_;
         if (control_machine_) control_machine_->adopted(applied_);
     }
+    // Set a preset's values (`write` sets them on this thread, as adopt()'s does) and hand them to the machine
+    // as one set_params(), even where it held them all, told first which they are (Machine::preset_named). The
+    // worker leaves the parameters alone meanwhile: a preset never reaches the machine half set.
+    template <class F>
+    void apply_preset(const std::vector<float>& values, F&& write) {
+        {
+            std::lock_guard<std::mutex> g(control_);
+            adopting_++;
+        }
+        try {
+            write();
+        } catch (...) {
+            std::lock_guard<std::mutex> g(control_);
+            adopting_--;
+            throw;
+        }
+        std::lock_guard<std::mutex> g(control_);
+        if (--adopting_) return;   // inside an adopt()'s write: the outer one finishes
+        if (!control_machine_) return;
+        control_machine_->preset_named(values);
+        apply(true);
+    }
     // Read the panel from the machine now (tests).
     void refresh_panel() {
         std::lock_guard<std::mutex> g(control_);

@@ -132,8 +132,21 @@ struct Edits {
     uint8_t mode[4] = {};              // per unit: what a bypass does, 0 (b)ypass (dry), 1 (k)ill ($497E + u)
     int8_t mode_field[4] = {-1, -1, -1, -1};   // the configuration's field for it (SysEx unit 4), -1 unknown
     uint32_t mode_serial[4] = {};
+    // the configuration's routing fields (kRouteAddr): how pairs AB and CD join, and how each pair's units do (or,
+    // with three or four sources, where a pair's outputs go); sent as the bypass mode is, as a SysEx parameter change
+    // on the configuration, after which the OS reloads the units it reroutes (about 3 s) [V: notes 2026-12-18-2215]
+    uint8_t route[3] = {};
+    int8_t route_field[3] = {-1, -1, -1};      // their field numbers in the configuration (SysEx unit 4), -1 none
+    uint32_t route_serial[3] = {};
     uint32_t post = 0;                 // Engine::set_edits numbers each set (Shown::edits_taken)
 };
+
+// The configuration's routing fields: "AB - CD Routing" (1 Source: AB ~ CD serial, AB + CD parallel; the gate
+// array's input select), "AB Unit Routing" ([A~B] serial, [A+B] parallel, [A{B] feedback1 and 2; 6 Not Available
+// where the pair runs one program) or, with 3 and 4 sources, "AB Output Select" (A>1 B>2 DualMono, 1-2 Mixed
+// Stereo), and the same for CD. $4979 is the number of sources less one (the arrangement).
+constexpr uint16_t kRouteAddr[3] = {0x4978, 0x4930, 0x4976};
+constexpr uint16_t kSourcesAddr = 0x4979;
 
 // What the driver had loaded when a RAM copy was taken (Engine::ram).
 struct Loaded {
@@ -283,6 +296,13 @@ public:
             out_gain_[k].store(out[k], std::memory_order_relaxed);
         }
     }
+    // The units' levels held for a host's Solo (Machine::hold_levels): per unit 0 as the OS has them, 1 dry, 2
+    // silent. Taken at the next block.
+    void set_holds(const uint8_t h[4]) const {
+        uint32_t x = 0;
+        for (int u = 0; u < 4; u++) x |= uint32_t(h[u] & 3) << (8 * u);
+        holds_.store(x, std::memory_order_relaxed);
+    }
     void set_io(bool in34, Outs outs) {
         in34_.store(in34, std::memory_order_relaxed);
         outs_.store(int(outs), std::memory_order_relaxed);
@@ -297,6 +317,7 @@ public:
         if (!m_) return;
         take_target();
         take_edits();
+        take_holds();
         for (int k = 0; k < 4; k++) {   // no glide into the first block
             gin_[k] = in_gain_[k].load(std::memory_order_relaxed);
             gout_[k] = out_gain_[k].load(std::memory_order_relaxed);
@@ -326,6 +347,7 @@ public:
         }
         take_target();
         take_edits();
+        take_holds();
         const bool in34 = in34_.load(std::memory_order_relaxed);
         const Outs outs = Outs(outs_.load(std::memory_order_relaxed));
         float gi[4], go[4];
@@ -438,19 +460,27 @@ private:
         if (!edits_mb_.take(wants_)) return;
         if (wants_.load_gen != load_gen_) drop_edits();
     }
+    void take_holds() {
+        const uint32_t x = holds_.load(std::memory_order_relaxed);
+        for (int u = 0; u < 4; u++)
+            if (m_->held(u) != int(x >> (8 * u) & 3)) m_->hold_levels(u, int(x >> (8 * u) & 3));
+    }
     // Edits from before the latest load (or panel key) are not sent.
     void drop_edits() {
         std::memcpy(done_serial_, wants_.serial, sizeof done_serial_);
         std::memcpy(bypass_done_, wants_.bypass_serial, sizeof bypass_done_);
         std::memcpy(mode_done_, wants_.mode_serial, sizeof mode_done_);
+        std::memcpy(route_done_, wants_.route_serial, sizeof route_done_);
     }
     void new_load() {
         load_gen_++;
         drop_edits();
-        ed_ = Ed::None;
+        ed_ = Ed::None, route_taken_ = false;
     }
     bool edits_pending() const {
         if (ed_ != Ed::None) return true;
+        for (int k = 0; k < 3; k++)
+            if (wants_.route_serial[k] != route_done_[k]) return true;
         for (int u = 0; u < 4; u++) {
             if (wants_.bypass_serial[u] != bypass_done_[u] || wants_.mode_serial[u] != mode_done_[u]) return true;
             for (int k = 0; k < kSlots; k++)
@@ -525,7 +555,17 @@ private:
     bool sysex_taken(uint64_t now) const {
         return now - ed_at_ >= ed_min_ && word(0xD7) == 0x50D0 && word(0xA4) == word(0xA6);
     }
+    // a routing change taken: done once the OS has reloaded what it reroutes (its ESP writes quiet), or at most 6 s
+    void route_tick(uint64_t now) {
+        if (now - ed_at_ < frames_ms(400) || (now - m_->last_transfer_sample < kSettle && now - ed_at_ < frames_ms(6000))) return;
+        route_done_[ed_unit_] = ed_serial_;
+        ed_ = Ed::None;
+        route_taken_ = false;
+        edit_note_ = 0;
+        snapshot_battery();
+    }
     void edit_tick(uint64_t now) {
+        if (ed_ == Ed::Route && route_taken_) return route_tick(now);
         if (ed_ == Ed::None) {
             start_edit(now);
             return;
@@ -534,6 +574,7 @@ private:
             if (now - ed_at_ >= kEditGiveUp) {   // not taken: let it go
                 if (ed_ == Ed::Param) done_serial_[ed_unit_][ed_slot_] = ed_serial_;
                 else if (ed_ == Ed::Mode) mode_done_[ed_unit_] = ed_serial_;
+                else if (ed_ == Ed::Route) route_done_[ed_unit_] = ed_serial_;
                 else bypass_done_[ed_unit_] = ed_serial_;
                 ed_ = Ed::None;
                 edit_note_ = 2;
@@ -552,6 +593,9 @@ private:
             ed_ = Ed::None;
             edit_note_ = 0;
             snapshot_battery();
+            break;
+        case Ed::Route:   // taken: then the OS reloads what it reroutes (route_tick)
+            route_taken_ = true;
             break;
         case Ed::KeyDown:
             send_key(ed_unit_ | 0x80, now);
@@ -572,6 +616,20 @@ private:
         }
     }
     void start_edit(uint64_t now) {
+        // the configuration's routing: a SysEx parameter change on unit 4, the configuration, as the bypass mode
+        for (int k = 0; k < 3; k++) {
+            if (wants_.route_serial[k] == route_done_[k]) continue;
+            if (wants_.route_field[k] < 0 || m_->peek(kRouteAddr[k]) == wants_.route[k]) {
+                route_done_[k] = wants_.route_serial[k];
+                continue;
+            }
+            if (!sysex_on()) return drop_edits();
+            const uint8_t b[4] = {4, uint8_t(wants_.route_field[k]), 0, wants_.route[k]};
+            sysex(1, b, 4, now);
+            ed_unit_ = k, ed_serial_ = wants_.route_serial[k];
+            ed_ = Ed::Route, route_taken_ = false;
+            return;
+        }
         // what a bypass does (the configuration's (b)ypass (k)ill field for the unit): a SysEx parameter change
         // on unit 4, the configuration; the OS applies it at once, to a unit bypassed now as well
         for (int u = 0; u < 4; u++) {
@@ -866,12 +924,14 @@ private:
         pub_.write(p);
     }
 
-    enum class Ed { None, Param, Mode, KeyDown, KeyUp };
+    enum class Ed { None, Param, Mode, Route, KeyDown, KeyUp };
 
     std::unique_ptr<Machine> m_;
     ensoniq::AnalogStage* analog_ = nullptr;
     Edits wants_;
-    uint32_t done_serial_[4][kSlots] = {}, bypass_done_[4] = {}, mode_done_[4] = {};
+    uint32_t done_serial_[4][kSlots] = {}, bypass_done_[4] = {}, mode_done_[4] = {}, route_done_[3] = {};
+    mutable std::atomic<uint32_t> holds_{0};   // set_holds: per unit (byte u) 0 as it is, 1 dry, 2 silent
+    bool route_taken_ = false;         // Ed::Route: the OS has the message, and is reloading
     Ed ed_ = Ed::None;
     int ed_unit_ = 0, ed_slot_ = 0, presses_ = 0, edit_note_ = 0;
     uint32_t ed_serial_ = 0, load_gen_ = 0;

@@ -4,6 +4,8 @@
 #include "../core/engine.hpp"
 #include "../core/catalog.h"
 #include "../core/pagereader.h"
+#include "../../ensoniq/effect_types.hpp"
+#include "../../shared/core/routing.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -28,6 +30,8 @@ enum P {
     ModeA, ModeB, ModeC, ModeD,         // what a bypass does: the configuration's (b)ypass (k)ill field per unit
     Slot0,                              // unit u's slot k (field k + 1) is Slot0 + u * kSlots + k
     AnalogOn = Slot0 + 4 * kSlots,      // the analog model switch (core/analog_stage.hpp)
+    RouteABCD, RouteAB, RouteCD,        // the configuration's routing fields (dp4::kRouteAddr)
+    SoloA, SoloB, SoloC, SoloD,         // the strip's Solo (the plugin's: Engine::set_holds)
     NumParams
 };
 constexpr int slot_param(int u, int k) { return Slot0 + u * kSlots + k; }
@@ -96,6 +100,40 @@ bool preset_kind(int arrangement, int u, dp4::PresetKind* k) {
     case 3: *k = dp4::PresetKind::U1; return true;
     default: return false;
     }
+}
+
+// What each algorithm is, for the preset menus' headings (../../ensoniq/effect_types.hpp): our reading of its name,
+// by its number in the OS's list (PageReader::algorithm_name, 1.15). The tests and the blank last entry are Utility.
+using ensoniq::Fx;
+constexpr Fx kAlgFx[] = {
+    Fx::Utility,  Fx::Hall,     Fx::Room,     Fx::Room,     Fx::NonLin,      // No Effect, Hall Reverb, Large/Small Room Rev, NonLin Reverb1
+    Fx::Plate,    Fx::Plate,    Fx::NonLin,   Fx::NonLin,   Fx::Delay,       // Large/Small Plate, Gated Reverb, Reverse Reverb, MultiTap Delay
+    Fx::Delay,    Fx::Delay,    Fx::EqFilter, Fx::Amp,      Fx::Amp,         // Dual Delay, Tempo Delay, Parametric EQ, Guitar Amp 1, VCF-Distortion
+    Fx::Amp,      Fx::Amp,      Fx::Dynamics, Fx::Dynamics, Fx::Dynamics,    // SpeakerCabinet, Rotating Spkr, EQ-Compressor, Inv.Compressor, Expander
+    Fx::Dynamics, Fx::PitchMod, Fx::PitchMod, Fx::PitchMod, Fx::PitchMod,    // InversExpander, 8 Voice Chorus, EQ-Chorus-DDL, Flanger, Phaser - DDL
+    Fx::PitchMod, Fx::PitchMod, Fx::Amp,      Fx::EqFilter, Fx::Utility,     // PitchShift-DDL, PitchShifter, Guitar Amp 2, VandrPolFilter, Sine/Noise Gen
+    Fx::Utility,  Fx::Utility,  Fx::EqFilter, Fx::EqFilter, Fx::EqFilter,    // ESP SplashTest, ESP DRAM Test, Vocoder Low, Mid1, Mid2
+    Fx::EqFilter, Fx::PitchMod, Fx::PitchMod, Fx::PitchMod, Fx::PitchMod,    // Vocoder High, Pitch Shift 2U (both parts), EQ-Tremolo-DDL, EQ-Vibrato-DDL
+    Fx::Spatial,  Fx::Dynamics, Fx::Dynamics, Fx::Delay,    Fx::Delay,       // EQ-Panner-DDL, De-esser, Ducker / Gate, 3.3 sec DDL 2U (both parts)
+    Fx::Amp,      Fx::NonLin,   Fx::PitchMod, Fx::PitchMod, Fx::Utility,     // TunableSpeaker, NonLin Reverb2, EQ-Flanger-DDL, FastPitchShift, DRAM write tst
+    Fx::Amp,      Fx::Utility,  Fx::Utility,  Fx::Delay,    Fx::NonLin,      // Guitar Amp 3, DCR test, REV test, EQ-DDL-withLFO, ReverseReverb2
+    Fx::EqFilter, Fx::PitchMod, Fx::PitchMod, Fx::Dynamics, Fx::NonLin,      // Rumble Filter, Ring Modulator, Octave Divider, Keyed Expander, NonLin Reverb3
+    Fx::Utility,  Fx::Utility,                                               // Sweep I/O Test, (blank)
+};
+static_assert(std::size(kAlgFx) == dp4::PageReader::kAlgorithms, "a type for every algorithm");
+// A preset's menu heading, from the algorithm (byte 0) of each unit's block in its record (Catalog::predict_preset
+// puts unit u's at the record's byte 17 + kUnitBase[u] - kUnitBase[0]); "" where there is no record.
+std::string preset_type(const uint8_t* ram, const uint8_t* data, dp4::PresetKind k, int n) {
+    int len = 0;
+    const uint8_t* r = dp4::Catalog::preset_record(ram, data, k, n, &len);
+    if (!r) return "";
+    const int units = k == dp4::PresetKind::U1 ? 1 : k == dp4::PresetKind::U2 ? 2 : 4;
+    Fx f[4];
+    for (int u = 0; u < units; u++) {
+        const int a = r[17 + dp4::Catalog::kUnitBase[u] - dp4::Catalog::kUnitBase[0]];
+        f[u] = a < dp4::PageReader::kAlgorithms ? kAlgFx[a] : Fx::Utility;
+    }
+    return ensoniq::preset_heading(f, units);
 }
 
 class Dp4Machine final : public kit::Machine {
@@ -264,6 +302,25 @@ public:
             const bool byp = slot_keeps_[u] && bypassed_[u];
             o.param[size_t(BypassA + u)] = !byp ? " " : mode_[u] ? "silent" : "dry";
             if (slot_mode_[u]) o.param[size_t(ModeA + u)] = " ";
+            o.param[size_t(SoloA + u)] = " ";
+        }
+        // the strip (Info::units): the configuration's routing fields as the OS prints them, where the configuration
+        // has them and the value is one to choose (not a pair's "Not Available": one program on both units); the
+        // routing drawn, and a note on each card whose unit takes no preset of its own
+        for (int k = 0; k < 3; k++) {
+            const auto& nm = route_names_[size_t(k)];
+            if (route_field_[k] >= 0 && route_val_[k] <= route_top(k) && route_val_[k] < int(nm.size()))
+                o.param[size_t(RouteABCD + k)] = nm[size_t(route_val_[k])];
+        }
+        o.routing = route_line_;
+        o.unit_notes.assign(4, "");
+        for (int u = 0; u < 4; u++) {
+            if (!(slot_own_ >> u & 1)) {
+                if (u > 0 && (slot_own_ >> (u - 1) & 1)) o.unit_notes[size_t(u)] = std::string("runs with Unit ") + char('A' + u - 1);
+                continue;
+            }
+            const dp4::Catalog::Algorithm* al = catalog_->algorithm(slot_alg_[u]);
+            if (!(slot_units_ >> u & 1) && al) o.unit_notes[size_t(u)] = tidy(al->name, 16) + "  (the configuration's)";
         }
         // the parameters: named from the catalog for the unit's algorithm, the value as the unit's page prints
         // it; from the latest RAM copy, or, while a load is on its way, from what it will load (predict())
@@ -294,23 +351,23 @@ public:
         return o;
     }
 
-    // The menu: the 50 configurations, then the 4U presets (configuration 50 with the preset on unit A)
-    // and the 2U presets (configuration 51, unit A), 0-49 the user's and 50-99 the ROM's, a column each.
-    // Names as the unit holds them now (RAM and the data EPROM).
+    // Three menus: the 50 user configurations; the 4U presets (configuration 50 with the preset on unit A),
+    // and the 2U presets (configuration 51, unit A), 0-49 the user's and 50-99 the ROM's, each under its type
+    // (preset_type). Names as the unit holds them now (RAM and the data EPROM).
     std::vector<kit::Preset> presets() const override {
         refresh();
         std::vector<kit::Preset> out;
         char nm[17];
         for (int c = 0; c < 50; c++)
             if (dp4::config_name(ram_.data(), data_.data(), c, nm))
-                out.push_back({num2(c) + " " + tidy(nm, 16), {float(c), -1, -1, -1, -1}, -1, "Configurations 00-49"});
+                out.push_back({num2(c) + " " + tidy(nm, 16), {float(c), -1, -1, -1, -1}, -1, "", "Configurations"});
         const struct { const char* tag; dp4::PresetKind kind; int config; } sets[] = {
             {"4U", dp4::PresetKind::U4, 50}, {"2U", dp4::PresetKind::U2, 51}};
         for (auto& s : sets)
             for (int n = 0; n < 100; n++)
                 if (dp4::preset_name(ram_.data(), data_.data(), s.kind, n, nm))
                     out.push_back({std::string(s.tag) + " " + num2(n) + " " + tidy(nm, 16), {float(s.config), float(n), -1, -1, -1}, -1,
-                                   std::string(s.tag) + (n < 50 ? " user 00-49" : " ROM 50-99")});
+                                   preset_type(ram_.data(), data_.data(), s.kind, n), std::string(s.tag) + " Presets"});
         return out;
     }
 
@@ -419,15 +476,22 @@ private:
     // names or a unit's slots' algorithm change: the editor rebuilds its menus only then.
     std::shared_ptr<const std::vector<kit::Readouts::Choice>> choices() const {
         const Lists& ls = lists();
-        if (choices_ && choices_alg_ == slot_alg_ && choices_lists_ == lists_gen_) return choices_;
+        if (choices_ && choices_alg_ == slot_alg_ && choices_lists_ == lists_gen_ && choices_routes_ == route_names_gen_) return choices_;
         auto v = std::make_shared<std::vector<kit::Readouts::Choice>>(size_t(NumParams));
-        // menus in the unit's banks: configurations 0-49 the user's, 50-51 the ROM's; presets 00-49 and 50-99
+        // configurations in the unit's banks, 0-49 the user's and 50-51 the ROM's; presets by type (preset_type)
         (*v)[Config].names = ls.config;
         (*v)[Config].columns = kit::columns(ls.config.size(), {{0, "User 00-49"}, {50, "ROM 50-51"}});
+        for (int k = 0; k < 3; k++) {   // the routing fields: the OS's names, up to the last one to choose
+            auto& c = (*v)[size_t(RouteABCD + k)];
+            const auto& nm = route_names_[size_t(k)];
+            const int top = route_top(k);
+            for (int n = 0; n <= top && n < int(nm.size()); n++) c.names.push_back(nm[size_t(n)]);
+            c.top = top;
+        }
         for (int u = 0; u < 4; u++) {
             auto& c = (*v)[size_t(PresetA + u)];
             c.names = ls.preset[size_t(u)];
-            if (!c.names.empty()) c.columns = kit::columns(c.names.size(), {{0, "User 00-49"}, {51, "ROM 50-99"}});   // after "the configuration's"
+            if (!c.names.empty()) c.columns = ls.type[size_t(u)];
         }
         for (int u = 0; u < 4; u++) {
             const dp4::Catalog::Algorithm* al = catalog_->algorithm(slot_alg_[u]);
@@ -447,6 +511,7 @@ private:
         choices_ = std::move(v);
         choices_alg_ = slot_alg_;
         choices_lists_ = lists_gen_;
+        choices_routes_ = route_names_gen_;
         return choices_;
     }
     // The program names, as the unit holds them now (the user's in its RAM, the rest in the data EPROM): the
@@ -456,7 +521,8 @@ private:
     struct Lists {
         std::vector<std::string> config;
         std::array<std::vector<std::string>, 4> preset;
-        bool operator==(const Lists& o) const { return config == o.config && preset == o.preset; }
+        std::array<kit::Columns, 4> type;   // each preset's heading (preset_type), "" for "the configuration's"
+        bool operator==(const Lists& o) const { return config == o.config && preset == o.preset && type == o.type; }
     };
     const Lists& lists() const {
         if (lists_ok_ && lists_serial_ == snap_.serial && lists_arr_ == slot_arr_ && lists_units_ == slot_units_) return lists_;
@@ -469,9 +535,13 @@ private:
             dp4::PresetKind k;
             if (!(slot_units_ >> u & 1) || !preset_kind(slot_arr_, u, &k)) continue;
             auto& p = n.preset[size_t(u)];
+            auto& t = n.type[size_t(u)];
             p.push_back("the configuration's");
-            for (int v = 0; v < 100; v++)
+            t.push_back("");
+            for (int v = 0; v < 100; v++) {
                 p.push_back(num2(v) + (dp4::preset_name(ram_.data(), data_.data(), k, v, nm) && tidy(nm, 16).size() ? " " + tidy(nm, 16) : ""));
+                t.push_back(preset_type(ram_.data(), data_.data(), k, v));
+            }
         }
         if (!(n == lists_)) lists_ = std::move(n), lists_gen_++;
         return lists_;
@@ -566,6 +636,102 @@ private:
             mode_field_[u] = reader_->find_field(4, uint16_t(0x497e + u));
             edited_[u] = (snap_own_ >> u & 1) && (flags & 0x04) != 0;
         }
+        read_routing();
+    }
+    // The configuration's routing, from the copy: its fields (dp4::kRouteAddr) and their names as the OS prints them
+    // (each value put in a copy of the RAM and drawn by the OS's page drawer, on the side reader: again only where
+    // the fields or the number of sources change); the routing line (shared/core/routing.hpp) drawn over the strip
+    // and from which Solo is worked out (update_holds).
+    void read_routing() const {
+        sources_ = ram_[size_t(dp4::kSourcesAddr - 0x4000)];
+        int key = sources_;
+        for (int k = 0; k < 3; k++) {
+            route_field_[k] = reader_->find_field(4, dp4::kRouteAddr[k]);
+            route_val_[k] = ram_[size_t(dp4::kRouteAddr[k] - 0x4000)];
+            key = key * 64 + (route_field_[k] + 1);
+        }
+        if (key != route_names_key_) {
+            route_names_key_ = key;
+            std::vector<uint8_t> scratch = ram_;
+            for (int k = 0; k < 3; k++) {
+                auto& nm = route_names_[size_t(k)];
+                nm.clear();
+                dp4::PageReader::Field f;
+                if (route_field_[k] < 0 || !reader_->field(4, route_field_[k], &f)) continue;
+                for (int x = f.min; x <= f.max && x < 16; x++) {
+                    scratch[size_t(dp4::kRouteAddr[k] - 0x4000)] = uint8_t(x);
+                    side_->load(scratch.data());
+                    dp4::PageReader::Field g;
+                    nm.push_back(side_->field(4, route_field_[k], &g) ? tidy(g.reading, sizeof g.reading) : std::to_string(x));
+                }
+            }
+            predicted_gen_ = ~0u;   // the side reader is the predictions' too: worked out again at the next load
+            route_names_gen_++;
+        }
+        // the line: a pair of units joined as the configuration says ([X~Y] serial, [X+Y] parallel, feedback), one
+        // box where the pair runs one program (its second unit has no fields of its own)
+        auto own = [&](int u) { return (snap_own_ >> u & 1) != 0; };
+        auto pair = [&](int x, int r) {
+            const std::string X(1, char('A' + x)), Y(1, char('A' + x + 1));
+            if (!own(x + 1)) return X + Y;
+            switch (r) {
+            case 0: return X + ">" + Y;
+            case 1: return "(" + X + "+" + Y + ")";
+            case 2: case 3: return "{" + X + ">" + Y + "}";
+            default: return X + Y;
+            }
+        };
+        const bool monoAB = ram_[size_t(0x497A - 0x4000)] == 1, monoCD = ram_[size_t(0x497B - 0x4000)] == 1;
+        const std::string inAB = monoAB ? "1" : "1/2", inCD = monoCD ? "3" : "3/4";
+        // a pair's own two lanes, input k + 1 to the first unit and k + 2 to the second; their outputs apart (dual
+        // mono) or mixed to the pair's stereo outputs
+        auto lanes = [&](int x, int sel) {
+            const std::string a(1, char('1' + x)), b(1, char('2' + x)), both = a + "/" + b;
+            if (!own(x + 1)) return both + ":" + std::string(1, char('A' + x)) + char('B' + x) + ":" + both;
+            return a + ":" + std::string(1, char('A' + x)) + ":" + (sel ? both : a) + "|" + b + ":" + std::string(1, char('B' + x)) + ":" +
+                   (sel ? both : b);
+        };
+        std::string line;
+        switch (sources_) {
+        case 0:   // 1 Source, 12 > ABCD: the pairs in series or side by side
+            line = route_val_[0] == 1 ? inAB + ":(" + pair(0, route_val_[1]) + "+" + pair(2, route_val_[2]) + "):Out"
+                                      : inAB + ":" + pair(0, route_val_[1]) + ">" + pair(2, route_val_[2]) + ":Out";
+            break;
+        case 1:   // 2 Source, 12 > AB, 34 > CD
+            line = inAB + ":" + pair(0, route_val_[1]) + ":1/2|" + inCD + ":" + pair(2, route_val_[2]) + ":3/4";
+            break;
+        case 2:   // 3 Source, 1 > A, 2 > B, 34 > CD
+            line = lanes(0, route_val_[1]) + "|" + inCD + ":" + pair(2, route_val_[2]) + ":3/4";
+            break;
+        case 3:   // 4 Source, each unit its own input
+            line = lanes(0, route_val_[1]) + "|" + lanes(2, route_val_[2]);
+            break;
+        default: break;
+        }
+        if (kit::routing::parse(line).empty()) line.clear();
+        if (line != route_line_) {
+            route_line_ = line;
+            update_holds();
+        }
+    }
+    // the highest value of routing field k to choose: a unit routing's feedback2 (the rest the OS's own: "cant see
+    // this", "Not Available"), else its last
+    int route_top(int k) const {
+        const int n = int(route_names_[size_t(k)].size());
+        return n > 4 ? 3 : n - 1;
+    }
+    // Solo (the plugin's, not the unit's): what each unit is held at (Engine::set_holds, Machine::hold_levels), worked
+    // out from the routing (kit::routing::solo_plan): the units a soloed one is heard through pass their input on, as
+    // the OS's bypass leaves them; the rest are silent, as its kill. Only units that run a program of their own solo.
+    void update_holds() const {
+        std::string soloed;
+        for (int u = 0; u < 4; u++)
+            if ((solo_ >> u & 1) && (snap_own_ >> u & 1)) soloed += char('A' + u);
+        uint8_t h[4] = {};
+        if (!soloed.empty())
+            for (auto& [tag, how] : kit::routing::solo_plan(kit::routing::parse(route_line_), soloed))
+                if (tag >= 'A' && tag <= 'D') h[tag - 'A'] = uint8_t(how);
+        engine_.set_holds(h);
     }
 
     // What the OS holds and the host does not: offered for the host to adopt (PanelState::adopt). Built up
@@ -621,6 +787,12 @@ private:
                     offered_raw_[u][k] = s.value;
                 }
             }
+            for (int k = 0; k < 3; k++) {   // the configuration's routing
+                const int i = RouteABCD + k, x = route_val_[k];
+                if (route_field_[k] < 0 || x > route_top(k) || std::lround(believed(i)) == x || offered_route_[k] == x) continue;
+                put(i, float(x));
+                offered_route_[k] = x;
+            }
         }
         if (any) adopt_serial_++;
     }
@@ -630,6 +802,7 @@ private:
             offer_vec_[size_t(BypassA + u)] = std::nanf("");
             offer_vec_[size_t(ModeA + u)] = std::nanf("");
             offered_byp_[u] = offered_mode_[u] = -1;
+            if (u < 3) offer_vec_[size_t(RouteABCD + u)] = std::nanf(""), offered_route_[u] = -1;
             for (int k = 0; k < kSlots; k++) {
                 offer_vec_[size_t(slot_param(u, k))] = std::nanf("");
                 offered_raw_[u][k] = kNone;
@@ -660,6 +833,18 @@ private:
             return true;
         };
         if (reload) withdraw_units();   // the target changes: what the OS holds now is about to go
+        int solo = 0;   // Solo: held at once, whatever loads (Engine::set_holds)
+        for (int u = 0; u < 4; u++) solo |= (v[size_t(SoloA + u)] > 0.5f ? 1 : 0) << u;
+        if (solo != solo_) solo_ = solo, update_holds();
+        for (int k = 0; k < 3 && !reload; k++) {   // the configuration's routing
+            const int i = RouteABCD + k;
+            if (!moved(i) || route_field_[k] < 0) continue;
+            edits_.route[k] = uint8_t(std::clamp(int(std::lround(v[size_t(i)])), 0, std::max(0, route_top(k))));
+            edits_.route_field[k] = int8_t(route_field_[k]);
+            edits_.route_serial[k]++;
+            offered_route_[k] = -1;
+            sent = true;
+        }
         for (int i = 0; i < NumParams; i++)
             if (moved(i) || (i <= PresetD && std::fabs(v[size_t(i)] - host_seen_[size_t(i)]) > 1e-6f)) offer_vec_[size_t(i)] = std::nanf("");
         for (int u = 0; u < 4 && !reload; u++) {
@@ -755,6 +940,13 @@ private:
     mutable int posted_raw_[4][kSlots] = {};
     mutable int offered_raw_[4][kSlots] = {};
     mutable int offered_byp_[4] = {-1, -1, -1, -1};
+    // the configuration's routing (read_routing): sources less one ($4979), each field's number in the configuration
+    // (-1 none), value and names; the line drawn; the Solo switches (bit u) and what was offered
+    mutable int sources_ = -1, route_field_[3] = {-1, -1, -1}, route_val_[3] = {}, route_names_key_ = -1;
+    mutable std::array<std::vector<std::string>, 3> route_names_;
+    mutable uint32_t route_names_gen_ = 0, choices_routes_ = ~0u;
+    mutable std::string route_line_;
+    mutable int solo_ = 0, offered_route_[3] = {-1, -1, -1};
     mutable std::vector<float> offer_vec_;
     mutable float hist_[NumParams][kHist] = {};   // values on offer at any time since the host's last set_params
     mutable int hist_n_[NumParams] = {};
@@ -818,44 +1010,65 @@ kit::Info make_info() {
             i.params.push_back({id, name, K::Float, 0, 1, 0, {}, ""});
         }
     i.params.push_back({"analog", "Analog model", K::Bool, 0, 1, 1, {}, ""});
-    // one box as wide as two over every page: the configuration, then "Inputs" (what feeds inputs 3/4, the four
-    // input pots) and "Outputs" (which outputs the host hears, the four output pots), so the box's halves split
-    // between the two (rows of channels nobody hears are hidden, readouts())
+    // the configuration's routing fields, named as its pages name them (readouts(): which of them it has, and their
+    // names, change with the number of sources)
+    i.params.push_back({"routeABCD", "AB - CD routing", K::Int, 0, 1, 0, {}, ""});
+    i.params.push_back({"routeAB", "AB routing", K::Int, 0, 3, 0, {}, ""});
+    i.params.push_back({"routeCD", "CD routing", K::Int, 0, 3, 0, {}, ""});
+    for (int u = 0; u < 4; u++) i.params.push_back({std::string("solo") + kUnit[u], std::string("Solo ") + kUnit[u], K::Bool, 0, 1, 0, {}, ""});
+    // the boxes (each page must fit 900 pt). "Configuration" over every page is the strip (Info::units): the
+    // configuration and the kit's Mix, a card per unit (its preset, Bypass and Solo), the routing drawn, and the
+    // configuration's routing fields. A page per unit: its box as wide as two, the preset, bypass mode, then its
+    // parameters down the left half and on down the right. A page "I/O": "Inputs" (what feeds inputs 3/4, the four
+    // input pots) and "Outputs" (which outputs the host hears, the four output pots), the box's halves split between
+    // the two (rows of channels nobody hears are hidden, readouts()), and the analog model.
     kit::group(i.params, "Configuration",
-               {{"config", "Configuration"}, {"analog", "Analog model"}, {"inputs34", "Inputs 3/4"}, {"input1", "Input 1"}, {"input2", "Input 2"},
-                {"input3", "Input 3"}, {"input4", "Input 4"}, {"outputs", "Host hears"}, {"output1", "Output 1"},
-                {"output2", "Output 2"}, {"output3", "Output 3"}, {"output4", "Output 4"}});
+               {{"config", "Configuration"}, {"presetA", "Unit A"}, {"presetB", "Unit B"}, {"presetC", "Unit C"}, {"presetD", "Unit D"},
+                {"routeABCD", "AB - CD"}, {"routeAB", "AB"}, {"routeCD", "CD"}});
+    kit::group(i.params, "I: I/O",
+               {{"analog", "Analog model"}, {"inputs34", "Inputs 3/4"}, {"input1", "Input 1"}, {"input2", "Input 2"}, {"input3", "Input 3"},
+                {"input4", "Input 4"}, {"outputs", "Host hears"}, {"output1", "Output 1"}, {"output2", "Output 2"}, {"output3", "Output 3"},
+                {"output4", "Output 4"}});
     for (auto& p : i.params)
         if (p.id == "inputs34" || (p.id.size() == 6 && p.id.compare(0, 5, "input") == 0)) p.section = "Inputs";
         else if (p.id == "outputs" || (p.id.size() == 7 && p.id.compare(0, 6, "output") == 0 && p.id[6] != 's'))
             p.section = "Outputs";
-    i.wide_groups.push_back("Configuration");
-    // a page per unit: its box as wide as two, the preset, bypass and mode, then its parameters down the left
-    // half and on down the right; the Configuration box above it on every page
     for (int u = 0; u < 4; u++) {
         const std::string g = std::string(1, kUnit[u]) + ": Unit " + kUnit[u];
         for (auto& p : i.params) {
-            const bool mine = p.id == std::string("preset") + kUnit[u] || p.id == std::string("bypass") + kUnit[u] ||
-                              p.id == std::string("mode") + kUnit[u] ||
-                              (p.id.size() == 7 && p.id.compare(0, 4, "slot") == 0 && p.id[4] == kUnit[u]);
+            const bool mine = p.id == std::string("mode") + kUnit[u] || (p.id.size() == 7 && p.id.compare(0, 4, "slot") == 0 && p.id[4] == kUnit[u]);
             if (!mine) continue;
             p.group = g;
-            p.short_name = p.id[0] == 'p' ? "Preset" : p.id[0] == 'b' ? "Bypass" : p.id[0] == 'm' ? "Bypass mode"
-                                                                                  : "Param " + std::to_string(std::stoi(p.id.substr(5)));
-            p.group_pos = p.id[0] == 'p' ? 0 : p.id[0] == 'b' ? 1 : p.id[0] == 'm' ? 2 : 2 + std::stoi(p.id.substr(5));
+            p.short_name = p.id[0] == 'm' ? "Bypass mode" : "Param " + std::to_string(std::stoi(p.id.substr(5)));
+            p.group_pos = p.id[0] == 'm' ? 2 : 2 + std::stoi(p.id.substr(5));
         }
         i.groups.push_back(g);
         i.pages.push_back({std::string("Unit ") + kUnit[u], std::string(1, kUnit[u]) + ": "});
         i.wide_groups.push_back(g);
     }
     i.groups.insert(i.groups.begin(), "Configuration");
+    i.groups.push_back("I: I/O");
+    i.wide_groups.push_back("I: I/O");
+    i.pages.push_back({"I/O", "I: "});
+    {
+        using U = kit::Info::Units;
+        i.units.group = "Configuration";
+        i.units.first_line = {"config", "mix"};
+        i.units.per_row = 2;
+        for (int u = 0; u < 4; u++) {
+            const std::string X(1, kUnit[u]);
+            U::Unit c{"Unit " + X, X, "preset" + X, "bypass" + X, "solo" + X, u};
+            i.units.units.push_back(c);
+        }
+    }
     // the slots are soft: each row takes the name the unit's algorithm gives the field (Readouts::label) and
     // is hidden where the algorithm has no such field; the host keeps the table's names
     for (auto& p : i.params)
         if (p.id.size() == 7 && p.id.compare(0, 4, "slot") == 0) p.soft = true;
-    // programs by name (the ROMs' and the unit's), never a bare number: left out while the machine gives none
+    // programs by name (the ROMs' and the unit's), never a bare number: left out while the machine gives none; the
+    // routing fields by the OS's names
     for (auto& p : i.params)
-        if (p.id == "config" || (p.id.size() == 7 && p.id.compare(0, 6, "preset") == 0)) p.listed = true;
+        if (p.id == "config" || (p.id.size() == 7 && p.id.compare(0, 6, "preset") == 0) || p.id.compare(0, 5, "route") == 0) p.listed = true;
     // The kit's Mix, one wet/dry for the whole machine, beside the units' own Mix fields: two or four units run
     // in serial and parallel routings, so no one unit's Mix takes the sound from dry to wet (a 2U chain's
     // second unit follows the first). It defaults to 100 % wet; its dry is delayed by the latency told.
@@ -871,7 +1084,8 @@ kit::Info make_info() {
         {"presetA",
          "A preset of unit A's own, as a program change on channel 1 loads it, or -1 for the configuration's. In a "
          "configuration of one 4U unit it is a 4U preset, of two pairs a 2U preset, of single units a 1U preset "
-         "(0-49 the user presets, 50-99 the ROM's); the list shows that table's names as the unit holds them."},
+         "(0-49 the user presets, 50-99 the ROM's); the list shows that table's names as the unit holds them, under "
+         "the type of the algorithms its units run (Hall, Plate, Delay, Amp/Speaker...: ensoniq/effect_types.hpp)."},
         {"presetB", "Unit B's preset (channel 2), or -1 for the configuration's: only in configurations where B runs "
                     "on its own (1U)."},
         {"presetC", "Unit C's preset (channel 3), or -1 for the configuration's: in configurations of two pairs (a 2U "
@@ -887,6 +1101,25 @@ kit::Info make_info() {
          "nothing is plugged into Output 3 (the DP/4+ manual's jack section; on the DP/4+ board each pair joins "
          "outputs 1/2 at unity). In configurations of one 4U unit, outputs 1/2 carry the whole unit and 3/4 are "
          "muted, as on the DP/4+ board, so 1/2 and 3/4 then hears outputs 1/2."},
+        {"routeABCD",
+         "In configurations of one source (inputs 1/2 to all four units): whether pair AB feeds pair CD (serial) or the "
+         "two pairs run side by side (parallel), the configuration's AB - CD Routing page. Sent as a MIDI SysEx "
+         "parameter change on the configuration; the unit then reloads its programs (about 3 seconds), and the "
+         "configuration counts as edited."},
+        {"routeAB",
+         "How units A and B are joined, the configuration's AB Unit Routing page: serial (A into B), parallel, or one of "
+         "its two feedback routings (B's output fed back into A). In configurations of three and four sources, where A "
+         "and B each hear an input of their own, it is AB Output Select: their outputs apart (A to output 1, B to 2) or "
+         "mixed to outputs 1/2. Not shown where A and B run one program between them. Sent as AB - CD is."},
+        {"routeCD", "As AB, for units C and D (CD Unit Routing; with four sources, CD Output Select)."},
+        {"soloA",
+         "Hear unit A alone (the plugin's, not the unit's): the units A is heard through pass the signal on dry, as the "
+         "unit's own bypass leaves them, and the rest are silent, as its kill; held there however the unit's own levels "
+         "move, and let go as they were. With more than one soloed, all of them are heard. Only units with a program "
+         "of their own."},
+        {"soloB", "Hear unit B alone, as Solo A."},
+        {"soloC", "Hear unit C alone, as Solo A."},
+        {"soloD", "Hear unit D alone, as Solo A."},
         {"analog",
          "On (the default): the DP/4+ analog board around the converters, modelled from its schematic: the input "
          "stage's treble boost (pre-emphasis) before the A/D converter, so loud treble clips sooner, as on the unit, "

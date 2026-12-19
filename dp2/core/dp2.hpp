@@ -106,6 +106,31 @@ struct Machine {
     bool frozen_pc = false;                          // test harness: $16 always reads PC 0 (as tools/dp2sim.py)
     bool flat_ram = false;                           // test harness: 16 KB, every page aliased (as tools/dp2sim.py)
 
+    // Solo's level holds (the plugin's, not the OS's): unit u held as the OS's own bypass leaves it (how 1: its
+    // wet level $7C at 0, its dry level $7D at $7F80, where the bypass ramps it) or its kill (2: both at 0), or let
+    // go (0: what the OS wrote last put back). The OS's bypass and kill on unit B write its $7B too (0), on unit A
+    // they leave it [M: dp2byp, bypass b and k on and off on each unit of programs 50 and 2, the OS's GPR writes
+    // and the GPRs a second later]. While held, what the OS writes to those GPRs is kept aside and what it reads
+    // back is what it wrote (transfer_hook), as dp4::Machine::hold_levels does on the DP/4.
+    void hold_levels(int u, int how) {
+        if (u < 0 || u > 1) return;
+        how = std::clamp(how, 0, 2);
+        const uint8_t mask = how == 0 ? 0 : u == 1 ? 7 : 6;
+        for (int r = 0; r < 3; r++) {
+            const uint8_t bit = uint8_t(1 << r);
+            if ((mask & bit) && !(hold_mask[u] & bit)) hold_shadow[u][r] = esp[u].read_gpr(uint8_t(0x7B + r));
+            if (!(mask & bit) && (hold_mask[u] & bit)) esp[u].write_gpr(uint8_t(0x7B + r), hold_shadow[u][r]);
+        }
+        hold_mask[u] = mask, hold[u] = uint8_t(how);
+        for (int r = 0; r < 3; r++) apply_hold(u, r);
+    }
+    int held(int u) const { return u >= 0 && u < 2 ? hold[u] : 0; }
+    uint8_t hold[2] = {}, hold_mask[2] = {};         // hold_levels: how, and bit r = GPR $7B + r held
+    int32_t hold_shadow[2][3] = {};                  // what the OS wrote last to a held GPR
+    void apply_hold(int u, int r) {
+        if (hold_mask[u] >> r & 1) esp[u].write_gpr(uint8_t(0x7B + r), r == 2 && hold[u] == 1 ? 0x7F8000 : 0);
+    }
+
     explicit Machine(bool timed_halt = true)
         : esp{ensoniq::ES5510(esp_options(timed_halt)), ensoniq::ES5510(esp_options(timed_halt))},
           cpu(*this, hd6303::Variant::HD6303) {
@@ -206,6 +231,14 @@ struct Machine {
         HookCtx* h = static_cast<HookCtx*>(ctx);
         Machine* m = h->m;
         if ((sel == 0xA0 || sel == 0xE0) && addr == 0xF4) m->shadow[h->unit].memsiz = uint32_t(gpr) & 0xFFFFFF;
+        if (addr >= 0x7B && addr <= 0x7D && (m->hold_mask[h->unit] >> (addr - 0x7B) & 1)) {   // a held level (hold_levels)
+            if (sel == 0xA0 || sel == 0xE0) {
+                m->hold_shadow[h->unit][addr - 0x7B] = m->esp[h->unit].read_gpr(addr);
+                m->apply_hold(h->unit, addr - 0x7B);
+            } else if (sel == 0x80) {
+                m->esp[h->unit].set_gpr_latch(m->hold_shadow[h->unit][addr - 0x7B]);
+            }
+        }
         if (!m->on_write) return;
         if (sel == 0xA0 || sel == 0xE0) m->on_write({'G', h->unit, addr, uint64_t(uint32_t(gpr) & 0xFFFFFF), m->frames});
         if (sel == 0xC0 || sel == 0xE0) m->on_write({'I', h->unit, addr, instr, m->frames});
