@@ -883,6 +883,7 @@ kit::Info QrsMachine::make_info() {
         {"outputs", "Outputs", K::Choice, 0, 2, 0, {"1 / 2", "3 / 4", "1+3 / 2+4"}, ""},
         {"polarity", "Polarity", K::Choice, 0, 1, 0, {"as the unit", "all in phase"}, ""},
     };
+    kit::tempo_sync(i.params, {"revDelay", "reflDelay"});
     kit::group(i.params, "Reverb", {{"room", "Room size"}, {"time", "Reverb time"}, {"high", "High end"}, {"low", "Low end"}});
     kit::group(i.params, "Delays", {{"revDelay", "Reverb delay"}, {"revLevel", "Reverb level"},
                                     {"reflDelay", "1st refl. delay"}, {"reflLevel", "1st refl. level"}});

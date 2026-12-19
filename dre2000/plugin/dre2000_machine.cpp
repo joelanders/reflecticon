@@ -272,6 +272,7 @@ kit::Info make_info() {
         {"rtLow", "RT Low Freq Range", K::Choice, 0, 3, 2, lows, ""},
         {"rtHigh", "RT High Freq Range", K::Choice, 0, 3, 1, highs, ""},
     };
+    kit::tempo_sync(i.params, {"erflDelay", "preDelay", "subRevDelay", "t1", "t2"});
     // the boxes follow the remote's own brackets and keys
     kit::group(i.params, "Program", {{"program", "Program"}});
     kit::group(i.params, "Reverb Time", {{"reverbTime", "REVERB TIME"}, {"rtLow", "RT LOW FREQ RANGE"}, {"rtHigh", "RT HIGH FREQ RANGE"}});
