@@ -6,7 +6,7 @@ not a git repository):
 | Here | There | Changes |
 |---|---|---|
 | `core/dvp1.hpp`, `dvp1.cpp` | `core/` | none (the board: µPD7811 host, two TMS320M10s, mailboxes, converters, keys, LEDs) |
-| `core/tms32010.h`, `tms32010.cpp` | `core/` | none (our TMS32010 interpreter, see below) |
+| `shared/chips/tms32010/tms32010.h`, `tms32010.cpp` | `core/` | none (our TMS32010 interpreter, see below); moved to `shared/chips/` on 2026-12-18 when the H3000 came to use it |
 | `core/third_party/upd7810/*` + `LICENSE-mame-upd7810` | `core/third_party/upd7810/` | none (MAME's µPD7810 core as ported by Lemus; its README says from where) |
 | `core/settings.hpp` | — | new: the program record, the knob law and the panel's edit rules, from the firmware |
 | `core/keyplan.hpp`, `core/engine.hpp` | — | new: the timed key and knob plan, and the kit's rate bridge with the closed-loop panel driver |

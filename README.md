@@ -19,6 +19,7 @@ I've since added sixteen more early reverbs and delay units:
 * Eventide H949 Harmonizer
 * Eventide H910 Harmonizer
 * TC Electronic TC 2290
+* Eventide H3000 Ultra-Harmonizer
 
 The Lexicon 224 has a web demo (you still need to supply the ROMs): https://joelanders.github.io/reflecticon/
 
@@ -156,7 +157,7 @@ The other machines:
   isa-level-cpp        The fast version
   schematics
   web-demo
-rmx16/  dmx1580/  dn780/  sg323/  qrs/  sst282/  sp2016/  vverb/  dre2000/  dp4/  dp2/  dppro/  dvp1/  h949/  h910/  tc2290/
+rmx16/  dmx1580/  dn780/  sg323/  qrs/  sst282/  sp2016/  vverb/  dre2000/  dp4/  dp2/  dppro/  dvp1/  h949/  h910/  tc2290/  h3000/
   core/         the emulator
   plugin/       the plugin's machine definition and front panel
   tests/        check_machine: the machine against its ROMs

@@ -2,7 +2,7 @@
 # once released. Rflx is shared by every reflecticon plugin (the 224 first used it).
 add_library(dvp1_core STATIC
     core/dvp1.cpp
-    core/tms32010.cpp
+    ../shared/chips/tms32010/tms32010.cpp
     core/third_party/upd7810/upd7810.cpp
     core/third_party/upd7810/upd7810_opcodes.cpp
     core/third_party/upd7810/upd7810_table.cpp)
