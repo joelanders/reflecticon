@@ -24,7 +24,8 @@ env:
 jobs:
   macos:
     runs-on: macos-15
-    timeout-minutes: 60
+    # 50-57 min in December 2026, and two runs stopped at 60: a release tag build whose job is stopped publishes nothing
+    timeout-minutes: 90
     env:
       JUCE_DIR: ${{ github.workspace }}/../JUCE
     steps:
@@ -130,7 +131,7 @@ jobs:
 
   windows:
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 90   # 50-52 min in December 2026
     defaults:
       run:
         shell: bash
