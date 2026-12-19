@@ -431,6 +431,13 @@ jobs:
 
             macOS 11 or later, Apple silicon or Intel. The bundles are ad-hoc signed and not notarized, so macOS quarantines them after a download and refuses to open them.
 
+            **Quickest:** paste this into Terminal. It downloads this release's archive of every machine, checks it against its `.sha256`, and installs the plugins in `~/Library/Audio/Plug-Ins` and the apps in `~/Applications`. Nothing needs clearing: files downloaded with curl are not quarantined. To install only some machines, add their names at the end, e.g. `DP2 DPPro`. The script is [`install-macos.sh`](https://github.com/joelanders/reflecticon/blob/main/install-macos.sh) if you'd like to read it first.
+            ```
+            curl -fsSL https://raw.githubusercontent.com/joelanders/reflecticon/main/install-macos.sh | sh -s -- --version ${{ github.ref_name }}
+            ```
+
+            Or by hand:
+
             1. Unzip `<Name>-${{ github.ref_name }}-macOS.zip`. Then clear the quarantine on the unzipped folder by running this in Terminal (change the path if the folder is somewhere else), or double-click `macsetup_remove_quarantine.command` inside it:
                ```
                xattr -cr ~/Downloads/<Name>-${{ github.ref_name }}-macOS

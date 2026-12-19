@@ -10,7 +10,8 @@
 #     every other machine's check tool needs its ROMs, so that runs locally (shared/tests/sanitize.sh);
 #   - every machine's web module builds, and the test machine runs in Node set up as the page's
 #     AudioWorklet is (web/tests/node_check.mjs);
-#   - no ROM or firmware bytes in any machine's folder, shared/ or web/ (shared/tests/no_rom_bytes.py).
+#   - no ROM or firmware bytes in any machine's folder, shared/ or web/ (shared/tests/no_rom_bytes.py);
+#   - the macOS installer (install-macos.sh) parses as POSIX sh (the runner's sh is dash).
 name: Checks
 
 on:
@@ -81,6 +82,8 @@ jobs:
       - uses: actions/checkout@v5
       - name: No ROM bytes in the machine folders
         run: python3 shared/tests/no_rom_bytes.py
+      - name: The macOS installer parses as POSIX sh
+        run: sh -n install-macos.sh
 
   web:
     runs-on: ubuntu-latest
