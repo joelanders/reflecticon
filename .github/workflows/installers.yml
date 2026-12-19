@@ -1,0 +1,137 @@
+# The one-paste installers for Windows and Linux (install-windows.ps1, install-linux.sh), run for real
+# on each platform against published releases: one machine from a fixed release (piped or pasted as the
+# release notes give it), every machine from the newest, a replacement over an earlier install, a wrong
+# name that installs nothing; on Linux also a bare Ubuntu with wget and no curl, and on Windows both
+# PowerShells and the elevated copy. They need no ROMs and build nothing, so they take a few minutes.
+name: Installers
+
+on:
+  pull_request:
+    paths:
+      - 'install-*'
+      - '.github/workflows/installers.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'install-*'
+      - '.github/workflows/installers.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  KNOWN_RELEASE: v0.6.0-alpha.1
+  # the scripts send it to GitHub's API only: the runners share addresses, and calls without one are limited per address
+  REFLECTICON_GITHUB_TOKEN: ${{ github.token }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Parses as POSIX sh
+        run: sh -n install-linux.sh   # the runner's sh is dash
+
+      - name: One machine from a known release, piped as from curl
+        run: |
+          export REFLECTICON_VST3_DIR="$RUNNER_TEMP/one/vst3" REFLECTICON_APP_DIR="$RUNNER_TEMP/one/bin"
+          cat install-linux.sh | sh -s -- --version "$KNOWN_RELEASE" dp2
+          test -f "$REFLECTICON_VST3_DIR/ReflecticonDP2.vst3/Contents/x86_64-linux/ReflecticonDP2.so"
+          test -x "$REFLECTICON_APP_DIR/ReflecticonDP2"
+          echo "again, over the first install"
+          sh install-linux.sh --version "$KNOWN_RELEASE" ReflecticonDP2
+          test "$(ls "$REFLECTICON_VST3_DIR" | wc -l)" -eq 1
+
+      - name: Every machine from the newest release
+        run: |
+          export REFLECTICON_VST3_DIR="$RUNNER_TEMP/all/vst3" REFLECTICON_APP_DIR="$RUNNER_TEMP/all/bin"
+          sh install-linux.sh
+          want=$(sh install-linux.sh --list | grep -c '^  ')
+          plugins=$(ls -d "$REFLECTICON_VST3_DIR"/Reflecticon*.vst3 | wc -l)
+          apps=$(find "$REFLECTICON_APP_DIR" -maxdepth 1 -type f -name 'Reflecticon*' -perm -u+x | wc -l)
+          echo "machines $want, plugins $plugins, apps $apps"
+          test "$plugins" -eq "$want" && test "$apps" -eq "$want"
+
+      - name: A wrong name installs nothing
+        run: |
+          export REFLECTICON_VST3_DIR="$RUNNER_TEMP/none/vst3" REFLECTICON_APP_DIR="$RUNNER_TEMP/none/bin"
+          if sh install-linux.sh --version "$KNOWN_RELEASE" dp2 no-such-machine; then exit 1; fi
+          test ! -e "$RUNNER_TEMP/none"
+
+      - name: A bare Ubuntu with wget and no curl
+        run: |
+          docker run --rm -e REFLECTICON_GITHUB_TOKEN -e KNOWN_RELEASE -v "$PWD:/src:ro" ubuntu:24.04 sh -ec '
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wget ca-certificates > /dev/null
+            if command -v curl; then echo "curl is here"; exit 1; fi
+            sh /src/install-linux.sh --version "$KNOWN_RELEASE" DP2
+            test -f /root/.vst3/ReflecticonDP2.vst3/Contents/x86_64-linux/ReflecticonDP2.so
+            test -x /root/.local/bin/ReflecticonDP2'
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Parses in Windows PowerShell and PowerShell 7
+        shell: pwsh
+        run: |
+          foreach ($exe in 'powershell', 'pwsh') {
+            & $exe -NoProfile -Command '$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path install-windows.ps1), [ref]$null, [ref]$e); if ($e) { $e; exit 1 }'
+            if ($LASTEXITCODE) { throw "install-windows.ps1 does not parse in $exe" }
+          }
+
+      - name: One machine from a known release, as the release notes give it (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $t = "$env:RUNNER_TEMP\one"
+          & ([scriptblock]::Create((Get-Content -Raw install-windows.ps1))) -Version $env:KNOWN_RELEASE -Vst3Dir "$t\VST3" -AppDir "$t\apps" -NoShortcuts dp2
+          if (-not (Test-Path "$t\VST3\ReflecticonDP2.vst3\Contents\x86_64-win\ReflecticonDP2.vst3")) { throw 'no plugin' }
+          if (-not (Test-Path "$t\apps\ReflecticonDP2.exe")) { throw 'no app' }
+          if (Get-Item "$t\apps\ReflecticonDP2.exe" -Stream Zone.Identifier -ErrorAction SilentlyContinue) { throw 'the app is marked as from the internet' }
+
+      - name: Again, over the first install (PowerShell 7)
+        shell: pwsh
+        run: |
+          $t = "$env:RUNNER_TEMP\one"
+          & ([scriptblock]::Create((Get-Content -Raw install-windows.ps1))) -Version $env:KNOWN_RELEASE -Vst3Dir "$t\VST3" -AppDir "$t\apps" -NoShortcuts ReflecticonDP2
+          if (@(Get-ChildItem "$t\VST3").Count -ne 1) { throw 'expected one plugin' }
+
+      - name: The plugins copied by an elevated PowerShell
+        shell: powershell
+        run: |
+          $t = "$env:RUNNER_TEMP\elevated"
+          $env:REFLECTICON_ELEVATE = '1'
+          & ([scriptblock]::Create((Get-Content -Raw install-windows.ps1))) -Version $env:KNOWN_RELEASE -Vst3Dir "$t\VST3" -AppDir "$t\apps" -NoShortcuts DP2
+          if (-not (Test-Path "$t\VST3\ReflecticonDP2.vst3\Contents\x86_64-win\ReflecticonDP2.vst3")) { throw 'no plugin' }
+
+      - name: Every machine from the newest release, pasted as irm | iex, to the usual folders
+        shell: powershell
+        run: |
+          Get-Content -Raw install-windows.ps1 | Invoke-Expression
+          $want = 0
+          foreach ($r in (Invoke-RestMethod -UseBasicParsing -Headers @{ Authorization = "Bearer $env:REFLECTICON_GITHUB_TOKEN" } 'https://api.github.com/repos/joelanders/reflecticon/releases?per_page=1')) {
+            $want = @($r.assets | Where-Object { $_.name -like 'Reflecticon*-Windows-x64.zip' -and $_.name -notlike 'Reflecticon-All-*' }).Count
+            break
+          }
+          $plugins = @(Get-ChildItem "$env:CommonProgramFiles\VST3" -Directory -Filter 'Reflecticon*.vst3').Count
+          $apps = @(Get-ChildItem "$env:LOCALAPPDATA\Programs\Reflecticon" -File -Filter 'Reflecticon*.exe').Count
+          $links = @(Get-ChildItem (Join-Path ([Environment]::GetFolderPath('Programs')) 'Reflecticon') -Filter '*.lnk').Count
+          Write-Host "machines $want, plugins $plugins, apps $apps, Start menu entries $links"
+          if ($want -lt 1 -or $plugins -ne $want -or $apps -ne $want -or $links -ne $want) { throw 'not every machine was installed' }
+
+      - name: A wrong name installs nothing
+        shell: powershell
+        run: |
+          $t = "$env:RUNNER_TEMP\none"
+          try {
+            & ([scriptblock]::Create((Get-Content -Raw install-windows.ps1))) -Version $env:KNOWN_RELEASE -Vst3Dir "$t\VST3" -AppDir "$t\apps" dp2 no-such-machine
+            throw 'it did not stop'
+          } catch {
+            if ("$_" -notmatch 'no machine') { throw }
+          }
+          if (Test-Path $t) { throw 'something was installed' }
