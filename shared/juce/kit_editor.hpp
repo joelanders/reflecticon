@@ -109,6 +109,9 @@ private:
     int columns() const;
     int boxW() const;
     int chromeH() const;   // the window's height outside the rows (title, page buttons, presets, status)
+    bool hardwareTwoRows() const;   // the hardware view's bar takes two rows (a narrow panel)
+    int titleW(float size) const;   // the plugin's name's width at that size
+    void layoutHardware();
     std::vector<int> groupCounts(int& shared) const;   // rows shown, per group
     std::vector<int> shownGroups() const;              // the groups with rows shown, in order
     std::vector<Row*> boxRows(int g) const;            // a box's rows shown, in order
