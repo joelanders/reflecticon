@@ -272,6 +272,8 @@ kit::Info make_info() {
         {"rtLow", "RT Low Freq Range", K::Choice, 0, 3, 2, lows, ""},
         {"rtHigh", "RT High Freq Range", K::Choice, 0, 3, 1, highs, ""},
     };
+    // the unit's ms is 32 frames (core/dre2000.hpp kFs), 1.0169 real ms: a synced note lasts its true length
+    kit::tempo_sync(i.params, {"erflDelay", "preDelay", "subRevDelay", "t1", "t2"}, 32000.0 / dre2000::kFs);
     // the boxes follow the remote's own brackets and keys
     kit::group(i.params, "Program", {{"program", "Program"}});
     kit::group(i.params, "Reverb Time", {{"reverbTime", "REVERB TIME"}, {"rtLow", "RT LOW FREQ RANGE"}, {"rtHigh", "RT HIGH FREQ RANGE"}});
@@ -296,6 +298,10 @@ kit::Info make_info() {
         {"rtLow", "RT LOW FREQ RANGE: the reverb time at low frequencies, as a multiple of REVERB TIME."},
         {"rtHigh", "RT HIGH FREQ RANGE: the reverb time at high frequencies, as a multiple of REVERB TIME."},
     });
+    for (auto& p : i.params)   // why a delay synced to a note reads short
+        if (p.tempo_sync)
+            p.help += " The unit's ms is 1.017 true ms (32 samples at 31.47 kHz), so a time synced to a note reads a little less: "
+                      "a quarter note at 120 BPM reads 492 ms and lasts 500.";
     // The v.02 EPROM set (DBWBP's dump), in address order. Names as that dump has them.
     i.roms = {
         {"E12 (0000)", {2048}, {{"44eebf6f08f3b6adf73e1e4cdef58b7bead4ca1506f016c365232eb73b296d86", "v.02"}}, {"e12"}},
