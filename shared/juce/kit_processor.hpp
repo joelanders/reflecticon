@@ -104,6 +104,7 @@ private:
         size_t index = 0;
         const std::atomic<float>* knob = nullptr;
         const std::atomic<float>* choice = nullptr;
+        const std::atomic<float>* by = nullptr;   // Param::sync_by's value: the table a coded time's note is looked up in
         std::atomic<float> value{0.0f};
     };
     std::vector<std::unique_ptr<Synced>> synced_;

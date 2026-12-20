@@ -16,7 +16,8 @@
 //   6. kit::PanelBaker, the baked panel finish: after parts move, its update draws what a fresh bake
 //      of the same states draws, and a key pressed and let go leaves the panel as it was.
 //   7. tempo sync (kit::synced_value): a note's value in true ms and Hz, in a unit's own ms (sync_unit),
-//      within the parameter's range.
+//      as a code (tempo_sync_code: a knob's steps, a byte whose table the program picks), within the
+//      parameter's range.
 #define KIT_COUNT_ALLOCATIONS
 #include "stub/plugin/stub_machine.hpp"
 #include "host_checks.hpp"
@@ -604,6 +605,17 @@ int main(int argc, char** argv) {
         check(kit::synced_value(ms, 120, 4) == 999, "within the range: 1/1 at 120 BPM stops at 999");
         check(std::fabs(kit::synced_value(hz, 120, 1) - 2.0f) < 1e-6f && std::fabs(kit::synced_value(hz, 120, 16) - 0.125f) < 1e-6f,
               "a rate: one cycle per note, 1/4 at 120 BPM is 2 Hz, 4/1 is 0.125 Hz");
+        // a coded time: a knob's steps (a table), and a byte whose table another parameter picks
+        static const double steps[4] = {0, 10, 20, 40};
+        std::vector<kit::Param> cs{{"c", "c", kit::Param::Choice, 0, 3, 0, {"0", "10", "20", "40"}, ""},
+                                   {"k", "k", kit::Param::Int, 0, 255, 0, {}, ""}};
+        kit::tempo_sync_code(cs, {"c"}, [](double ms, float) { return kit::nearest_code(steps, ms); });
+        kit::tempo_sync_code(cs, {"k"}, [](double ms, float by) { return float(ms / (by + 1)); }, "c", 2.0);
+        check(cs[0].tempo_sync && kit::synced_value(cs[0], 120, 0.125) == 3 && kit::synced_value(cs[0], 600, 0.125) == 1,
+              "a knob's steps: 1/32 at 120 BPM (62.5 ms) is the 40 ms step, at 600 BPM (12.5 ms) the 10 ms step");
+        check(cs[1].sync_by == "c" && cs[1].sync_unit == 2.0 && kit::synced_value(cs[1], 120, 1, 1) == 125 &&
+                  kit::synced_value(cs[1], 120, 2, 0) == 255,
+              "a byte by another parameter's table: 1/4 at 120 BPM in 2 ms units, table 1, is 125; 1/2 stops at 255");
     }
 
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);

@@ -37,6 +37,8 @@ struct Param {
     std::string button;                 // its label
     bool tempo_sync = false;            // a time (ms) or rate (Hz) the host tempo may set (tempo_sync())
     double sync_unit = 1;               // tempo_sync: real ms (or Hz) in one ms (or Hz) of the unit's own count
+    float (*sync_code)(double ms, float by) = nullptr;   // tempo_sync on a coded time (tempo_sync_code())
+    std::string sync_by;                // ... the parameter whose value picks the code's table (the program)
     bool soft = false;                  // a slot the machine's setting gives its meaning (soft()): named by
                                         // Readouts::label
     bool hidden = false;                // a host parameter the editor never shows (one that does nothing on this computer)
@@ -75,14 +77,36 @@ inline void tempo_sync(std::vector<Param>& params, std::initializer_list<const c
             if (p.id == id) p.tempo_sync = true, p.sync_unit = unit;
 }
 
+// Times the unit keeps as codes, not ms (a predelay knob's 16 steps, a firmware byte): `code(ms, by)`
+// gives the code whose time comes nearest `ms`, in the unit's own ms (`unit` as tempo_sync's), where
+// `by` is the value of the parameter `by_id` when the code's table depends on it (the program), 0 when
+// none is named.
+inline void tempo_sync_code(std::vector<Param>& params, std::initializer_list<const char*> ids,
+                            float (*code)(double ms, float by), const char* by_id = nullptr, double unit = 1.0) {
+    tempo_sync(params, ids, unit);
+    for (auto* id : ids)
+        for (auto& p : params)
+            if (p.id == id) p.sync_code = code, p.sync_by = by_id ? by_id : "";
+}
+
 // The value a tempo-synced parameter takes for a note `beats` quarter notes long at `bpm`: a time
 // (ms) is the note's length, a rate (Hz) one cycle per note, in the unit's own count (sync_unit),
-// within the parameter's range, whole for an Int.
-inline float synced_value(const Param& p, double bpm, double beats) {
-    const double x = p.unit == "Hz" ? bpm / 60.0 / beats : 60000.0 / bpm * beats;
-    float v = float(std::clamp(x / p.sync_unit, double(p.min), double(p.max)));
-    if (p.kind == Param::Int) v = std::round(v);
+// or the code nearest that time (sync_code, given `by`, the value of sync_by); within the
+// parameter's range, whole for an Int or a Choice.
+inline float synced_value(const Param& p, double bpm, double beats, float by = 0) {
+    const double x = (p.unit == "Hz" ? bpm / 60.0 / beats : 60000.0 / bpm * beats) / p.sync_unit;
+    float v = float(std::clamp(p.sync_code ? double(p.sync_code(x, by)) : x, double(p.min), double(p.max)));
+    if (p.kind == Param::Int || p.kind == Param::Choice) v = std::round(v);
     return v;
+}
+
+// The code nearest `ms` in a table of the unit's own times, in code order (a helper for sync_code).
+template <size_t N>
+inline float nearest_code(const double (&ms_of)[N], double ms) {
+    size_t best = 0;
+    for (size_t i = 1; i < N; i++)
+        if (std::abs(ms_of[i] - ms) < std::abs(ms_of[best] - ms)) best = i;
+    return float(best);
 }
 
 // Soft parameters: slots whose meaning the machine's current setting gives (an algorithm's parameter

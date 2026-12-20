@@ -38,8 +38,7 @@ const double kDecaySec[8][8] = {{0, .4, .7, 1.0, 1.3, 1.6, 1.8, 2.0}, {0, .5, 1.
 
 // The predelay knob in ms (the shortest audition tap - 1 ms, as the panel displays it), decoded from
 // the PROM tables this project was built on: facts about the tables, no bytes.
-const char* const kPredelay[16] = {"0 ms",  "10 ms", "20 ms",  "30 ms",  "40 ms",  "50 ms",  "60 ms",  "80 ms",
-                                   "100 ms", "120 ms", "140 ms", "170 ms", "200 ms", "240 ms", "280 ms", "320 ms"};
+const double kPredelay[16] = {0, 10, 20, 30, 40, 50, 60, 80, 100, 120, 140, 170, 200, 240, 280, 320};
 
 std::string fmt(const char* f, double v) {
     char b[48];
@@ -337,7 +336,7 @@ kit::Info make_info() {
     std::vector<std::string> rooms, decays, pre;
     for (int r = 1; r <= 8; r++) rooms.push_back("Room " + std::to_string(r));
     for (int d = 0; d <= 7; d++) decays.push_back(d == 0 ? "0 (no reverb)" : std::to_string(d));
-    for (auto* p : kPredelay) pre.push_back(p);
+    for (double ms : kPredelay) pre.push_back(fmt("%.0f ms", ms));
     // Labels as on the panel. "inputLevel" and "hfDecay" are new ids (2026-11-18): the old "input" was in dB
     // and the old "hfEq" ran the other way, so old sessions fall back to the defaults for those two.
     i.params = {
@@ -356,6 +355,8 @@ kit::Info make_info() {
         {"hiss", "Input hiss", K::Bool, 0, 1, 1, {}, ""},
         {"unit", "Unit", K::Choice, 0, 1, 0, {"design values", "ravettel's unit"}, ""},
     };
+    // the knob's step nearest a note
+    kit::tempo_sync_code(i.params, {"predelay"}, [](double ms, float) { return kit::nearest_code(kPredelay, ms); });
     kit::group(i.params, "Reverb", {{"room", "Room"}, {"predelay", "Predelay"}, {"decay", "Decay time"},
                                     {"lfEq", "LF decay"}, {"hfDecay", "HF decay"}});
     kit::group(i.params, "In / Out", {{"inputLevel", "Input"}, {"directMix", "Direct"}, {"reverbMix", "Reverb"}});
@@ -378,7 +379,8 @@ kit::Info make_info() {
         {"room",
          "The room program: the PROMs' delay patterns."},
         {"predelay",
-         "Delay before the reverb starts."},
+         "Delay before the reverb starts. Synced to a note, it takes the nearest of the knob's 16 steps: a quarter note at 120 BPM "
+         "is past the longest, 320 ms; an eighth is 240 ms."},
         {"decay",
          "Reverb time."},
         {"inputMute",
