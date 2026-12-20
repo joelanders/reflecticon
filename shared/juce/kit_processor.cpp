@@ -75,6 +75,7 @@ Processor::Processor(const MachineType& type)
             s->index = i;
             s->knob = raw.back();
             s->choice = params.getRawParameterValue(syncId(p));
+            if (!p.sync_by.empty()) s->by = params.getRawParameterValue(p.sync_by);
             s->value = s->knob->load();
             raw.back() = &s->value;
             synced_.push_back(std::move(s));
@@ -230,7 +231,8 @@ void Processor::updateSynced() {
     const double bpm = bpm_.load();
     for (auto& s : synced_) {
         const double beats = syncBeats(int(std::lround(s->choice->load())));
-        s->value.store(beats > 0 && bpm > 0 ? synced_value(type_.info.params[s->index], bpm, beats) : s->knob->load());
+        const float by = s->by ? s->by->load() : 0.0f;
+        s->value.store(beats > 0 && bpm > 0 ? synced_value(type_.info.params[s->index], bpm, beats, by) : s->knob->load());
     }
 }
 

@@ -31,6 +31,26 @@ constexpr size_t kHexDigits = 0x38F3;    // 16 segment bytes for 0-F
 
 bool is_reverb(int prog) { return prog >= 0x0A && prog <= 0x0D; }
 
+// The predelay's samples for its key byte (E031), as the firmware works it out (L0B24; Delay's L0BB7;
+// the dn780 project's notes/2026-11-10-0244-v22-param-map.md, 2b). The display shows samples / 30 in ms.
+int predelay_samples(int prog, int a) {
+    if (prog == 0x12) return 30 * (a >> 1);   // ADT
+    if (prog == 0x11)                          // Delay, to 2 s
+        return 2 + (a < 50 ? 30 * a : a < 100 ? 1500 + 60 * (a - 50) : a < 150 ? 4500 + 150 * (a - 100)
+                    : a < 200 ? 12000 + 300 * (a - 150) : 27000 + 600 * (a - 200));
+    return a < 100 ? 30 * a : a < 150 ? 3000 + 60 * (a - 100) : a < 202 ? 6000 + 150 * (a - 150) : 13800 + 300 * (a - 202);
+}
+
+// Tempo sync: the key byte whose predelay comes nearest `ms` (the unit's own ms, 30 samples) on the program
+// `prog` (the Program parameter's value).
+float predelay_code(double ms, float prog) {
+    const int pr = kFirstProgram + std::clamp(int(std::lround(prog)), 0, kNumPrograms - 1);
+    int best = 0;
+    for (int a = 1; a < 256; a++)
+        if (std::abs(predelay_samples(pr, a) / 30.0 - ms) < std::abs(predelay_samples(pr, best) / 30.0 - ms)) best = a;
+    return float(best);
+}
+
 class Dn780Machine final : public kit::Machine {
 public:
     bool boot(const std::vector<uint8_t>& rom, const std::string& state, std::string* err) {
@@ -387,6 +407,8 @@ kit::Info make_info() {
         {"calibrated", "Real-unit tail", K::Bool, 0, 1, 0, {}, ""},
         {"inputLevel", "Input", K::Float, 0, 10, 5, {}, ""},
     };
+    // the unit's ms is 30 samples at 29,296.875 Hz (1.024 real ms): a synced predelay lasts the note's true length
+    kit::tempo_sync_code(i.params, {"predelay"}, predelay_code, "program", 30000.0 / dn780::kFs);
     // the boxes follow the panel's own brackets (REFLECTIONS, REVERBERATION)
     kit::group(i.params, "Program", {{"program", "Program"}, {"predelay", "Predelay"}});
     kit::group(i.params, "Reflections", {{"pattern", "Pattern"}, {"level", "Level"}});
@@ -399,7 +421,9 @@ kit::Info make_info() {
         {"program",
          "The program, run by the unit's own firmware. Greyed-out rows are keys this program does not use."},
         {"predelay",
-         "Delay before the reverb starts, on the unit's own scale."},
+         "Delay before the reverb starts, on the unit's own scale. Synced to a note, it takes the nearest of the unit's steps, "
+         "which widen with the time (20 ms near 2 s on Delay). The unit's ms is 1.024 true ms (30 samples at 29.3 kHz), so a "
+         "synced time reads a little less: a quarter note at 120 BPM reads 490 ms and lasts 502."},
         {"pattern",
          "The density of the early reflections, 0 (sparse, grainy) to 9 (dense), as the unit's manual describes it. On ADT it picks the number and spacing of the voices (1-5); on Multitap Echo, of the repeats (1-9)."},
         {"level",

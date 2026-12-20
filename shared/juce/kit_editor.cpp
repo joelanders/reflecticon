@@ -602,8 +602,8 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
             r->sync->setTooltip(prm.unit == "Hz"
                                     ? "Follow the host tempo: one cycle per this note value (T triplet, D dotted), within "
                                       "the control's range. Off: the control sets it."
-                                    : "Follow the host tempo: the time is this note value (T triplet, D dotted), within the "
-                                      "control's range. Off: the control sets it.");
+                                    : "Follow the host tempo: the time is this note value (T triplet, D dotted), as near as "
+                                      "the control's steps and range allow. Off: the control sets it.");
             addAndMakeVisible(*r->sync);
         }
         r->name.setTooltip(prm.help);
@@ -1498,10 +1498,11 @@ void Editor::timerCallback() {
             }
         }
         const int sc = row.sync ? proc_.syncChoice(i) : 0;
-        if (sc > 0 && used) text = Processor::syncChoices()[sc] + juce::String(juce::CharPointer_UTF8(" \xc2\xb7 ")) + text;
-        // a dropdown's readout that only says what the dropdown says ("Room 3", "1 AMBIENCE") is left blank
+        // a dropdown's readout that only says what the dropdown says ("Room 3", "1 AMBIENCE") is left blank;
+        // not while synced: the dropdown shows its own setting, the readout the tempo's ("1/8 · 240 ms")
         auto* list = row.useNamed ? row.named.get() : row.combo.get();
-        if (used && list && list->getText().isNotEmpty() && text.endsWith(list->getText())) text = {};
+        if (sc > 0 && used) text = Processor::syncChoices()[sc] + juce::String(juce::CharPointer_UTF8(" \xc2\xb7 ")) + text;
+        else if (used && list && list->getText().isNotEmpty() && text.endsWith(list->getText())) text = {};
         row.readout.setText(used ? text : juce::String(juce::CharPointer_UTF8("\xe2\x80\x94")), juce::dontSendNotification);
         if (row.prev) {   // a list's arrows go in the readout's column while it says nothing (it seldom does)
             const bool right = !row.sync && row.readout.getText().isEmpty();
