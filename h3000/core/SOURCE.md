@@ -107,6 +107,16 @@ Assumed, not from a unit:
   the page before the cycle closes (PARAMETER from the soft functions leaves line 2 only partly redrawn: 651
   OCTAVE FILTERS). They become rows of their own, edited with FUNCTION, the soft key, the digits and ENT, and the
   driver tells their page from a menu page with the same labels by the program's soft-key hook ($603C).
+- **The presets' types** (`h3000_machine.cpp`, `type_of`): the presets menu groups the programs by type. The SE
+  2.16 numbers run in types already (500-534 modulation, 535-554 delays, 555-574 rooms, 575-589 halls and plates,
+  590-604 reverb effects, 605-629 pitch, 630-675 special effects, 676-689 STRING MODELLER, 690-699 MIDI); the
+  names of the runs are ours, as the owner's manual does not name them. The 200s (the older factory list) and the
+  700s (the S-V ROM's) are alphabetical, not by type: each is put with its namesake in the 500s-600s where it has
+  one, else by its name and algorithm, our reading. The menus show names in title case; the LCD keeps the ROM's.
+- **The driver after a target changes on the selection screen** (`engine.hpp`, `typed_`): the OS takes three
+  digits on "Selected Program : [nnn]" and then no more until ENT or CXL (seen in the emulation: presets stepped
+  faster than they load left the driver typing into a screen that ignored it for 15-20 s). Where digits were
+  typed there already, the driver leaves with CXL and opens a fresh one with PROGRAM.
 - **Readouts of note ranges and spacing**: 100/101/111's "low note"/"highnote" read the half of the LCD's
   "D2 thru C6" they set, and a row is named with the LCD's spacing where the soft key's differs only in spaces
   ("apdelay1" reads "ap delay 1").

@@ -414,6 +414,7 @@ private:
         if (any) {   // the user has the panel: stop typing, drop the target
             if (holding_ >= 0) key_raw(holding_, false), holding_ = -1;
             act_n_ = act_at_ = 0;
+            typed_ = false;   // the screen is the user's now
             verify_pending_ = false;
             if (have_next_) finish(false, false);
             for (int k = 0; k < kEditSlots; k++) ed_done_[k] = ed_.edit[k].serial;
@@ -526,7 +527,7 @@ private:
             const int sel = selected_program();
             // digits typed and the selection is not that number: keys were lost (the OS scans its keys slowly while
             // some programs run: 652 PSYCHO-PANNER), so type slower from now on for this target
-            if (last_step_ == 2 && sel != next_.program && slow_ < 8) {
+            if (last_step_ == 2 && sel != next_.program && sel != -1 && slow_ < 8) {
                 slow_ *= 2;
                 if (cur >= 0 && cur < 800) slow_for_[cur] = uint8_t(slow_);   // and from the start next time
             }
@@ -550,8 +551,17 @@ private:
                 verify_pending_ = true;
                 verify_at_ = t_ + uint64_t(ms(100));
                 return;
+            } else if ((sel >= 0 || sel == -2) && typed_) {
+                // a number typed on this screen already (for a target since replaced: the host's presets stepped
+                // through faster than they load): the OS takes three digits and then no more until ENT or CXL, so
+                // digits typed now are lost. CXL leaves the screen; PROGRAM then opens a fresh one
+                typed_ = false;
+                plan(KCxl);
+                settle_ = ms(400);
+                step = 4;
             } else if (sel >= 0 || sel == -2) {
                 sel_waits_ = 0;
+                typed_ = true;
                 const std::string d = std::to_string(next_.program);
                 for (char c : d) plan(digit_key(c - '0'));
                 settle_ = ms(600);
@@ -563,6 +573,7 @@ private:
                 verify_at_ = t_ + uint64_t(ms(100));
                 return;
             } else {
+                typed_ = false;
                 plan(KProgram);
                 settle_ = ms(300);
                 program_at_ = t_;
@@ -881,6 +892,7 @@ private:
     bool watching_ = false;   // plan() is planning program-load keys (Act::watch)
     static constexpr int kMaxHoldMs = 400;     // a key the screen does not answer is let go after this
     int slow_ = 1;             // key hold and gap multiplier for this target (keys lost: 2, 4, 8)
+    bool typed_ = false;       // digits typed on the selection screen now up (PROGRAM opened it after the last CXL)
     uint8_t slow_for_[800] = {};   // the multiplier a running program needed before (0: none)
     uint32_t edits_taken_ = 0;
     uint64_t program_at_ = 0;   // when PROGRAM was last pressed

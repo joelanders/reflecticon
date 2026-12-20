@@ -30,7 +30,7 @@ namespace h3000 {
 class Settings {
 public:
     static constexpr int kSlots = kEditSlots;
-    static constexpr int kMainSlots = 24, kPageSlots = 32;   // Main 0-23, Expert 24-55, Expert 2 56-79
+    static constexpr int kMainSlots = 45;   // Main 0-44, Expert 45-79: three columns of rows (Info::wide_columns)
 
     struct Slot {
         int param = -1;            // index into menus().params; -1 = unused
@@ -286,17 +286,17 @@ private:
                 below.push_back(int(i));
         int at = 0;
         dropped_ = 0;
-        for (int i : top) {
+        for (int i : top) {   // the top on Main
             if (at < kMainSlots) put(at++, i);
             else dropped_++;
         }
-        // below the top: a submenu at a time, onto the next page where it does not fit what is left of this one
-        at = kMainSlots;
+        // then the submenus, a submenu at a time: on after the top while it fits Main, else onto Expert (a program
+        // that fits one page, 255 of the 325, has it all on Main)
         for (size_t a = 0; a < below.size();) {
             size_t b = a;
             while (b < below.size() && ps[size_t(below[b])].where == ps[size_t(below[a])].where) b++;
-            const int n = int(b - a), page_end = at < kMainSlots + kPageSlots ? kMainSlots + kPageSlots : kSlots;
-            if (at + n > page_end && n <= kSlots - page_end && at > kMainSlots && page_end < kSlots) at = page_end;
+            const int n = int(b - a);
+            if (at < kMainSlots && at + n > kMainSlots && n <= kSlots - kMainSlots) at = kMainSlots;
             for (size_t j = a; j < b; j++) {
                 if (at < kSlots) put(at++, below[j]);
                 else dropped_++;

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -49,7 +50,97 @@ std::vector<h3000::Program> pinned_order(const std::vector<h3000::Program>& foun
     return out;
 }
 
-std::string hundreds(int number) { return std::to_string(number / 100) + "00s"; }
+// The presets menu's groups, by type. The SE 2.16 numbers run in types already, each run alphabetical: 500-534
+// modulation, 535-554 delays, 555-574 rooms, 575-589 halls and plates, 590-604 reverb effects, 605-629 pitch,
+// 630-675 special effects, 676-689 STRING MODELLER, 690-699 MIDI-controlled. The 200s (the older factory list,
+// alphabetical, most of them again in the 500s and 600s) and the 700s (the S-V ROM's, alphabetical) are not:
+// ours, a 200 by its namesake in the 500s-600s, else by its name and algorithm (the tables below). Not from
+// Eventide: the manual does not name the runs.
+const char* const kTypes[] = {"Algorithms", "Pitch & harmony", "Modulation", "Delays", "Rooms", "Halls & plates",
+                              "Reverb effects", "Special effects", "String modeller", "MIDI-controlled"};
+enum Type { TAlg, TPitch, TMod, TDelay, TRoom, THall, TVerb, TFx, TString, TMidi, TOther };
+Type type_of(int n) {
+    // the 200s and the 700s, one type a program (by number from 200; 700 from 58)
+    static constexpr Type k2[58] = {
+        TFx,    TRoom,  TPitch, TFx,    TFx,    TPitch, THall,  THall,  TFx,    THall,    // 200-209
+        TFx,    THall,  TDelay, THall,  TMod,   THall,  TFx,    TPitch, TPitch, TVerb,    // 210-219
+        TMod,   TMod,   TMod,   TVerb,  THall,  TPitch, TPitch, TVerb,  TPitch, TPitch,   // 220-229
+        TRoom,  TMod,   TMod,   TMidi,  TMidi,  TMidi,  TMidi,  TMod,   TPitch, TPitch,   // 230-239
+        TVerb,  TVerb,  TMod,   THall,  TMidi,  TFx,    TVerb,  TMod,   TRoom,  TMod,     // 240-249
+        TDelay, TDelay, TPitch, TPitch, TVerb,  TPitch, TPitch, THall};                   // 250-257
+    static constexpr Type k7[48] = {
+        TPitch, TPitch, TPitch, TPitch, TPitch, TPitch, TPitch, TPitch, TDelay, TRoom,    // 700-709
+        TFx,    TFx,    TVerb,  TMod,   TMod,   TPitch, TRoom,  TVerb,  TDelay, TVerb,    // 710-719
+        TMod,   TMod,   TFx,    TFx,    TFx,    TMod,   TMod,   TFx,    TMod,   TPitch,   // 720-729
+        TPitch, TMod,   TPitch, TPitch, THall,  TDelay, TVerb,  TPitch, TRoom,  TRoom,    // 730-739
+        TFx,    TFx,    TFx,    TPitch, TFx,    TMod,   TDelay, TDelay};                  // 740-747
+    if (n >= 100 && n <= 199) return TAlg;
+    if (n >= 200 && n <= 257) return k2[n - 200];
+    if (n >= 700 && n <= 747) return k7[n - 700];
+    constexpr std::pair<int, Type> runs[] = {{534, TMod},   {554, TDelay}, {574, TRoom}, {589, THall}, {604, TVerb},
+                                             {629, TPitch}, {675, TFx},    {689, TString}, {699, TMidi}};
+    if (n >= 500)
+        for (auto [last, t] : runs)
+            if (n <= last) return t;
+    return TOther;
+}
+std::string type_heading(int number) {
+    const Type t = type_of(number);
+    return t == TOther ? std::string("Other") : std::string(kTypes[t]);
+}
+
+// A program's name as the menus show it: in title case ("541 Echo Ramp"; the LCD keeps the ROM's capitals). A
+// word the ROM writes with small letters in it is left as it is (the S-V ROM's "A mi WATER WELL", "SLOPPY 5ths");
+// a word with a digit keeps its first letter ("H910S" -> "H910s", "3RD" -> "3rd"); a few kept in capitals (MIDI,
+// ADSR, LS, S/H, E.Z.); small joining words in small letters after the first ("Big and Long", "Rock 'n' Roll").
+std::string title_case(const std::string& name) {
+    static const char* const keep[] = {"MIDI", "ADSR", "LS", "KB", "S/H", "E.Z.", "A"};
+    static const char* const small[] = {"AND", "TO", "OF", "THE", "N'", "'N'", "A", "IN", "ON"};
+    std::string t = name;
+    while (!t.empty() && t.back() == ' ') t.pop_back();
+    std::string out;
+    size_t i = 0;
+    bool first = true;
+    while (i < t.size()) {
+        if (t[i] == ' ') {
+            out += ' ';
+            i++;
+            continue;
+        }
+        size_t j = t.find(' ', i);
+        if (j == std::string::npos) j = t.size();
+        std::string w = t.substr(i, j - i);
+        i = j;
+        bool lower = false, digit = false;
+        for (char c : w) lower |= c >= 'a' && c <= 'z', digit |= c >= '0' && c <= '9';
+        bool kept = lower;
+        for (auto* k : keep) kept |= w == k && !(std::string(k) == "A" && !first);
+        if (!kept && !first)
+            for (auto* m : small)
+                if (w == m) {
+                    for (auto& c : w) c = char(std::tolower(static_cast<unsigned char>(c)));
+                    kept = true;
+                }
+        if (!kept) {
+            // a capital at the word's start and after - / + : & (and after a leading quote: "'Verb")
+            bool up = true;
+            for (size_t k = 0; k < w.size(); k++) {
+                const char c = w[k];
+                const bool letter = std::isalpha(static_cast<unsigned char>(c));
+                if (letter) {
+                    w[k] = up && !(digit && k > 0) ? c : char(std::tolower(static_cast<unsigned char>(c)));
+                    up = false;
+                } else {
+                    up = c == '-' || c == '/' || c == '+' || c == ':' || (c == '\'' && k == 0);
+                    if (std::isdigit(static_cast<unsigned char>(c))) up = false;
+                }
+            }
+        }
+        out += w;
+        first = false;
+    }
+    return out;
+}
 
 class H3000Machine final : public kit::Machine {
 public:
@@ -86,8 +177,8 @@ public:
         names_.clear();
         auto c = std::make_shared<std::vector<kit::Readouts::Choice>>(size_t(NumParams));
         for (auto& p : programs_) {
-            names_.push_back(std::to_string(p.number) + " " + p.name);
-            (*c)[Program].columns.push_back(hundreds(p.number));
+            names_.push_back(std::to_string(p.number) + " " + (p.algorithm < 0 ? p.name : title_case(p.name)));
+            (*c)[Program].columns.push_back(type_heading(p.number));
         }
         (*c)[Program].names = names_;
         program_choice_ = (*c)[Program];
@@ -209,7 +300,7 @@ public:
             kit::Preset p;
             p.name = names_[i];
             p.values = {float(i), 0.0f};
-            p.column = hundreds(programs_[i].number);
+            p.column = type_heading(programs_[i].number);
             out.push_back(std::move(p));
         }
         return out;
@@ -469,6 +560,7 @@ kit::Info make_info() {
     i.state_tag = "H3000KIT";
     i.settings_name = "ReflecticonH3000";
     i.rom_env = "H3000_ROMPATH";
+    i.column_order.assign(std::begin(kTypes), std::end(kTypes));
     i.inputs = 2;
     i.tail_seconds = 70;   // see tail_seconds()
     i.midi_input = true;
@@ -483,9 +575,10 @@ kit::Info make_info() {
     i.groups = {"Program"};
     i.mix_group = "Program";
     // The running program's parameters (h3000::Settings): each row takes the name the unit's display gives it
-    // (Readouts::label) and is hidden where the program has no such parameter. The top of its menus (and its
-    // levels page) on Main, its submenus on Expert and Expert 2, each box as wide as two, its rows down the
-    // left half and on down the right, under a sub-heading per submenu.
+    // (Readouts::label) and is hidden where the program has no such parameter. Main holds 45, in three columns
+    // (under 900 pt with the Program box): the top of the program's menus (and its levels page), then its submenus
+    // (behind "expert") a submenu at a time while they fit, so a program of up to 45 (255 of the 325) has them all
+    // on one page; the rest go on Expert. Each submenu under its sub-heading.
     using S = h3000::Settings;
     for (int k = 0; k < S::kSlots; k++) {
         char id[16], name[32];
@@ -494,12 +587,12 @@ kit::Info make_info() {
         K p{id, name, K::Float, 0, 1, 0, {}, ""};
         p.soft = true;
         p.no_default = true;
-        const bool main = k < S::kMainSlots, first = k < S::kMainSlots + S::kPageSlots;
-        p.group = main ? "M: Parameters" : first ? "E: Parameters" : "X: Parameters";
+        const bool main = k < S::kMainSlots;
+        p.group = main ? "M: Parameters" : "E: Parameters";
         p.short_name = name;
         p.group_pos = k;
-        p.help = main ? "A parameter at the top of the running program's menus (or on its levels page), named and shown as the "
-                        "unit's display shows it. Set as on the unit: the plugin finds its page with PARAMETER, presses its "
+        p.help = main ? "A parameter of the running program (all of them where they fit one page, else the top of its "
+                        "menus and the submenus that fit), named and shown as the unit's display shows it. Set as on the unit: the plugin finds its page with PARAMETER, presses its "
                         "soft key and types the value on the keypad, then ENT; an edit made on the panel comes back here. "
                         "Hidden where the program has fewer."
                       : "A parameter in the running program's submenus (expert and the menus under it), named and shown as "
@@ -509,10 +602,14 @@ kit::Info make_info() {
                         "has fewer.";
         i.params.push_back(p);
     }
-    i.groups.insert(i.groups.end(), {"M: Parameters", "E: Parameters", "X: Parameters"});
-    i.wide_groups = {"M: Parameters", "E: Parameters", "X: Parameters"};
-    i.pages = {{"Main", "M: "}, {"Expert", "E: "}, {"Expert 2", "X: "}};
+    i.groups.insert(i.groups.end(), {"M: Parameters", "E: Parameters"});
+    i.wide_groups = {"M: Parameters", "E: Parameters"};
+    i.wide_columns = 3;
+    i.pages = {{"Main", "M: "}, {"Expert", "E: "}};
     i.hide_unused = true;
+    i.steady_window = true;   // the rows change with every program: the window holds still, at the largest any
+    i.easy_min_w = 1510;      // program needs (h3000_editor_shot fit presets: three columns 1510 wide, the tallest
+    i.easy_min_h = 878;       // page 878)
     kit::describe(i.params, {
         {"program", "The program, loaded as on the unit: PROGRAM, its number, ENT. A program chosen on the panel or by MIDI comes back here."},
         {"bypass", "The unit's BYPASS key: the relay passes the input straight to the outputs."},

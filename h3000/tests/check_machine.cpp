@@ -132,11 +132,11 @@ int main(int argc, char** argv) {
     const auto pr = m->presets();
     check(pr.size() == 325, "325 ROM programs (" + std::to_string(pr.size()) + ")");
     if (pr.size() == 325)
-        check(pr[0].name == "100 DIATONIC SHIFT" && pr[2].name == "102 DUAL SHIFT" && pr.back().name.rfind("747 ", 0) == 0,
+        check(pr[0].name == "100 Diatonic Shift" && pr[2].name == "102 Dual Shift" && pr.back().name.rfind("747 ", 0) == 0,
               "named by number: " + pr[0].name + ", " + pr[2].name + ", " + pr.back().name);
     {
         const auto r = m->readouts();
-        check(r.param[size_t(Program)] == "100 DIATONIC SHIFT", "the OS's reset loads 100: " + r.param[size_t(Program)]);
+        check(r.param[size_t(Program)] == "100 Diatonic Shift", "the OS's reset loads 100: " + r.param[size_t(Program)]);
         check(r.panel.rfind("100 ", 0) == 0, "the LCD shows it: " + r.panel.substr(0, 40));
         check(r.param[size_t(Bypass)] == "off", "processing (the relay energised)");
     }
@@ -148,7 +148,7 @@ int main(int argc, char** argv) {
         v[size_t(Program)] = float(p102);
         m->set_params(v);   // before audio: typed on the control thread
         const auto r = m->readouts();
-        check(r.param[size_t(Program)] == "102 DUAL SHIFT", "loaded before audio: " + r.param[size_t(Program)]);
+        check(r.param[size_t(Program)] == "102 Dual Shift", "loaded before audio: " + r.param[size_t(Program)]);
         std::vector<float> l, r2;
         run(*m, 2.0, 1000.0, 0.3f, &l, &r2);
         const double fl = freq(l), fr = freq(r2);
@@ -170,7 +170,7 @@ int main(int argc, char** argv) {
         const auto st = m->panel();
         check(st.adopt_serial != before && st.adopt.size() > size_t(Program) && int(st.adopt[size_t(Program)]) == p209,
               "209 offered to the host (" + std::to_string(st.adopt.empty() ? -1 : int(st.adopt[size_t(Program)])) + ")");
-        check(m->readouts().param[size_t(Program)] == "209 BRIGHT ROOM", "running: " + m->readouts().param[size_t(Program)]);
+        check(m->readouts().param[size_t(Program)] == "209 Bright Room", "running: " + m->readouts().param[size_t(Program)]);
     }
 
     std::printf("4. MIDI\n");
@@ -204,7 +204,7 @@ int main(int argc, char** argv) {
         check(m2 != nullptr, "boots from the saved battery RAM");
         if (m2) {
             m2->prepare(48000, 512);
-            check(m2->readouts().param[size_t(Program)] == "209 BRIGHT ROOM", "209 back: " + m2->readouts().param[size_t(Program)]);
+            check(m2->readouts().param[size_t(Program)] == "209 Bright Room", "209 back: " + m2->readouts().param[size_t(Program)]);
         }
     }
 

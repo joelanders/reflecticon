@@ -29,7 +29,7 @@ public:
     // kit::Columns), each under its heading, gathered in kit::grouped's order (the ids stay 1..n; the wheel
     // and arrows step in the menu's order). Without them the menu is one column, or JUCE's even ones where
     // the screen is too short. tail: rows the caller adds after them.
-    void fill(const std::vector<std::string>& names, const Columns& columns = {}, int tail = 0);
+    void fill(const std::vector<std::string>& names, const Columns& columns = {}, int tail = 0, const Columns& order = {});
     // The menu's columns for a screen with free x free_h pt (the display's, less its menu bar and Dock):
     // a group to a column, its rows as tall as the tallest group lets them be (kDenseRow at the least); or,
     // where that is wider than the screen, groups stacked in fewer columns. A list without groups too tall
@@ -117,6 +117,8 @@ private:
     // Info::wide_groups: where a wide box's rows go on to its right half (an index into boxRows), the
     // halves' heights chosen as even as the rows allow, the left one the taller
     size_t wideSplit(int g, int* leftH = nullptr, int* rightH = nullptr) const;
+    // where a wide box's rows break into its columns (Info::wide_columns - 1 breaks), and its tallest column
+    std::vector<size_t> wideSplits(int g, int* tallest = nullptr) const;
     int segmentH(const std::vector<Row*>& rows, size_t from, size_t to) const;   // rows [from, to) as one column
     // Info::hide_unused: boxes stacked in each column on their own (each to the shorter column), so
     // a short box leaves no gap beside a tall one; {group, column (-1: wide), y, height}, and the total height
@@ -259,6 +261,7 @@ private:
     std::vector<bool> groupWide_;               // per group: Info::wide_groups
     std::vector<std::unique_ptr<juce::TextButton>> pageButtons_;
     int nativeW_ = 0, nativeH_ = 0;   // the layout's own size; the window shows it scaled
+    int keepW_ = 0, keepH_ = 0;       // Info::steady_window: the largest easy-controls size yet
     uint64_t seenUpdates_ = ~0ull;
     bool haveShown_ = false;   // a machine was running at the last timer tick
 

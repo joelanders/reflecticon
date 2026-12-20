@@ -97,10 +97,23 @@ inline void describe(std::vector<Param>& params, std::initializer_list<std::pair
 using Columns = std::vector<std::string>;
 
 // The order a menu shows a list with these headings in: the items gathered under their headings, the
-// headings in the order each first comes, each group's items in list order.
-inline std::vector<size_t> grouped(const Columns& c) {
+// headings in the order each first comes (those `heads` names first, in its order: Info::column_order),
+// each group's items in list order.
+inline std::vector<size_t> grouped(const Columns& c, const Columns& heads = {}) {
     std::vector<size_t> order, first(c.size());
-    order.reserve(c.size());
+    order.reserve(c.size() + heads.size());
+    for (const auto& h : heads)
+        for (size_t k = 0; k < c.size(); k++)
+            if (c[k] == h) order.push_back(k);
+    if (!order.empty()) {   // the rest after them, as below
+        std::vector<bool> placed(c.size());
+        for (size_t k : order) placed[k] = true;
+        std::vector<size_t> rest;
+        for (size_t k : grouped(c))
+            if (!placed[k]) rest.push_back(k);
+        order.insert(order.end(), rest.begin(), rest.end());
+        return order;
+    }
     for (size_t k = 0; k < c.size(); k++) {
         first[k] = k;
         for (size_t j = 0; j < k; j++)
@@ -257,6 +270,14 @@ struct Info {
     // does nothing now, e.g. a setting the running program lacks) and the boxes left empty, instead
     // of dimming them; the layout follows as that changes.
     bool hide_unused = false;
+    // The order of the headings in the machine's menus in columns (grouped()): those named here first, in
+    // this order (the H3000's preset types), the rest after them as they first come. Empty: as they come.
+    Columns column_order;
+    // A window that holds still (with hide_unused, where the rows shown change with the program): the easy
+    // controls' window is at least easy_min_w x easy_min_h points and never shrinks while it is open, its rows
+    // at the top and the presets bar at its foot, so the presets' arrows stay put from one preset to the next.
+    bool steady_window = false;
+    int easy_min_w = 0, easy_min_h = 0;
     // Pages of boxes: buttons at the top choose one; a box whose name starts with a page's prefix
     // shows only on that page (its name shown without the prefix), the other boxes always.
     // With hide_unused, a page none of whose boxes has a row shown leaves the bar (a unit joined to
@@ -269,6 +290,9 @@ struct Info {
     // then the right, so one long list (an algorithm's parameters) reads in order. Such a box goes
     // under everything before it, the boxes after it under it.
     std::vector<std::string> wide_groups;
+    // The columns a wide box runs down: 2, or 3 (three narrower ones, the window 1510 points wide: the H3000's
+    // parameters, up to 45 to a page).
+    int wide_columns = 2;
     // A unit of several processors joined by a routing (the DP/Pro's two ESPs, the DP/4's four units). In the easy
     // controls the box Units::group is a strip across the window over the page buttons: its first line (first_line,
     // else its first two rows); under it a card per processor, per_row to a line (its label, which shows its first
