@@ -97,7 +97,9 @@ struct PanelElement {
                   // pushing it is key `id` + 2 (EncoderStyle bits). `colour` = a coloured cap (0 = black), `text` = its legend
     };
     enum Justify { Centre = 0, Left = 1, Right = 2 };
-    enum KeyStyle { DarkSquare = 0, KeypadCream = 1, LightSquare = 2, ColourSquare = 3, Printed = 4,
+    enum KeyStyle { DarkSquare = 0,
+                    KeypadCream = 1,   // a cream cap with a shallow dish; `colour2` = the cap's colour (0 = the RMX16's cream)
+                    LightSquare = 2, ColourSquare = 3, Printed = 4,
                     DarkRound = 5,     // DarkRound: a glossy dark cap with round ends (the DP Pro)
                     AmsFunction = 6,   // a matte black cap, its sides chamfered, the upper 0.42 of its top sloping
                                        // back to the top edge (the AMS function keys; an LED on it sits in the slope)
@@ -110,17 +112,24 @@ struct PanelElement {
                     SlopedFront = 9,   // a matte cap whose upper 0.45 is flat and whose lower part slopes down to its
                                        // front edge, so it reads light over darker; `colour2` = the cap's colour (0 =
                                        // warm grey), `colour` = the legend's (the SP2016's keys)
-                    StadiumDish = 10 };// a square cap with a stadium-shaped dish in its top, 0.8 of its width and 0.5 of
+                    StadiumDish = 10, // a square cap with a stadium-shaped dish in its top, 0.8 of its width and 0.5 of
                                        // its height, the legend in it; `colour2` = the cap's colour (0 = charcoal),
                                        // `colour` = the legend's (the DN780's keys)
+                    DarkPad = 11 };    // a glossy black cap, square-edged, with a raised pad on it: a round one 0.7 of the
+                                       // short side across, drawn out along the long side into a stadium on an oblong
+                                       // cap, its edge rounded (the H3000's keys)
     enum EncoderStyle { EncoderPush = 1,     // it can be pushed
                         EncoderDimple = 2,   // a smooth dome with a finger dimple, no pointer (the DP Pro's Value knob)
                         EncoderSpun = 4,     // a spun-aluminium cap on a dark knurled skirt, no pointer (the DP/4's Data Entry)
                         EncoderFlat = 8,     // a smooth flat cap (`colour`) on a ribbed skirt, no pointer (the DP/2's data entry)
                         EncoderKnurled = 16,     // turned aluminium: a flat polished top 0.8 of the width in a knurled
                                                  // band, no pointer (the QRS's knob)
-                        EncoderSmooth = 32 };    // a smooth flat-topped cylinder in `colour`, no pointer, no knurl
+                        EncoderSmooth = 32,      // a smooth flat-topped cylinder in `colour`, no pointer, no knurl
                                                  // (the V-Verb's)
+                        EncoderSpinner = 64 };   // a flat glossy black cap 0.93 of the width in a bright turned
+                                                 // aluminium rim, on it a short black post with a dished top, 0.27 of
+                                                 // the width across, its centre 0.59 of the radius out, going round
+                                                 // as it turns (the H3000's knob)
     enum LedStyle { LedRound = 0, LedBar = 1, LedClear = 2,   // LedClear: round, its lens clear (grey when unlit)
                     LedHidden = 3,     // LedHidden: a round lamp behind the panel, unseen until it lights (the SP2016's OVERFLOW)
                     LedHiddenBar = 4,     // a bar filling w x h behind a window, unseen until it lights (the QRS meters' segments)
@@ -158,7 +167,7 @@ struct PanelElement {
     std::string text;
     uint32_t colour = 0;   // ARGB; 0 = the renderer's default for the kind
     uint32_t colour2 = 0;  // Led: a two-colour LED's second colour (lit by leds[id + 1]); 0 = one colour.
-                           // Key (SquareDisc): the cap's colour
+                           // Key (SquareDisc, KeypadCream): the cap's colour
     float size = 0;
     int style = 0;
     int count = 1;

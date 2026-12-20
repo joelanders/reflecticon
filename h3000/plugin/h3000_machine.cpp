@@ -363,7 +363,8 @@ public:
         const auto s = engine_.snapshot();
         if (!s.valid) return st;
         st.valid = true;
-        st.leds.assign(s.bars, s.bars + NumLeds);   // the input bargraphs, from the board's LM3915 model
+        st.leds.assign(s.bars, s.bars + 2 * kBarLeds);   // the input bargraphs, from the board's LM3915 model
+        st.leds.push_back(s.bypassed ? 0 : 255);         // LINE's LED: lit while the bypass relay holds the unit in line
         st.pixels.resize(kLcdGlass.dots());
         uint8_t cg[16][8];
         for (int g = 0; g < 16; g++) std::memcpy(cg[g], s.cgram[g & 7], 8);   // 5 x 8 glyphs: 08-0F repeat 00-07

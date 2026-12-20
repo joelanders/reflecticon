@@ -46,13 +46,15 @@ uint32_t toSrgb(float v) { return lut().l2s[v <= 0 ? 0 : v >= 1 ? 4096 : int(v *
 // materials: specular strength and shininess for plastics; metals reflect a softbox instead (2 = spun)
 // mSatin: bead-blasted or satin-chromed hardware (a toggle's nut and lever), lit like a light plastic with a broad sheen,
 // as a mirror chrome facing away from the light would read black
-enum Mat : uint8_t { mPanel, mHole, mBlack, mCream, mColour, mMetal, mSpun, mLens, mScrew, mGloss, mGlass, mSatin };
+// mGlossEdge: a glossy black part's rounded edges, where the light above draws a bright line
+enum Mat : uint8_t { mPanel, mHole, mBlack, mCream, mColour, mMetal, mSpun, mLens, mScrew, mGloss, mGlass, mSatin, mGlossEdge };
 struct MatDef {
     float spec, shin;
     int metal;
 };
 constexpr MatDef kMat[] = {{0.02f, 40, 0}, {0, 1, 0},       {0.035f, 28, 0}, {0.05f, 24, 0},  {0.06f, 24, 0}, {0, 0, 1},
-                           {0, 0, 2},      {0.35f, 140, 0}, {0, 0, 1},       {0.14f, 60, 0}, {0.25f, 220, 0}, {0.45f, 30, 0}};
+                           {0, 0, 2},      {0.35f, 140, 0}, {0, 0, 1},       {0.14f, 60, 0}, {0.25f, 220, 0}, {0.45f, 30, 0},
+                           {0.42f, 45, 0}};
 
 struct V3 {
     float x, y, z;
@@ -104,6 +106,13 @@ std::vector<float> grain(int W, int H, float s) {
 float dialStart(const E& e) { return (e.style & E::DialMask) == E::Dial300 ? -150.0f * kPi / 180.0f : 0.0f; }
 float dialSpan(const E& e) { return (e.style & E::DialMask) == E::Dial300 ? 300.0f * kPi / 180.0f : 270.0f * kPi / 180.0f; }
 
+constexpr float kPadEdge = 1.5f;   // DarkPad: its pad's rounded edge, mm wide
+// DarkPad: the distance out of the pad's outline (negative on the pad), hw x hh being the cap's half sizes
+float sdPad(float dx, float dy, float hw, float hh) {
+    const float m = std::min(hw, hh) + 0.25f;
+    return hyp(std::max(0.0f, std::abs(dx) - std::max(0.0f, hw - hh)), std::max(0.0f, std::abs(dy) - std::max(0.0f, hh - hw))) - 0.7f * m;
+}
+
 struct KeyShape {
     float H, rad, bev, dish;
     uint32_t col;
@@ -112,7 +121,7 @@ struct KeyShape {
 KeyShape keyShape(const E& e) {
     const float hh = e.h / 2 - 0.25f;
     switch (e.style) {
-    case E::KeypadCream: return {3.2f, 0.9f, 0.9f, 0.35f, 0xe9e2c3, mCream};
+    case E::KeypadCream: return {3.2f, 0.9f, 0.9f, 0.35f, e.colour2 ? e.colour2 & 0xffffff : 0xe9e2c3, mCream};
     case E::LightSquare: return {2.8f, 0.6f, 0.6f, 0, 0xdcdcd8, mCream};
     case E::ColourSquare: return {2.8f, 0.6f, 0.55f, 0, e.colour ? e.colour : 0xdcdcd8, mColour};
     case E::DarkRound: return {2.4f, 0.9f * hh, 0.75f * hh, 0, 0x1e1c1c, mGloss};
@@ -123,6 +132,7 @@ KeyShape keyShape(const E& e) {
         // disc's height over the square
     case E::SlopedFront: return {3.2f, 0.4f, 0.5f, 0, e.colour2 ? e.colour2 & 0xffffff : 0x9c9a92, mColour};
     case E::StadiumDish: return {2.6f, 0.6f, 0.5f, 0.45f, e.colour2 ? e.colour2 & 0xffffff : 0x3b3c40, mColour};   // dish: its depth
+    case E::DarkPad: return {2.6f, 0.6f, 0.45f, 0.9f, 0x141516, mGloss};   // dish: the pad's height over the cap
     default: return {2.2f, 0.6f, 0.55f, 0, 0x222222, mBlack};
     }
 }
@@ -169,7 +179,10 @@ float partTop(const E& e) {
     switch (e.kind) {
     case E::Key: return e.style == E::Printed ? 0.0f : keyShape(e).H + (e.style == E::SquareDisc ? keyShape(e).dish : 0.0f) + 0.65f;
     case E::Pot: return std::clamp(0.84f * (std::min(e.w, e.h) / 2 - 0.2f), 3.0f, 8.5f);
-    case E::Encoder: return std::clamp(0.8f * std::min(e.w, e.h) / 2.2f, 3.0f, 8.0f);
+    case E::Encoder: {
+        const float R = std::min(e.w, e.h) / 2.2f;
+        return std::clamp(0.8f * R, 3.0f, 8.0f) + ((e.style & E::EncoderSpinner) ? 0.65f * 0.27f * R : 0.0f);
+    }
     case E::Switch: {
         if (slideSwitch(e)) return 1.4f;
         const Bat b = bat(e);
@@ -613,6 +626,12 @@ void PanelBaker::drawKey(const E& e, int index, bool down) {
             }
             return top;
         }
+        if (e.style == E::DarkPad) {   // a raised pad, round or drawn out along an oblong cap's long side; its edge
+            // rounded, whose upper part catches the light (the front photograph's arc)
+            const float d = sdPad(x - cx, y - cy, hw, hh), u = clamp01(1 + d / kPadEdge);
+            if (d < 0) top += k.dish * std::cos(0.5f * kPi * u);
+            return top;
+        }
         if (k.dish > 0) {   // the keypad's caps are dished
             const float u = (x - cx) / hw, v = (y - cy) / hh;
             top -= k.dish * std::max(0.0f, 1 - u * u - v * v) * ss(0, bev, -dc);
@@ -632,7 +651,12 @@ void PanelBaker::drawKey(const E& e, int index, bool down) {
                 a = mix(a, {un(16), un(8), un(0)}, al);
             }
         }
-        put(i, top, a, k.m, cc);
+        uint8_t m = k.m;
+        if (e.style == E::DarkPad) {
+            const float d = sdPad(x - cx, y - cy, hw, hh);
+            if (dc > -bev || (d < 0 && d > -0.85f * kPadEdge)) m = mGlossEdge;
+        }
+        put(i, top, a, m, cc);
     });
     for (size_t j = 0; j < keyOf_.size(); j++)
         if (keyOf_[j] == index) {   // its LEDs sit on the face where they are
@@ -751,6 +775,31 @@ void PanelBaker::drawEncoder(const E& e, float turns) {
             const float r = hyp(x - cx, y - cy), c = cov(r - R);
             if (c <= 0) return;
             put(i, H - ed + ed * std::sqrt(std::max(0.0f, 1 - std::pow(clamp01((r - (R - ed)) / ed), 2.0f))), col, mBlack, c);
+        });
+        return;
+    }
+    if (e.style & E::EncoderSpinner) {   // a flat black cap in a turned aluminium rim, a spinner post going round on it
+        // (the H3000 photos: the rim a bright band 1.3 mm wide round a 43 mm cap, the spinner 12.5 mm across, at rest at
+        // one o'clock)
+        const float topR = 0.93f * R, edge = std::max(0.3f, 0.02f * R), sa = a + 0.47f, sr = 0.27f * R;
+        const float scx = cx + std::sin(sa) * 0.59f * R, scy = cy - std::cos(sa) * 0.59f * R, Hs = 0.65f * sr;
+        const Al rim = lin(0xdcdcd8), cap = lin(e.colour ? e.colour : 0x0e1112);
+        box(cx - R, cy - R, cx + R, cy + R, [&](float x, float y, size_t i, int, int) {
+            const float dx = x - cx, dy = y - cy, r = hyp(dx, dy), c = cov(r - R);
+            if (c <= 0) return;
+            if (r >= topR) {   // the rim: a polished band, nearly flat, its outer edge turned down steeply to the face
+                const float u = clamp01((r - topR) / (R - topR));
+                rd_[2 * i] = int8_t(std::lround(127 * dx / std::max(r, 1e-4f))), rd_[2 * i + 1] = int8_t(std::lround(127 * dy / std::max(r, 1e-4f)));
+                put(i, H - edge - 0.04f * H * u - 0.5f * H * ss(0.75f, 1.0f, u), rim, mSatin, c);
+                return;
+            }
+            float h = H - edge * ss(topR - edge, topR, r);
+            const float ds = hyp(x - scx, y - scy);
+            if (ds < sr) {   // the post, its edge a little rounded, its top dished inside 0.8 of its radius
+                const float u = ds / (0.8f * sr);
+                h += Hs * ss(0, 0.2f * sr, sr - ds) - 0.35f * sr * std::max(0.0f, 1 - u * u);
+            }
+            put(i, h, cap, mGloss, c);
         });
         return;
     }
