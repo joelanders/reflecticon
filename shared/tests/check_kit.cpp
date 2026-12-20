@@ -15,6 +15,8 @@
 //      it also shows the hand-off is free of data races).
 //   6. kit::PanelBaker, the baked panel finish: after parts move, its update draws what a fresh bake
 //      of the same states draws, and a key pressed and let go leaves the panel as it was.
+//   7. tempo sync (kit::synced_value): a note's value in true ms and Hz, in a unit's own ms (sync_unit),
+//      within the parameter's range.
 #define KIT_COUNT_ALLOCATIONS
 #include "stub/plugin/stub_machine.hpp"
 #include "host_checks.hpp"
@@ -587,6 +589,21 @@ int main(int argc, char** argv) {
         check(plan("In:{A>B}:Out", "B") == "A=d B=n " && plan("1:A:1|2:B:2|3/4:CD:3/4", "C") == "A=s B=s C=n D=n ",
               "a loop as a series; a box over two units soloed by either");
         check(plan("In:A>B:Out", "") == "A=n B=n ", "nothing soloed: everything as it is");
+    }
+
+    {
+        std::printf("7. tempo sync: the value for a note (kit::synced_value)\n");
+        kit::Param ms{"t", "t", kit::Param::Int, 0, 999, 0, {}, "ms"}, hz{"r", "r", kit::Param::Float, 0.1f, 10, 1, {}, "Hz"};
+        std::vector<kit::Param> ps{ms};
+        kit::tempo_sync(ps, {"t"}, 32000.0 / 31468.75);   // the DRE-2000's ms: 32 frames at 31,468.75 Hz
+        const kit::Param& dre = ps[0];
+        check(kit::synced_value(ms, 120, 1) == 500 && kit::synced_value(ms, 133, 0.5) == 226,
+              "a true ms: 1/4 at 120 BPM is 500, 1/8 at 133 BPM is 226 (225.6 made whole)");
+        check(kit::synced_value(dre, 120, 1) == 492 && std::fabs(492 * dre.sync_unit - 500) < 0.6,
+              "the DRE-2000's ms: 1/4 at 120 BPM is 492, which lasts " + std::to_string(492 * dre.sync_unit) + " ms");
+        check(kit::synced_value(ms, 120, 4) == 999, "within the range: 1/1 at 120 BPM stops at 999");
+        check(std::fabs(kit::synced_value(hz, 120, 1) - 2.0f) < 1e-6f && std::fabs(kit::synced_value(hz, 120, 16) - 0.125f) < 1e-6f,
+              "a rate: one cycle per note, 1/4 at 120 BPM is 2 Hz, 4/1 is 0.125 Hz");
     }
 
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);

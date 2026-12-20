@@ -229,16 +229,8 @@ int Processor::syncChoice(size_t i) const {
 void Processor::updateSynced() {
     const double bpm = bpm_.load();
     for (auto& s : synced_) {
-        const auto& p = type_.info.params[s->index];
         const double beats = syncBeats(int(std::lround(s->choice->load())));
-        float v = s->knob->load();
-        if (beats > 0 && bpm > 0) {
-            // a time in ms is the note's length; a rate in Hz is one cycle per note
-            const double x = p.unit == "Hz" ? bpm / 60.0 / beats : 60000.0 / bpm * beats;
-            v = float(std::clamp(x, double(p.min), double(p.max)));
-            if (p.kind == Param::Int) v = std::round(v);
-        }
-        s->value.store(v);
+        s->value.store(beats > 0 && bpm > 0 ? synced_value(type_.info.params[s->index], bpm, beats) : s->knob->load());
     }
 }
 

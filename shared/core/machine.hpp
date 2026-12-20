@@ -12,6 +12,8 @@
 #pragma once
 #include "panel.hpp"
 #include "roms.hpp"
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -34,6 +36,7 @@ struct Param {
     bool momentary = false;             // Bool: a push button, on while held (momentary())
     std::string button;                 // its label
     bool tempo_sync = false;            // a time (ms) or rate (Hz) the host tempo may set (tempo_sync())
+    double sync_unit = 1;               // tempo_sync: real ms (or Hz) in one ms (or Hz) of the unit's own count
     bool soft = false;                  // a slot the machine's setting gives its meaning (soft()): named by
                                         // Readouts::label
     bool hidden = false;                // a host parameter the editor never shows (one that does nothing on this computer)
@@ -63,11 +66,23 @@ inline void momentary(std::vector<Param>& params, std::initializer_list<std::pai
 }
 
 // Times in ms, or rates in Hz (one cycle per note), that may follow the host tempo: each gets a
-// Sync menu (off or a note value).
-inline void tempo_sync(std::vector<Param>& params, std::initializer_list<const char*> ids) {
+// Sync menu (off or a note value). `unit`: how many real ms (or Hz) one of the unit's own is, where
+// its count is not a true millisecond: the DRE-2000's ms is 32 frames at 31,468.75 Hz, so
+// unit = 32000 / 31468.75 (1.0169), and a quarter note at 120 BPM sets it to 492, which lasts 500 ms.
+inline void tempo_sync(std::vector<Param>& params, std::initializer_list<const char*> ids, double unit = 1.0) {
     for (auto* id : ids)
         for (auto& p : params)
-            if (p.id == id) p.tempo_sync = true;
+            if (p.id == id) p.tempo_sync = true, p.sync_unit = unit;
+}
+
+// The value a tempo-synced parameter takes for a note `beats` quarter notes long at `bpm`: a time
+// (ms) is the note's length, a rate (Hz) one cycle per note, in the unit's own count (sync_unit),
+// within the parameter's range, whole for an Int.
+inline float synced_value(const Param& p, double bpm, double beats) {
+    const double x = p.unit == "Hz" ? bpm / 60.0 / beats : 60000.0 / bpm * beats;
+    float v = float(std::clamp(x / p.sync_unit, double(p.min), double(p.max)));
+    if (p.kind == Param::Int) v = std::round(v);
+    return v;
 }
 
 // Soft parameters: slots whose meaning the machine's current setting gives (an algorithm's parameter
