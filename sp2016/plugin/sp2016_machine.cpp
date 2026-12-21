@@ -795,6 +795,23 @@ kit::Info make_info() {
         else if (!p.group.empty())
             p.help = "The program's own control, in the unit's steps. Only the selected program's controls do anything.";
     }
+    // Tempo sync: each program's delay times, in the steps its ROM counts, measured through the plugin
+    // (the first arrival against the step): one sample at the unit's 39,051 Hz for Room, Plate, Hi Density
+    // Plate and RMX; 40 samples for Stereo Room and Gated, 80 for Generic, 195 for Multi Tap, whose last
+    // tap is the step plus two of them (300 ms at its lowest, 58).
+    constexpr double kSample = 1000.0 / sp::FS;
+    kit::tempo_sync(i.params, {"roomPredelay", "platePredelay", "hdPlatePredelay", "rmxPredelay"}, kSample);
+    kit::tempo_sync(i.params, {"stRoomPredelay", "gatedPredelay"}, 40 * kSample);
+    kit::tempo_sync(i.params, {"genericPredelay"}, 80 * kSample);
+    kit::tempo_sync(i.params, {"multiTapPredelay1", "multiTapPredelay2"}, 195 * kSample);
+    kit::tempo_sync_code(i.params, {"multiTapLastTap"}, [](double steps, float) { return float(std::round(steps)) - 2; }, nullptr, 195 * kSample);
+    for (auto& p : i.params) {   // where the display's ms is not a true one
+        if (p.id == "stRoomPredelay" || p.id == "gatedPredelay")
+            p.help += " A step is 40 samples (1.024 ms), shown as 1 ms plus one, so a time synced to a note reads a little off: "
+                      "a sixteenth note at 120 BPM reads 123 ms and lasts 125.";
+        else if (p.id == "genericPredelay")
+            p.help += " A step is 80 samples (2.049 ms), shown as 2 ms, so a time synced to a note reads about 2% short.";
+    }
     i.panel = sp2016_layout();
     for (int r = 0; r < kNumRoms; r++)
         i.roms.push_back({kRoms[r].role, {4096}, {{kRoms[r].sha256, kRoms[r].file}}, {kRoms[r].hint}});
