@@ -173,6 +173,7 @@ public:
         settings_.set_roms(r);
         offer_vec_.assign(NumParams, std::nanf(""));
         offered_raw_.fill(kNone);
+        seen_raw_.fill(kNone);
         posted_raw_.fill(kNone);
         names_.clear();
         auto c = std::make_shared<std::vector<kit::Readouts::Choice>>(size_t(NumParams));
@@ -284,7 +285,7 @@ public:
                 o.label[size_t(Slot0 + k)] = settings_.label(k);
             }
         o.panel = lcd_text(s);
-        if (s.busy) o.status = "typing on the panel...";
+        if (s.busy) o.status = s.loading ? "loading..." : "typing on the panel...";
         else if (s.gave_up) o.status = "the unit did not take the last program or bypass";
         else if (s.edits_gave_up != gave_up_seen_) o.status = "the unit did not take a setting (it refused the value, or could not be reached)";
         else if (slots_live() && settings_.dropped() > 0)
@@ -412,6 +413,8 @@ private:
             settings_.follow_load(li, idx >= 0 ? programs_[size_t(idx)].algorithm : li.program);
             for (auto& e : edits_.edit) e.menu = -1;
             posted_raw_.fill(kNone);
+            seen_raw_.fill(kNone);
+            moving_.fill(false);
             withdraw_slots();
             slot_choices_.reset();
         }
@@ -420,6 +423,16 @@ private:
             image_seen_ = im.serial;
             settings_.read(im);
             image_quiet_ = im.quiet;
+            // a slot whose value changed between two images with no key or knob in between, nor for kUntouched
+            // before the first (the OS answers a key a little later): the program moves it itself
+            const bool untouched = im.quiet && seen_quiet_ && im.touched_at == seen_touched_ && seen_at_ - seen_touched_ >= kUntouched;
+            seen_quiet_ = im.quiet, seen_touched_ = im.touched_at, seen_at_ = im.at;
+            for (int k = 0; k < h3000::Settings::kSlots; k++) {
+                const auto& sl = settings_.slot(k);
+                if (sl.param < 0) continue;
+                if (untouched && seen_raw_[size_t(k)] != kNone && sl.value != seen_raw_[size_t(k)]) moving_[size_t(k)] = true;
+                seen_raw_[size_t(k)] = sl.value;
+            }
         }
         offer();
     }
@@ -429,7 +442,10 @@ private:
         return settings_.menus() && s.program == settings_.program() && (pending_.program < 0 || pending_.program == s.program);
     }
     // A slot whose value on the unit is not what the host holds (a panel edit, a load), offered to the host
-    // once the unit is quiet
+    // once the unit is quiet. A value the program itself moves (507 DGDLY+WAH+MICRO's cutoffs follow the input;
+    // refresh() marks it) is not offered until the next load: offered as it moved, 30 times a second, a host's
+    // late echo of an older one read as the host moving the slot, and the driver chased the value on the
+    // panel for good. Its readout still shows it moving, and the host can still set it.
     // once the unit is quiet and has taken everything the host sent (else the host's newest value looks like
     // one the unit does not hold, and the old one would go back to the host)
     void offer() const {
@@ -444,6 +460,7 @@ private:
                 if (!std::isnan(offer_vec_[size_t(i)])) offer_vec_[size_t(i)] = std::nanf(""), any = true;
                 continue;
             }
+            if (moving_[size_t(k)]) continue;
             const float believed = std::isnan(offer_vec_[size_t(i)]) ? host_[size_t(i)] : offer_vec_[size_t(i)];
             posted_raw_[size_t(k)] = kNone;
             if (sl.raw(believed) == sl.held() || offered_raw_[size_t(k)] == sl.value) continue;
@@ -538,7 +555,11 @@ private:
     mutable std::vector<float> offer_vec_;
     mutable float unit_program_ = std::nanf(""), unit_bypass_ = std::nanf("");   // the unit's own change, offered
     uint32_t edits_posted_ = 0;
-    mutable std::array<int, h3000::Settings::kSlots> offered_raw_{}, posted_raw_{};
+    mutable std::array<int, h3000::Settings::kSlots> offered_raw_{}, posted_raw_{}, seen_raw_{};
+    mutable std::array<bool, h3000::Settings::kSlots> moving_{};   // moved by the program itself (refresh())
+    mutable bool seen_quiet_ = false;   // the image refresh() last read: quiet, its touched_at and at
+    mutable uint64_t seen_touched_ = 0, seen_at_ = 0;
+    static constexpr uint64_t kUntouched = uint64_t(h3000::ms(500));
     kit::Readouts::Choice program_choice_;
     mutable std::shared_ptr<const std::vector<kit::Readouts::Choice>> slot_choices_;
     mutable bool slot_choices_live_ = false;

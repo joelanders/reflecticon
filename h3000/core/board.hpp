@@ -125,6 +125,18 @@ public:
     float analog_out[2] = {0, 0};          // in int16 full-scale units, valid after run_sample()
     static constexpr int kOutLatency = 32; // samples (0.73 ms)
 
+    // ---- a program load through the OS's own code, without the keys (not hardware: the emulator's) ----
+    // request_load(n): at the top of the OS's main loop ($856B) the 6809 is sent to a stub the board maps at
+    // $4000 (unmapped on the unit) only while it runs. The stub does what the MIDI program-change handler
+    // does from the same loop ($A3E4: PSHS A,B,X,Y; the battery RAM's page through $FA7C) and joins it at
+    // $A434 with the program number in D: the OS looks the program up ($88BB; a program the ROMs lack is
+    // left alone), sets it up ($B069, $9E88) and loads it ($A262) as for a program change or a boot. Back
+    // at the stub's end the registers the main loop had are put back and it goes on from $856B.
+    void request_load(int program) { m_call_prog = program; }
+    void cancel_load() { if (!m_call_state) m_call_prog = -1; }
+    bool load_call_busy() const { return m_call_prog >= 0 || m_call_state; }
+    uint64_t direct_loads = 0;
+
     M6809 cpu{this};
     DspSection dsp;
 
@@ -141,6 +153,13 @@ public:
 
 private:
     std::vector<uint8_t> m_os;
+    // the load call (request_load)
+    static constexpr uint16_t kMainLoop = 0x856B, kStub = 0x4000, kStubDone = 0x4002;
+    int m_call_prog = -1;
+    bool m_call_state = false;
+    uint8_t m_stub[24] = {};
+    struct { uint8_t a, b, dp, cc; uint16_t x, y, u, s; } m_call_regs{};
+    void call_step();
     std::array<std::vector<uint8_t>, 4> m_effect;
     std::array<uint8_t, 0x2000> m_sram{};   // U54
     std::array<uint8_t, 0x2000> m_nvram{};  // U55

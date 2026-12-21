@@ -455,6 +455,15 @@ void StepCombo::showPopup() {
     juce::ComboBox::showPopup();
 }
 
+// The menu's window kept out of the accessibility tree. JUCE's menu highlights its first item when an accessibility
+// client focuses the window while no item is highlighted (MenuWindow's focus action, selectNextItem), as happens
+// between rows: in Live the highlight jumped back to the first preset while the mouse moved, and went to the row
+// under it only once the mouse stopped. Hovering, clicking and the arrow keys work as before.
+void ListLook::preparePopupMenuWindow(juce::Component& window) {
+    LookAndFeel_V4::preparePopupMenuWindow(window);
+    window.setAccessible(false);
+}
+
 juce::PopupMenu::Options ListLook::getOptionsForComboBoxPopupMenu(juce::ComboBox& box, juce::Label& label) {
     auto o = LookAndFeel_V4::getOptionsForComboBoxPopupMenu(box, label).withMaximumNumColumns(kMaxColumns);
     // laid out in columns: the menu placed whole on the screen, not slid to line its ticked item up with the box

@@ -9,7 +9,7 @@ not a git repository):
 | `core/dsp.hpp`, `dsp.cpp` | `emu/` | the TMS32010 include points at `shared/chips/tms32010/` |
 | `core/cpu6809.h`, `cpu6809.cpp` | `emu/` | none (our 6809 interpreter, see below) |
 | `shared/chips/tms32010/*` | `emu/tms32010.*` | the DVP-1's copy, already in this repository; the research project's was the same apart from a header comment |
-| `core/engine.hpp` | — | new: the kit's rate bridge, the closed-loop panel driver that types programs, the snapshot |
+| `core/engine.hpp` | — | new: the kit's rate bridge, the closed-loop driver that loads programs (through the OS's load routine) and types parameters, the snapshot |
 | `core/programs.hpp` | — | new: the program list read from the effect ROMs' record chains (the research project's `tools/sweep/sweep.py`, in C++) |
 | `core/host_side.hpp` | — | new: a copy of the host 6809 and its RAM, run on the message thread to read a program's menus and values |
 | `core/menus.hpp` | — | new: walks a program's parameter menus on that copy (soft keys, submenus, each parameter's name, range, units and readout) |
@@ -117,6 +117,21 @@ Assumed, not from a unit:
   digits on "Selected Program : [nnn]" and then no more until ENT or CXL (seen in the emulation: presets stepped
   faster than they load left the driver typing into a screen that ignored it for 15-20 s). Where digits were
   typed there already, the driver leaves with CXL and opens a fresh one with PROGRAM.
+- **Programs loaded without the keys** (`board.cpp`, `request_load`; `engine.hpp`, `direct_`): the host's program
+  goes in through the OS's own load, not on the keypad. At the top of its main loop ($856B) the 6809 is sent to a
+  stub the board maps at $4000 (unmapped on the unit) only while it runs; the stub does what the MIDI
+  program-change handler does from the same loop ($A3E4: the battery RAM's page through $FA7C) and joins it at
+  $A434 with the program number, which takes it through the OS's lookup ($88BB), set-up ($B069, $9E88) and load
+  ($A262), the routine the OS's boot and its ENT on the program screen also end in. All 325 programs load this
+  way and show the same screen and parameters as typed; the parameters are up in 1.2 s (median; typed 2.35 s). A
+  load that has not landed in 3 s is typed as before. Unlike ENT, it shows no "Loading Program" screen, so the
+  driver waits for the call to return, not for the screen. The stub is the emulator's: the unit has no such
+  memory, and a user can only do this by MIDI, within the program-change map's range.
+- **Values the program moves itself** (`h3000_machine.cpp`, `moving_`; `HostImage::touched_at`): some programs
+  move a parameter on their own (507 DGDLY+WAH+MICRO's cutoffs follow the input, as its LCD shows). Offered to the
+  host as they moved, 30 times a second, a host's late echo of an older value read as the host moving it, and the
+  driver chased the value on the panel for good (seen in Live). A slot whose value changes between two images
+  with no key or knob in between is not offered again until the next load; its readout still moves.
 - **Readouts of note ranges and spacing**: 100/101/111's "low note"/"highnote" read the half of the LCD's
   "D2 thru C6" they set, and a row is named with the LCD's spacing where the soft key's differs only in spaces
   ("apdelay1" reads "ap delay 1").

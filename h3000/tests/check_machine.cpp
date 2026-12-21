@@ -60,7 +60,10 @@ void run(kit::Machine& m, double seconds, double hz = 0, float amp = 0.3f, std::
         if (kr) kr->insert(kr->end(), r.begin(), r.end());
     }
 }
-bool busy(const kit::Machine& m) { return m.readouts().status.find("typing") != std::string::npos; }
+bool busy(const kit::Machine& m) {   // the driver at work: typing, or a program loading without the keys
+    const std::string& s = m.readouts().status;
+    return s.find("typing") != std::string::npos || s.find("loading") != std::string::npos;
+}
 double settle(kit::Machine& m, double limit = 10.0) {
     double t = 0;
     run(m, 0.05), t += 0.05;

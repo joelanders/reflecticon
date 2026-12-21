@@ -57,6 +57,7 @@ private:
 class ListLook : public juce::LookAndFeel_V4 {
 public:
     juce::PopupMenu::Options getOptionsForComboBoxPopupMenu(juce::ComboBox&, juce::Label&) override;
+    void preparePopupMenuWindow(juce::Component&) override;
     void getIdealPopupMenuSectionHeaderSizeWithOptions(const juce::String&, int standardMenuItemHeight, int& idealWidth,
                                                        int& idealHeight, const juce::PopupMenu::Options&) override;
     void drawPopupMenuSectionHeaderWithOptions(juce::Graphics&, const juce::Rectangle<int>& area, const juce::String& name,

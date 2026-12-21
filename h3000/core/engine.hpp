@@ -4,15 +4,17 @@
 //
 // The unit runs whole on the audio thread, as the DVP-1 does: the OS loads the PELs, answers the
 // panel and MIDI and moves their parameters while audio runs, so nothing can be computed ahead.
-// Settings go in the way a user's do, on the unit's own keys, and come back from the OS's own
-// battery RAM:
+// Programs go in through the OS's own load routine, parameters the way a user's do, on the unit's
+// own keys; both come back from the OS's own battery RAM:
 //
 //   control thread   set_target() posts the wanted program and bypass with a serial number.
 //   audio thread     process() runs the unit at 44.1 kHz behind the kit's rate bridge. Between
 //                    actions its driver reads the OS's state and makes the next move towards the
-//                    target: PROGRAM, the program number's digits, ENT (as the owner's manual
-//                    loads a program, p. 8), then BYPASS if the relay is not where the target wants
-//                    it. Each step is checked against the battery RAM (the running program's
+//                    target: the program loaded by the OS's own code, called from its main loop as a
+//                    MIDI program change is (H3000Board::request_load; no keys, about 1 s), or if
+//                    that has not landed in kDirectMs, typed: PROGRAM, the number's digits, ENT (as the
+//                    owner's manual loads a program, p. 8); then BYPASS if the relay is not where the
+//                    target wants it. Each step is checked against the battery RAM (the running program's
 //                    record id at 0000-0001) and the relay latch before the next; a step that gets
 //                    nowhere in three tries gives up on that target.
 //   either           snapshot(): the display, the running program and the relay, published by the
@@ -150,6 +152,7 @@ struct Snapshot {
     int program = -1;                // the running program's number (-1: none yet, or not one of 100-799)
     bool bypassed = false;           // the relay ($80A1 = 0)
     bool busy = false;               // the driver is working on a target
+    bool loading = false;            // ... loading a program without the keys (H3000Board::request_load)
     int driver_key = -1;             // the panel key the driver holds now
     uint32_t done_serial = 0;
     bool gave_up = false;
@@ -349,6 +352,7 @@ private:
         return int16_t(std::lrint(s));
     }
     void key_raw(int id, bool down) {
+        touched_at_ = t_;
         if (id == kKnobDown || id == kKnobUp) {
             if (down) knob(id == kKnobUp ? 1 : -1);
             return;
@@ -365,6 +369,7 @@ private:
         static const int cw[4] = {3, 1, 0, 2};
         knob_pos_ = (knob_pos_ + knob_dir_ + 4) % 4;
         b_->set_knob(cw[knob_pos_]);
+        touched_at_ = t_;
         knob_left_--;
         knob_next_ = t_ + uint64_t(kKnobStep);
     }
@@ -403,6 +408,7 @@ private:
             last_step_ = -1;
             sel_waits_ = 0;
             escapes_ = 0;
+            direct_ = 0;
             const int run = program_of_id(running_id());
             slow_ = run >= 0 && run < 800 && slow_for_[run] ? slow_for_[run] : 1;
             target_at_ = t_;
@@ -415,6 +421,7 @@ private:
             if (holding_ >= 0) key_raw(holding_, false), holding_ = -1;
             act_n_ = act_at_ = 0;
             typed_ = false;   // the screen is the user's now
+            b_->cancel_load();
             verify_pending_ = false;
             if (have_next_) finish(false, false);
             for (int k = 0; k < kEditSlots; k++) ed_done_[k] = ed_.edit[k].serial;
@@ -422,7 +429,8 @@ private:
         }
         if ((t_ % uint64_t(ms(500))) < uint64_t(kChunk)) snapshot_battery();
         drive();
-        const bool quiet = !have_next_ && !drv_active() && !verify_pending_ && !edit_pending() && ed_home_ <= 0 && manual_quiet();
+        const bool quiet = !have_next_ && !drv_active() && !verify_pending_ && !edit_pending() && ed_home_ <= 0 && manual_quiet() &&
+                           !b_->load_call_busy();
         if ((t_ & 1023) < uint64_t(kChunk) && quiet) offer_state();
         if ((t_ & 2047) < uint64_t(kChunk)) take_images(quiet);
     }
@@ -433,9 +441,12 @@ private:
         im_.take(*b_);
         im_.program = cur;
         im_.quiet = quiet;
+        im_.at = t_;
+        im_.touched_at = touched_at_;
         im_.serial = ++img_serial_;
         img_.write(im_);
-        if (cur == load_prog_ || cur < 0 || !load_done() || drv_active() || verify_pending_) {
+        // (a load without the keys shows no "Loading Program" screen: the old program's stays up until it is done)
+        if (cur == load_prog_ || cur < 0 || !load_done() || drv_active() || verify_pending_ || b_->load_call_busy()) {
             load_seen_ = 0;
             return;
         }
@@ -487,7 +498,7 @@ private:
         if (verify_pending_) {
             // a program load: wait for the OS to have the new record id and its screen drawn, up to settle_, then
             // 200 ms more with that screen up (the OS draws the parameter line after the program line)
-            if (want_program_ >= 0 && program_of_id(running_id()) == want_program_ && load_done()) {
+            if (want_program_ >= 0 && program_of_id(running_id()) == want_program_ && load_done() && !b_->load_call_busy()) {
                 if (!loaded_at_) loaded_at_ = t_;
                 if (t_ - loaded_at_ < uint64_t(ms(200))) return;
             } else if (t_ < verify_at_) {
@@ -508,6 +519,7 @@ private:
             return;
         }
         if (t_ - target_at_ > uint64_t(ms(kTargetMs))) {   // going round without getting there: leave the screen, give up
+            b_->cancel_load();
             act_n_ = act_at_ = 0;
             plan(KCxl);
             plan(KCxl);
@@ -525,6 +537,30 @@ private:
             // the OS takes a while to find a program's name in the ROMs, and an ENT before the soft-key line is
             // back is lost; PROGRAM pressed on that screen goes on to "Current Edit".
             const int sel = selected_program();
+            // First without the keys: the board runs the OS's own load (H3000Board::request_load, the path a
+            // MIDI program change takes from the main loop), from a screen that is not the selection screen
+            // (keys typed there would be left half done: CXL first). A load that has not landed in kDirectMs
+            // (the OS never back at its main loop, or a program the ROMs lack) is typed as the manual does.
+            if (direct_ == 0 && sel != -1) {
+                plan(KCxl);
+                settle_ = ms(400);
+                return;
+            }
+            if (direct_ == 0) {
+                direct_ = 1;
+                touched_at_ = t_;
+                b_->request_load(next_.program);
+                want_program_ = next_.program;
+                loaded_at_ = 0;
+                verify_pending_ = true;
+                verify_at_ = t_ + uint64_t(ms(kDirectMs));
+                return;
+            }
+            if (direct_ == 1) {
+                b_->cancel_load();
+                direct_ = 2;
+                want_program_ = -1;
+            }
             // digits typed and the selection is not that number: keys were lost (the OS scans its keys slowly while
             // some programs run: 652 PSYCHO-PANNER), so type slower from now on for this target
             if (last_step_ == 2 && sel != next_.program && sel != -1 && slow_ < 8) {
@@ -850,6 +886,7 @@ private:
         p.program = program_of_id(running_id());
         p.bypassed = bypassed();
         p.busy = have_next_ || drv_active() || verify_pending_ || edit_pending() || ed_home_ > 0;
+        p.loading = p.busy && !drv_active() && (b_->load_call_busy() || (direct_ == 1 && verify_pending_));
         p.edits_gave_up = ed_gave_up_;
         p.edits_taken = edits_taken_;
         p.driver_key = holding_;
@@ -875,6 +912,7 @@ private:
 
     // knob
     int knob_dir_ = 1, knob_left_ = 0, knob_pos_ = 0;
+    uint64_t touched_at_ = 0;   // the last key or knob step (HostImage::touched_at)
     uint64_t knob_next_ = 0;
 
     // driver (the unit's thread)
@@ -885,6 +923,8 @@ private:
     uint64_t loaded_at_ = 0;
     Target next_;
     bool have_next_ = false, verify_pending_ = false, gave_up_last_ = false;
+    int direct_ = 0;   // this target's load without the keys: 0 not tried, 1 asked for, 2 did not land (typed)
+    static constexpr int kDirectMs = 3000;
     uint32_t done_serial_ = 0;
     int tries_ = 0, last_step_ = -1, sel_waits_ = 0, escapes_ = 0;
     uint64_t target_at_ = 0;   // when the target came

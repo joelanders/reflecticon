@@ -70,14 +70,52 @@ void H3000Board::power_on()
     m_e_debt = 0;
     for (int q = 0; q < 8; q++) set_bit_latch(q, false);
     make_analog();   // here, not on the first sample (the plugin runs samples on the audio thread)
+    m_call_prog = -1;
+    m_call_state = false;
     cpu.reset();
+}
+
+// request_load: into the stub at the top of the main loop, out of it at its end
+void H3000Board::call_step()
+{
+    if (!m_call_state) {
+        if (cpu.pc != kMainLoop) return;
+        const uint16_t n = uint16_t(m_call_prog);
+        const uint8_t stub[] = {
+            0x8D, 0x03,               // 4000 BSR  $4005
+            0x20, 0xFE,               // 4002 BRA  *         (kStubDone: the board takes over here)
+            0x12,                     // 4004 NOP
+            0x34, 0x36,               // 4005 PSHS A,B,X,Y   as $A3E4
+            0xC6, 0xA0,               // 4007 LDB  #$A0      the battery RAM's page
+            0xBD, 0xFA, 0x7C,         // 4009 JSR  $FA7C     (leaves the old page on the stack for $FA96)
+            0xCC, uint8_t(n >> 8), uint8_t(n),   // 400C LDD #n
+            0x7E, 0xA4, 0x34,         // 400F JMP  $A434     ... PULS A,B,X,Y; RTS to $4002
+        };
+        static_assert(sizeof stub <= sizeof m_stub);
+        std::memcpy(m_stub, stub, sizeof stub);
+        m_call_regs = {cpu.a, cpu.b, cpu.dp, cpu.cc, cpu.x, cpu.y, cpu.u, cpu.s};
+        m_call_state = true;
+        m_call_prog = -1;
+        cpu.pc = kStub;
+        return;
+    }
+    if (cpu.pc != kStubDone) return;
+    cpu.a = m_call_regs.a, cpu.b = m_call_regs.b, cpu.dp = m_call_regs.dp, cpu.cc = m_call_regs.cc;
+    cpu.x = m_call_regs.x, cpu.y = m_call_regs.y, cpu.u = m_call_regs.u, cpu.s = m_call_regs.s;
+    cpu.pc = kMainLoop;
+    m_call_state = false;
+    direct_loads++;
 }
 
 // ---------------------------------------------------------------- memory map (U56 PAL)
 uint8_t H3000Board::read(uint16_t a)
 {
     if (a < 0x4000) return window_read(a);
-    if (a < 0x6000) { unmapped_reads++; return 0xFF; }   // PAL selects U54 but CS2 = BA13 (sheet 3)
+    if (a < 0x6000) {
+        if (m_call_state && a - kStub < sizeof m_stub) return m_stub[a - kStub];   // request_load's stub
+        unmapped_reads++;
+        return 0xFF;   // PAL selects U54 but CS2 = BA13 (sheet 3)
+    }
     if (a < 0x8000) return m_sram[a & 0x1FFF];
     if (a < 0x8400) return io_read(a);
     return m_os[a & 0x7FFF];                             // U52: A15 = 0, A14 = BA14 outside the window
@@ -243,6 +281,7 @@ void H3000Board::run_sample(const int16_t in[2])
     int budget = 26 - m_e_debt;
     while (budget > 0) {
         budget -= cpu.step();
+        if (m_call_prog >= 0 || m_call_state) call_step();
         if (!pc_watch.empty()) { auto it = pc_watch.find(cpu.pc); if (it != pc_watch.end()) { if (it->second++ < 200 && trace_pc) fprintf(stderr, "t=%.3f pc=%04X A=%02X B=%02X X=%04X Y=%04X U=%04X S=%04X page=%02X\n", m_samples / 44100.0, cpu.pc, cpu.a, cpu.b, cpu.x, cpu.y, cpu.u, cpu.s, page); } }
     }
     m_e_debt = -budget;
