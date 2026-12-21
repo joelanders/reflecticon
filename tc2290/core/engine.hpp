@@ -579,7 +579,9 @@ private:
     std::atomic<float> gain_{1.0f};
     kit::PanelKeyQueue<64> keyq_;
     kit::SeqlockBytes<kBattery> bat_;
-    kit::RateBridgeT<32> bridge_;
+    // 64 taps per phase: at 128 kHz inside, 32 measured -0.78 dB at 15 kHz and 57 dB alias rejection at a
+    // 44.1 kHz host; 64 measure -0.01 dB and 86 dB.
+    kit::RateBridgeT<64> bridge_;
     kit::Seqlock<Panel> pub_;
 };
 
