@@ -16,8 +16,8 @@
 //   6. kit::PanelBaker, the baked panel finish: after parts move, its update draws what a fresh bake
 //      of the same states draws, and a key pressed and let go leaves the panel as it was.
 //   7. tempo sync (kit::synced_value): a note's value in true ms and Hz, in a unit's own ms (sync_unit),
-//      as a code (tempo_sync_code: a knob's steps, a byte whose table the program picks), within the
-//      parameter's range.
+//      as a code (tempo_sync_code: a knob's steps, a byte whose table the program picks), in the step
+//      and below the limit the machine gives now, within the parameter's range.
 #define KIT_COUNT_ALLOCATIONS
 #include "stub/plugin/stub_machine.hpp"
 #include "host_checks.hpp"
@@ -616,6 +616,11 @@ int main(int argc, char** argv) {
         check(cs[1].sync_by == "c" && cs[1].sync_unit == 2.0 && kit::synced_value(cs[1], 120, 1, 1) == 125 &&
                   kit::synced_value(cs[1], 120, 2, 0) == 255,
               "a byte by another parameter's table: 1/4 at 120 BPM in 2 ms units, table 1, is 125; 1/2 stops at 255");
+        // the machine's own step and limit now (Readouts::sync_unit, Choice::top): an algorithm whose delay
+        // counts 2 ms a step and stops at 400; a limit at or past the parameter's max changes nothing
+        check(kit::synced_value(ms, 120, 1, 0, 2.0) == 250 && kit::synced_value(ms, 120, 1, 0, 0, 400) == 400 &&
+                  kit::synced_value(ms, 120, 2, 0, 2.0, 400) == 400 && kit::synced_value(ms, 120, 1, 0, 0, 999) == 500,
+              "the machine's step and limit: 1/4 at 120 BPM in 2 ms steps is 250; under a limit of 400 it is 400; a limit of 999 leaves 500");
     }
 
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);

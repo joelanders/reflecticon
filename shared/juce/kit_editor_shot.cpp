@@ -5,7 +5,9 @@
 // apart, with audio running, then lets 1.5 s pass and adopts what the panel set. `wait=3` plays 3 s more first; `bpm=120` plays as
 // a host at that tempo (for the Sync menus, e.g. delayASync=6). `preset=3` applies the machine's third preset
 // (1-based, after the other settings) and lists them all. `page=1` shows the editor's second page.
-// `level=1` plays the test tone (left input) at full scale instead of 0.1, for the meters.
+// `level=1` plays the test tone (left input) at full scale instead of 0.1, for the meters. `then`: the
+// settings after it are set once those before are in and the machine has run (a sync after the memory
+// load that would turn it off).
 // `callback` acts as a host that takes the
 // state from inside every parameter change (CallsBack). `momentary` clicks each push button in the
 // easy controls and closes the editor at once: the parameter must be off again by then.
@@ -69,8 +71,15 @@ int main(int argc, char** argv) {
     std::unique_ptr<CallsBack> callsBack;
     bool momentary = false;
     // the first argument is the shot's file, or `fit`
+    juce::StringArray later;   // after `then`
+    bool then = false;
     for (int i = argc > 1 && juce::String(argv[1]).startsWith("fit") ? 1 : 2; i < argc; i++) {
         juce::String a(argv[i]);
+        if (then || a == "then") {
+            if (then) later.add(a);
+            then = true;
+            continue;
+        }
         if (a == "hardware") {
             proc->setHardwareMode(true);
             continue;
@@ -136,9 +145,20 @@ int main(int argc, char** argv) {
         for (int k = 0; k < int(seconds * 48000 / 512) + 1; k++) {
             for (int i = 0; i < 512; i++) buf.setSample(0, i, level * std::sin(float(i) * 0.05f)), buf.setSample(1, i, 0.f);
             proc->processBlock(buf, midi);
+            if (k % 9 == 8) proc->refreshSyncLimits(), proc->updateSynced();   // the plugin's timer, 10 times a second
         }
     };
     run(0.43);
+    if (!later.isEmpty()) {
+        proc->host().refresh_panel();
+        proc->adoptPanelSettings();   // what the first left on the panel, as the plugin's timer had by now
+        for (auto& a : later)
+            if (auto* p = proc->params.getParameter(a.upToFirstOccurrenceOf("=", false, false)))
+                p->setValueNotifyingHost(p->convertTo0to1(a.fromFirstOccurrenceOf("=", false, false).getFloatValue()));
+        proc->updateSynced();
+        proc->host().sync();
+        run(0.43);
+    }
     if (preset > 0) {
         auto ps = proc->host().presets();
         for (size_t i = 0; i < ps.size(); i++) std::printf("  preset %zu: %s%s\n", i + 1, ps[i].name.c_str(), int(i) + 1 == preset ? "  <-" : "");

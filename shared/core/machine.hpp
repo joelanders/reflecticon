@@ -90,12 +90,14 @@ inline void tempo_sync_code(std::vector<Param>& params, std::initializer_list<co
 }
 
 // The value a tempo-synced parameter takes for a note `beats` quarter notes long at `bpm`: a time
-// (ms) is the note's length, a rate (Hz) one cycle per note, in the unit's own count (sync_unit),
-// or the code nearest that time (sync_code, given `by`, the value of sync_by); within the
-// parameter's range, whole for an Int or a Choice.
-inline float synced_value(const Param& p, double bpm, double beats, float by = 0) {
-    const double x = (p.unit == "Hz" ? bpm / 60.0 / beats : 60000.0 / bpm * beats) / p.sync_unit;
-    float v = float(std::clamp(p.sync_code ? double(p.sync_code(x, by)) : x, double(p.min), double(p.max)));
+// (ms) is the note's length, a rate (Hz) one cycle per note, in the unit's own count (sync_unit, or
+// `unit` where the machine's setting gives it: Readouts::sync_unit), or the code nearest that time
+// (sync_code, given `by`, the value of sync_by); within the parameter's range and below `top` where
+// the machine's setting sets a lower limit (Readouts::Choice::top), whole for an Int or a Choice.
+inline float synced_value(const Param& p, double bpm, double beats, float by = 0, double unit = 0, float top = -1) {
+    const double x = (p.unit == "Hz" ? bpm / 60.0 / beats : 60000.0 / bpm * beats) / (unit > 0 ? unit : p.sync_unit);
+    const double hi = top >= p.min && top < p.max ? double(top) : double(p.max);
+    float v = float(std::clamp(p.sync_code ? double(p.sync_code(x, by)) : x, double(p.min), hi));
     if (p.kind == Param::Int || p.kind == Param::Choice) v = std::round(v);
     return v;
 }
@@ -203,6 +205,12 @@ struct Readouts {
         Columns columns;      // its menu's columns: a heading per name, or empty
     };
     std::shared_ptr<const std::vector<Choice>> choices;
+    // Optional, per parameter in table order: for a tempo-synced parameter whose step the machine's
+    // setting decides (an algorithm whose delay counts 2 ms a step, another's 1), the real ms (or Hz)
+    // in one step now; 0 or missing: Param::sync_unit; NaN: not known now (a memory is loading, which
+    // may change it): the synced value waits as it is. A synced value also stays at or below its
+    // Choice::top, so the unit is never asked for more than it takes.
+    std::vector<double> sync_unit;
     // Info::units: how the processors are joined now, as shared/core/routing.hpp reads it ("In:A>B:Out"), or "" (no
     // drawing); per Units::Unit, what its card says where its program's list is not shown ("joined to C"), or "".
     std::string routing;

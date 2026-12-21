@@ -105,6 +105,15 @@ public:
         return {i < readouts_.param.size() ? readouts_.param[i] : std::string(),
                 i < readouts_.label.size() ? readouts_.label[i] : std::string()};
     }
+    // A tempo-synced parameter's step and limit as the machine's setting has them now
+    // (Readouts::sync_unit, Readouts::Choice::top): {0, -1} when it gives none. Not the audio thread.
+    std::pair<double, float> sync_limits(size_t i) const {
+        std::lock_guard<std::mutex> g(readouts_m_);
+        const double u = i < readouts_.sync_unit.size() ? readouts_.sync_unit[i] : 0.0;
+        const auto& c = readouts_.choices;
+        const float top = c && i < c->size() ? float((*c)[i].top) : -1.0f;
+        return {u, top};
+    }
     std::vector<Preset> presets() const {
         std::lock_guard<std::mutex> g(control_);
         return control_machine_ ? control_machine_->presets() : std::vector<Preset>{};
