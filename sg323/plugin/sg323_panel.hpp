@@ -16,6 +16,9 @@
 //   digits   0 room, 1-3 ms, 4-6 sec
 #pragma once
 #include "../../shared/core/panel.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
 
 namespace sg323plug {
 
@@ -28,7 +31,8 @@ inline kit::PanelLayout sg323_layout() {
     kit::PanelLayout L;
     L.width = 483.0f;
     L.height = 88.9f;
-    L.face = 0xff50524e;   // the grey-green anodised face
+    L.face = 0xff50524e;   // the grey-green face
+    L.brushed = false;     // painted, flat and matte, no grain (the hires close-up)
     L.ink = 0xffe8e8e2;
     L.legend_face = kit::Grotesque, L.legend_weight = 400;   // Helvetica Regular, the knob labels lower case
     L.leds = NumSgLeds;
@@ -72,10 +76,24 @@ inline kit::PanelLayout sg323_layout() {
         d.size = 2.1f;   // ~12 % of the height (the lit photos, ~15 % with their glow)
         add(d);
     };
-    auto pot = [&](float cx, float cy, float d, const char* param, uint32_t cap) {
+    auto pot = [&](float cx, float cy, float d, const char* param, uint32_t cap, bool pointer) {
         E e;
         e.kind = E::Pot;
-        e.x = cx - d / 2, e.y = cy - d / 2, e.w = e.h = d, e.param = param, e.colour = cap, e.style = E::Dial300 | E::PotWideCap;
+        e.x = cx - d / 2, e.y = cy - d / 2, e.w = e.h = d, e.param = param, e.colour = cap;
+        e.style = E::Dial300 | E::PotWideCap | (pointer ? 0 : E::PotNoPointer);
+        add(e);
+    };
+    // a short printed radial line at `deg` degrees clockwise from 12 o'clock round (cx, cy), from r0 to r1
+    char buf[256];
+    auto tick = [&](float cx, float cy, float deg, float r0, float r1, float wd = 0.35f) {
+        const float a = deg * 3.14159265f / 180.0f, ux = std::sin(a), uy = -std::cos(a), nx = -uy * wd / 2, ny = ux * wd / 2;
+        const float x0 = cx + ux * r0, y0 = cy + uy * r0, x1 = cx + ux * r1, y1 = cy + uy * r1;
+        std::snprintf(buf, sizeof buf, "M%.3f %.3f L%.3f %.3f L%.3f %.3f L%.3f %.3f Z", x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx,
+                      y1 - ny, x0 - nx, y0 - ny);
+        E e;
+        e.kind = E::Path;
+        e.x = std::min(x0, x1) - wd, e.y = std::min(y0, y1) - wd, e.w = std::abs(x1 - x0) + 2 * wd, e.h = std::abs(y1 - y0) + 2 * wd;
+        e.text = buf;
         add(e);
     };
     auto key = [&](float cx, int id, const char* hot) {
@@ -148,8 +166,11 @@ inline kit::PanelLayout sg323_layout() {
     // one knob: their caps measure 15.5 mm across in the photo (the red ones too: the blue and white ones
     // only look bigger there because the camera sees their sides), on a thin knurled rim. Each name sits
     // centred over its knob and each scale pair evenly either side (the photos' -/+ are wider apart than
-    // their 0/10 and min/max)
-    const uint32_t blue = 0xff2f6fd8, white = 0xffe2e0d8, red = 0xffe8241c;
+    // their 0/10 and min/max). The caps are flat matte colour: the blue a bright azure, the red plain discs
+    // with no pointer (sn014, hires, audiofanzine). The blue and white knobs have a short printed line at
+    // the max end, 5 o'clock, 9.4-12.6 mm out (sn014, audiofanzine); their min end is always hidden by
+    // the tall knob in the photos, so none is drawn there
+    const uint32_t blue = 0xff0064f6, white = 0xfffbfcf4, red = 0xfff00000;   // rendering as sn014's caps
     struct Knob { const char* name; const char* name2; const char* param; uint32_t cap; const char* lo; const char* hi; };
     const char* minus = "\xe2\x88\x92";
     const Knob knobs[8] = {
@@ -164,7 +185,8 @@ inline kit::PanelLayout sg323_layout() {
         const float spread = sw ? 11.6f : 8.2f, size = sw ? 2.4f : 2.2f;
         text(kx(i), 44.6f, k.name);
         if (k.name2) text(kx(i), 48.5f, k.name2);
-        pot(kx(i), ky, 18.0f, k.param, k.cap);
+        pot(kx(i), ky, 18.0f, k.param, k.cap, !sw);
+        if (!sw) tick(kx(i), ky, 150.0f, 9.4f, 12.6f, 0.45f);
         text(kx(i) - spread, 74.7f, k.lo, size), text(kx(i) + spread, 74.7f, k.hi, size);
     }
     text((kx(3) + kx(4)) / 2, 59.0f, "mix");
