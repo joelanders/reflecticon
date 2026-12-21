@@ -32,6 +32,7 @@ shared/
   plugin/<name>_panel.hpp    the hardware panel layout, if it has one
   plugin/<name>_plugin.cpp   KIT_DEFINE_PLUGIN(...)
   tests/check_machine.cpp
+  tests/params.snapshot  the parameter table as ctest holds it (shared/tests/param_snapshot.cpp)
 ensoniq/                 cores two machines share (dp4/ and dp2/): the ES5510 and the 6801/6303 CPU
 ```
 
@@ -54,6 +55,10 @@ ensoniq/                 cores two machines share (dp4/ and dp2/): the ES5510 an
    for the tail, a panel key and what it sets, a dry setting for the latency. A check the machine
    cannot take is skipped by name with the reason (`spec.skip["latency"] = "..."`), which is printed;
    one left without either fails. So every check reaches every machine, including ones added later.
+   The parameter table needs no ROMs: ctest runs `<name>_params` on every pull request, which holds it to
+   `tests/params.snapshot` (ids, their order, kinds, ranges, Choice names, `state_tag`; see
+   `shared/tests/param_snapshot.cpp`). Write it for a new machine, or accept a change, with
+   `build-checks/<name>/<name>_params --update`, and commit it.
 
 The kit does the rest: host parameters, the worker thread that applies them, machine swaps
 without locking the audio thread, mono/stereo input, latency reporting, finding and remembering
@@ -196,6 +201,13 @@ cmake --build build-checks && ctest --test-dir build-checks --output-on-failure
 sh web/build.sh stub && build-checks/shared/tests/check_kit --write-rom /tmp/stubrom   # an existing folder
 node web/tests/node_check.mjs stub /tmp/stubrom
 ```
+
+ctest also holds every machine's parameter table to its `<name>/tests/params.snapshot` with no ROMs
+(`<name>_params`): a parameter renamed, moved or removed, a range or a Choice's order changed, or a new
+`state_tag` would lose users' saved sessions, presets or automation, and fails. A change that keeps them
+(a parameter appended) is accepted with `build-checks/<name>/<name>_params --update`, a breaking one only
+with `--update --break`, said why in the pull request. `resampler_check` measures the rate bridges'
+resampler on its own.
 
 A machine's own check tool still needs that machine's ROMs, so it runs only on your computer: run
 it before opening a pull request that touches the machine or the kit. The H910 needs none, so its

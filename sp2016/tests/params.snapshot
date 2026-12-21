@@ -1,0 +1,68 @@
+# sp2016's parameter table as saved sessions, presets and host automation see it.
+# Written by sp2016_params --update (shared/tests/param_snapshot.cpp, which says what may change).
+# param INDEX ID KIND MIN MAX DEFAULT [sync] [soft]; a Choice's names follow it, one a line.
+state_tag SP2016KIT
+settings_name ReflecticonSP2016
+inputs 2
+own_mix yes
+midi_input no
+param 0 program Choice 0 7 0
+  choice 0 Room Reverb
+  choice 1 Plate Reverb
+  choice 2 Hi Density Plate
+  choice 3 Stereo Room
+  choice 4 Gated Reverb
+  choice 5 RMX Simulation +
+  choice 6 Multi Tap Delay
+  choice 7 Generic Reverb
+param 1 roomDecay Int 0 11 5
+param 2 roomPredelay Int 0 19500 0 sync
+param 3 roomPosition Int 0 6 4
+param 4 plateDecay Int 0 11 6
+param 5 platePredelay Int 0 19500 0 sync
+param 6 hdPlateDecay Int 0 17 9
+param 7 hdPlatePredelay Int 0 19500 0 sync
+param 8 stRoomDecay Int 0 33 13
+param 9 stRoomPosition Int 0 13 9
+param 10 stRoomPredelay Int 0 249 24 sync
+param 11 stRoomLowFactor Int 0 12 4
+param 12 stRoomLowRolloff Int 0 9 4
+param 13 stRoomHighFactor Int 0 8 4
+param 14 stRoomHighRolloff Int 0 14 8
+param 15 stRoomDiffusion Int 0 2 2
+param 16 stRoomMonoInput Bool 0 1 0
+param 17 gatedThreshold Int 0 99 50
+param 18 gatedGateAttack Int 0 99 75
+param 19 gatedGateRelease Int 0 99 50
+param 20 gatedDecay Int 0 31 16
+param 21 gatedPredelay Int 0 249 1 sync
+param 22 gatedLowFactor Int 0 12 4
+param 23 gatedLowRolloff Int 0 9 4
+param 24 gatedHighFactor Int 0 8 4
+param 25 gatedHighRolloff Int 0 14 8
+param 26 rmxDecay Int 0 28 6
+param 27 rmxPredelay Int 0 31200 0 sync
+param 28 rmxDiffusion Int 0 49 39
+param 29 rmxProgram Int 0 2 0
+param 30 multiTapTaps Int 0 24 14
+param 31 multiTapLastTap Int 58 238 198 sync
+param 32 multiTapEnvelope Int 0 5 0
+param 33 multiTapSpacing Int 0 10 8
+param 34 multiTapPredelay1 Int 0 40 0 sync
+param 35 multiTapPredelay2 Int 0 40 0 sync
+param 36 genericDecay Int 0 16 8
+param 37 genericPosition Int 0 13 5
+param 38 genericRoomSize Int 0 9 4
+param 39 genericPredelay Int 0 50 0 sync
+param 40 genericLowFactor Int 0 12 4
+param 41 genericLowRolloff Int 0 9 5
+param 42 genericHighFactor Int 0 8 2
+param 43 genericHighRolloff Int 0 14 14
+param 44 input1 Float 0 1 0.75
+param 45 input2 Float 0 1 0.75
+param 46 output1 Float 0 1 0.75
+param 47 output2 Float 0 1 0.75
+param 48 mix1 Float 0 1 1
+param 49 mix2 Float 0 1 1
+param 50 inputOff Bool 0 1 0
+param 51 reverbClear Bool 0 1 0
