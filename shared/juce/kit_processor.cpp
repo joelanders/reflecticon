@@ -292,7 +292,7 @@ void Processor::adoptPanelSettings() {
         // next tick (the TC 2290 typed its old delay over one set on the panel)
         refreshSyncLimits();
         updateSynced();
-    });
+    }, &ps.adopt);
 }
 
 void Processor::applyPreset(const Preset& p) {

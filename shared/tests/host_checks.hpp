@@ -473,7 +473,7 @@ inline bool adopt(kit::Host& h, Params& p) {
     h.adopt([&] {
         for (size_t i = 0; i < ps.adopt.size() && i < p.v.size(); i++)
             if (!std::isnan(ps.adopt[i])) p.v[i].store(ps.adopt[i]);
-    });
+    }, &ps.adopt);
     return true;
 }
 // ---- word-valued sliders ----

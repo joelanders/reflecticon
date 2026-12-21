@@ -110,7 +110,7 @@ const kit::MachineType& type(bool midi) {
 }  // namespace midiprobe
 
 // The preset test machine: three parameters; it keeps each set_params() it is handed, with what preset_named()
-// said before it. Not a real unit.
+// said before it, and each set it is told it holds (adopted()). Not a real unit.
 namespace presetprobe {
 class Probe : public kit::Machine {
 public:
@@ -128,12 +128,17 @@ public:
         std::lock_guard<std::mutex> g(m);
         named_ = v;
     }
+    void adopted(const std::vector<float>& v) override {
+        std::lock_guard<std::mutex> g(m);
+        adopts.push_back(v);
+    }
     void process(const float* const*, float* l, float* r, int n) override {
         std::fill(l, l + n, 0.0f);
         std::fill(r, r + n, 0.0f);
     }
     std::mutex m;
     std::vector<Call> calls;
+    std::vector<std::vector<float>> adopts;
 
 private:
     std::vector<float> named_;
@@ -430,6 +435,35 @@ int main(int argc, char** argv) {
         h.sync();
         c = calls();
         check(c.size() == 3 && c[2].named.empty() && c[2].values[1] == 5.0f, "a move of the host's own after it: not a preset's");
+    }
+    {
+        std::printf("-- a panel setting adopted while another parameter moves (Host::adopt)\n");
+        const kit::MachineType& pt = presetprobe::type();
+        kit_test::Params p(pt.info);
+        kit::Host h(pt, p.ptrs());
+        h.prepare(48000, 256);
+        auto m = pt.boot({}, "", nullptr);
+        auto* probe = static_cast<presetprobe::Probe*>(m.get());
+        h.install(std::move(m));
+        h.sync();   // the machine holds 0, 0, 0
+        // the panel set b to 4; c moved meanwhile, offered nothing (a synced time worked out again in a
+        // new step, the host's automation)
+        const std::vector<float> offered = {std::nanf(""), 4.0f, std::nanf("")};
+        h.adopt([&] { p.v[1].store(4.0f), p.v[2].store(9.0f); }, &offered);
+        std::vector<std::vector<float>> a;
+        {
+            std::lock_guard<std::mutex> g(probe->m);
+            a = probe->adopts;
+            probe->calls.clear();
+        }
+        check(a.size() == 1 && a[0] == std::vector<float>{0.0f, 4.0f, 0.0f}, "only what the panel offered is taken as held: b 4, c still 0");
+        h.sync();
+        std::vector<presetprobe::Probe::Call> c;
+        {
+            std::lock_guard<std::mutex> g(probe->m);
+            c = probe->calls;
+        }
+        check(!c.empty() && c.back().values == std::vector<float>{0.0f, 4.0f, 9.0f}, "and c reaches the machine through set_params()");
     }
 
     std::printf("5. kit::Seqlock\n");
