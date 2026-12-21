@@ -73,6 +73,9 @@ public:
             apply(true);
         }
         latency_.store(control_machine_->latency());
+        // its panel at once: until the worker's next look (about 25 ms) panel() was the last machine's, whose
+        // offers (PanelState::adopt) a host could take into the new one's parameters (a session reopened)
+        if (has_panel_) refresh_panel_locked();
     }
     // Never concurrent with process() (hosts guarantee it for prepareToPlay).
     void prepare(int host_rate, int max_block) {
@@ -104,6 +107,12 @@ public:
         std::lock_guard<std::mutex> g(readouts_m_);
         return {i < readouts_.param.size() ? readouts_.param[i] : std::string(),
                 i < readouts_.label.size() ? readouts_.label[i] : std::string()};
+    }
+    // The machine's lists (Readouts::choices) as they stand now: the same pointer until they change. Not
+    // the audio thread.
+    std::shared_ptr<const std::vector<Readouts::Choice>> choices() const {
+        std::lock_guard<std::mutex> g(readouts_m_);
+        return readouts_.choices;
     }
     // A tempo-synced parameter's step and limit as the machine's setting has them now
     // (Readouts::sync_unit, Readouts::Choice::top): {0, -1} when it gives none. Not the audio thread.

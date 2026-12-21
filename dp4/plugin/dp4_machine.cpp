@@ -35,6 +35,13 @@ enum P {
     NumParams
 };
 constexpr int slot_param(int u, int k) { return Slot0 + u * kSlots + k; }
+// What the display's ms lasts on the evenly stepped times (delays, taps, predelays, reflections), measured through
+// the plugin: MultiTap 1 Time 0.993824 real ms a step (100 to 1800), the Dual Delay's 0.993810 (100 to 800), the
+// Hall's Predelay Time 0.99369 (50 to 400). That is 35.5 samples at the unit's fs (1,536,000 / 43 Hz,
+// core/engine.hpp): 0.993815. The reflections, inside the reverb, could not be told apart and are taken to count
+// as the rest; the curved times (decays, attacks, releases) are taken as printed. For the host's tempo sync
+// (choices()).
+constexpr double kDisplayMs = 35.5 / (dp4::kFs / 1000.0);
 
 // The analog model around the converters (core/analog_stage.hpp, from the DP/4+ analog board) always runs; the
 // "Analog model" switch picks it (the default) or the converters alone, at the same latency. On is the default
@@ -255,6 +262,10 @@ public:
         // dropdown's name for it (lists(): the names the unit holds, core/pagereader.h), or as the display showed
         // it after the load.
         const bool have = p.config >= 0 && !slot_predicted_;
+        // the slots' times (choices()) stand for the unit only once it has loaded: until then the synced values wait
+        o.sync_unit.assign(NumParams, 0.0);
+        if (!have)
+            for (int k = 0; k < 4 * kSlots; k++) o.sync_unit[size_t(Slot0 + k)] = std::nan("");
         const int cfg = have ? p.config : target_.config;
         const Lists& ls = lists();
         o.param[Config] = cfg < int(ls.config.size()) && !ls.config[size_t(cfg)].empty() ? ls.config[size_t(cfg)]
@@ -500,6 +511,15 @@ private:
                 const Slot& s = slot_[u][k];
                 const dp4::Catalog::Field& f = al->field[k + 1];
                 if (s.ok && s.meter) (*v)[size_t(slot_param(u, k))].meter = true;   // its readout alone, no control
+                // a time (the host's tempo sync): each value the slot takes and what it lasts, as the catalog has them
+                if (s.ok && s.settable && k + 1 <= al->before_modulation() && f.timed && s.min == f.min && s.max == f.max) {
+                    kit::Readouts::Choice& c = (*v)[size_t(slot_param(u, k))];
+                    c.sync_values.reserve(size_t(s.max - s.min + 1));
+                    c.sync_times.reserve(size_t(s.max - s.min + 1));
+                    const double real = f.step > 0 ? kDisplayMs : 1.0;   // what the display's ms lasts
+                    for (int raw = s.min; raw <= s.max; raw++)
+                        c.sync_values.push_back(s.norm(raw)), c.sync_times.push_back(float(al->time(k + 1, raw) * real));
+                }
                 if (!s.ok || k + 1 > al->last || f.kind != dp4::Catalog::Kind::Choice || s.min != f.min || s.max != f.max) continue;
                 kit::Readouts::Choice& c = (*v)[size_t(slot_param(u, k))];
                 for (int n = 0; n < f.names; n++) {
@@ -1063,8 +1083,11 @@ kit::Info make_info() {
     }
     // the slots are soft: each row takes the name the unit's algorithm gives the field (Readouts::label) and
     // is hidden where the algorithm has no such field; the host keeps the table's names
+    // A slot that is a time in the running algorithm (a delay, predelay, tap, reflection, decay, attack or release:
+    // catalog.h) can follow the host's tempo: its Sync menu is shown while it is one, and takes the value whose
+    // time comes nearest the note (kit::tempo_sync_listed, choices(), kDisplayMs).
     for (auto& p : i.params)
-        if (p.id.size() == 7 && p.id.compare(0, 4, "slot") == 0) p.soft = true;
+        if (p.id.size() == 7 && p.id.compare(0, 4, "slot") == 0) p.soft = true, kit::tempo_sync_listed(p);
     // programs by name (the ROMs' and the unit's), never a bare number: left out while the machine gives none; the
     // routing fields by the OS's names
     for (auto& p : i.params)
@@ -1168,7 +1191,12 @@ kit::Info make_info() {
                      "readout is the gain change as the unit's page prints it, with no control. Hidden where the "
                      "algorithm has fewer parameters, on its modulation pages (their sources, MIDI controllers, the "
                      "CV input and footswitch 1, do not move in the plugin), and where the unit does not run on its "
-                     "own.";
+                     "own. A time (a delay, predelay, tap, reflection, decay, attack or release) can follow the host's "
+                     "tempo: Sync takes the value whose time comes nearest the note; a load sets its own and turns the "
+                     "sync off, as does another algorithm in the unit. The display's ms on a delay, tap, predelay or "
+                     "reflection lasts 0.994 ms (35.5 samples at the unit's 35.72 kHz), so a quarter note at 120 BPM "
+                     "reads 503 ms and lasts 499.9; the curved times (decays, attacks, releases) are taken as the "
+                     "display prints them. The Dual Delay's times sync in whole ms, the hundredths left as they are.";
     }
     i.roms = {
         {"OS EPROM", {32768}, {{"664c7c0f89ca9a4055bc5d19b84e5f561065dd44ee8dd3282f87ac2e1d7c2465", "1.15"}}, {"os"}},

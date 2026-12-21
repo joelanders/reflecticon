@@ -20,11 +20,18 @@
 //           and $14, the $14 mod destinations and type 4's speaker cutoffs ("2.0 KHz") print numbers, and
 //           seven type $15 fields print words.
 //   min, max, wide   as the OS accepts them (PageReader::Field)
+//   time     a Number whose values print as times ("917ms", "0.70 sec", "10.0s", "50us"), and what each value
+//           lasts: an even step (checked at nine values) or, on a curve (decays, attacks, releases), every value
+//           drawn. Also the reverbs' "Predelay Time", printed as a bare number (ms, as the DP/4+ manual has
+//           it), and the Dual Delay's whole ms ("420.") whose hundredths the next field prints ("99 ms"): its
+//           time is the whole ms, the hundredths field none. For the host's tempo sync (plugin, Readouts::
+//           Choice::sync_times). 94 times in 34 algorithms, 55 of them an even 1 ms; no time's texts change
+//           with the other fields' values (check_machine, all 300 presets).
 //   modulation   where the two modulation routings start: the first list field named "Mod..." whose names
 //           are the controllers ("Off", "Cntrl-1 MIDI Control#004" .. "Cntrl-8 Mod Wheel #001"), "Mod1 Src". In
 //           the 55 algorithms that have them they are the last 8 fields (Mod1/Mod2 Src, Destination Parameter,
 //           Param Range Min, Max); at most 23 fields come before them.
-// 62 algorithms, 1174 fields, 131 lists: about 35 ms.
+// 62 algorithms, 1174 fields, 131 lists, 94 times: about 100 ms.
 //
 // predict() writes what a load will put in a unit's value area over a RAM copy, from the records [M, checked
 // against the OS by pagecheck]: a preset's bytes from 17 on go to the unit's area (the bases are $4849,
@@ -37,7 +44,9 @@
 #pragma once
 #include "pagereader.h"
 #include <cctype>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 
@@ -47,6 +56,7 @@ class Catalog {
 public:
 	static constexpr int kMostFields = 64;
 	static constexpr int kMostNames = 64, kNameLen = 32;   // per algorithm (the most is 31), and per name
+	static constexpr int kMostTimes = 512;                 // per algorithm, the curved times' values (the most is 317)
 	enum class Kind : uint8_t { Number, Choice, Meter };
 	struct Field {
 		bool ok = false;
@@ -56,6 +66,10 @@ public:
 		int min = 0, max = 0;
 		char label[40] = {};
 		uint8_t first_name = 0, names = 0;   // a Choice: its names (max - min + 1) in Algorithm::names from first_name
+		bool timed = false;                  // a time: value v lasts ms0 + step * (v - min) ms, or with step 0,
+		float ms0 = 0, step = 0;             // Algorithm::times[first_time + v - min]
+		uint16_t first_time = 0;
+		char bare_unit[4] = {};              // a time printed as a bare number ("225", "420."): its unit ("ms")
 	};
 	struct Algorithm {
 		bool ok = false;
@@ -65,8 +79,17 @@ public:
 		int names_used = 0;
 		char names[kMostNames][kNameLen] = {};
 		int modulation = 0;   // the first field of the modulation pages ("Mod1 Src"), or 0 where it has none
+		int times_used = 0;
+		float times[kMostTimes] = {};
 		// the fields before the modulation pages (all of them where it has none)
 		int before_modulation() const { return modulation > 0 ? modulation - 1 : last; }
+		// a time field's value v in ms, or -1 where it is no time
+		float time(int f, int v) const {
+			if (f < 1 || f > last) return -1;
+			const Field &o = field[f];
+			if (!o.timed || v < o.min || v > o.max) return -1;
+			return o.step > 0 ? o.ms0 + o.step * float(v - o.min) : times[o.first_time + v - o.min];
+		}
 		// a Choice field's name for value min + k, as the drawer prints it (the field's readout then), or ""
 		const char *choice(int f, int k) const {
 			const Field &o = field[f];
@@ -96,6 +119,7 @@ public:
 		if (!un.ok || un.last >= kMostFields) return false;
 		pr.algorithm_name(un.algorithm, al.name);
 		al.last = un.last;
+		int now[kMostFields] = {};
 		for (int f = 1; f <= un.last; f++) {
 			PageReader::Field pf;
 			Raw &r = raw_[f];
@@ -112,6 +136,7 @@ public:
 			r.page = pf.page_first, r.place = pf.on_page, r.follows = pf.follows;
 			std::snprintf(r.own, sizeof r.own, "%s", pf.own);
 			std::snprintf(r.title, sizeof r.title, "%s", pf.title);
+			now[f] = pf.value;
 			if (!pf.read_only) list(pr, u, f, pf.value, &al);
 		}
 		name(al);
@@ -122,6 +147,8 @@ public:
 						al.modulation = f;
 						break;
 					}
+		for (int f = 1; f <= al.before_modulation(); f++)
+			if (al.field[f].ok && al.field[f].kind == Kind::Number) time(pr, u, f, now[f], &al);
 		al.ok = true;
 		return true;
 	}
@@ -195,6 +222,9 @@ public:
 	// The algorithm in unit u's area of a RAM copy (its first byte).
 	static int area_algorithm(const uint8_t *ram, int u) { return u >= 0 && u < 4 ? ram[kUnitBase[u] - 0x4000] : -1; }
 
+	// A time field's value as its text says (PageReader::Field::reading), in ms; -1 when the text is no time.
+	static double printed_ms(const Field &o, const char *reading) { return ms_of(reading, o.bare_unit[0] ? o.bare_unit : nullptr); }
+
 private:
 	struct Raw {
 		bool ok = false;
@@ -255,6 +285,69 @@ private:
 		if (*t == '+' || *t == '-') t++;
 		while (*t == ' ') t++;
 		return *t && !std::isdigit(uint8_t(*t)) && *t != '.';
+	}
+	// A value's text as a time in ms: "917ms", "0.70 sec", "10.0s", "50us"; a bare number ("225", "420.") in
+	// `unit` where one is given; -1 for anything else (a sign, "1/8 note", "125 bpm").
+	static double ms_of(const char *t, const char *unit) {
+		while (*t == ' ') t++;
+		if (!std::isdigit(uint8_t(*t))) return -1;
+		char *end = nullptr;
+		const double v = std::strtod(t, &end);
+		while (*end == ' ') end++;
+		const char *w = *end ? end : unit;
+		if (!w) return -1;
+		if (!std::strcmp(w, "ms")) return v;
+		if (!std::strcmp(w, "s") || !std::strcmp(w, "sec")) return v * 1000;
+		if (!std::strcmp(w, "us")) return v / 1000;
+		return -1;
+	}
+	// Field f of unit u a time? (See the top.) Its value back to `now` after.
+	void time(PageReader &pr, int u, int f, int now, Algorithm *al) {
+		Field &o = al->field[f];
+		const Raw &r = raw_[f];
+		const int n = o.max - o.min + 1;
+		if (!r.ok || r.follows >= 0 || n < 2) return;   // the rest of another's value (a time's hundredths)
+		const char *unit = nullptr;
+		char next_unit[8] = {};
+		const size_t own = std::strlen(r.own);
+		if (f < al->last && raw_[f + 1].ok && raw_[f + 1].follows == r.place && raw_[f + 1].page == r.page) {
+			PageReader::Field x;   // whole ms, the hundredths after: the unit is the next field's
+			const char *t = pr.field(u, f + 1, &x) ? x.reading : "";
+			while (*t && (std::isdigit(uint8_t(*t)) || *t == ' ')) t++;
+			std::snprintf(next_unit, sizeof next_unit, "%s", t);
+			unit = next_unit;
+		} else if (own >= 4 && !std::strcmp(r.own + own - 4, "Time"))
+			unit = "ms";   // the reverbs' Predelay Time
+		PageReader::Field x;
+		auto at = [&](int v) {
+			pr.set_value(u, f, v);
+			return pr.field(u, f, &x) ? ms_of(x.reading, unit) : -1.0;
+		};
+		const double a = at(o.min), b = a < 0 ? -1 : at(o.min + 1);
+		const double step = b - a;
+		bool even = a >= 0 && b >= 0 && step > 0;
+		for (int k = 1; k <= 8 && even; k++) {
+			const int v = o.min + int(int64_t(n - 1) * k / 8);
+			const double t = at(v);
+			even = t >= 0 && std::fabs(t - (a + step * (v - o.min))) < 1e-3 * step;
+		}
+		if (a >= 0 && b > a) {
+			std::snprintf(o.bare_unit, sizeof o.bare_unit, "%s", unit ? unit : "");
+			if (even) {
+				o.timed = true, o.ms0 = float(a), o.step = float(step);
+			} else if (n <= kMostTimes - al->times_used) {   // a curve: every value, rising
+				bool rising = true;
+				double last = -1;
+				for (int k = 0; k < n && rising; k++) {
+					const double t = at(o.min + k);
+					rising = t >= 0 && t >= last;
+					al->times[al->times_used + k] = float(t);
+					last = t;
+				}
+				if (rising) o.timed = true, o.step = 0, o.first_time = uint16_t(al->times_used), al->times_used += n;
+			}
+		}
+		pr.set_value(u, f, now);
 	}
 	// Field f of unit u a list? Every value drawn (the middle one first: a number there and it is not), its
 	// texts kept as the names; the field's value back to `now` after.

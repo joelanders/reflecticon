@@ -17,7 +17,8 @@
 //      of the same states draws, and a key pressed and let go leaves the panel as it was.
 //   7. tempo sync (kit::synced_value): a note's value in true ms and Hz, in a unit's own ms (sync_unit),
 //      as a code (tempo_sync_code: a knob's steps, a byte whose table the program picks), in the step
-//      and below the limit the machine gives now, within the parameter's range.
+//      and below the limit the machine gives now, within the parameter's range; a time the machine lists
+//      (tempo_sync_listed: a soft slot's values, and what each lasts).
 #define KIT_COUNT_ALLOCATIONS
 #include "stub/plugin/stub_machine.hpp"
 #include "host_checks.hpp"
@@ -655,6 +656,18 @@ int main(int argc, char** argv) {
         check(kit::synced_value(ms, 120, 1, 0, 2.0) == 250 && kit::synced_value(ms, 120, 1, 0, 0, 400) == 400 &&
                   kit::synced_value(ms, 120, 2, 0, 2.0, 400) == 400 && kit::synced_value(ms, 120, 1, 0, 0, 999) == 500,
               "the machine's step and limit: 1/4 at 120 BPM in 2 ms steps is 250; under a limit of 400 it is 400; a limit of 999 leaves 500");
+        // a listed time: a soft slot (0-1, a fraction of its field's range) whose field runs 0-4 ms in 1 ms
+        // steps, then on a curve; the value whose time is nearest the note's
+        kit::Param slot{"s", "s", kit::Param::Float, 0, 1, 0, {}, ""};
+        kit::tempo_sync_listed(slot);
+        const std::vector<float> vals{0, 0.125f, 0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f, 1},
+            times{0, 1, 2, 3, 4, 40, 400, 520, 1000};
+        check(slot.tempo_sync && slot.sync_listed && kit::listed_value(slot, vals, times, 120, 1) == 0.875f &&
+                  kit::listed_value(slot, vals, times, 120, 0.125) == 0.625f && kit::listed_value(slot, vals, times, 120, 16) == 1 &&
+                  kit::listed_value(slot, vals, times, 25000, 0.25) == 0.125f,
+              "a listed time: 1/4 at 120 BPM (500 ms) is the 520 ms value, 1/32 (62.5 ms) the 40 ms one, 4/1 the last, 0.6 ms the 1 ms one");
+        check(std::isnan(kit::listed_value(slot, {}, {}, 120, 1)) && kit::listed_entry(vals, 0.87f) == 7 && kit::listed_entry(vals, 0.94f) == 8,
+              "none listed: no value; a value stands for the listed entry nearest it");
     }
 
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);

@@ -39,6 +39,7 @@ struct Param {
     double sync_unit = 1;               // tempo_sync: real ms (or Hz) in one ms (or Hz) of the unit's own count
     float (*sync_code)(double ms, float by) = nullptr;   // tempo_sync on a coded time (tempo_sync_code())
     std::string sync_by;                // ... the parameter whose value picks the code's table (the program)
+    bool sync_listed = false;           // tempo_sync on a time the machine lists itself (tempo_sync_listed())
     bool soft = false;                  // a slot the machine's setting gives its meaning (soft()): named by
                                         // Readouts::label
     bool hidden = false;                // a host parameter the editor never shows (one that does nothing on this computer)
@@ -89,6 +90,15 @@ inline void tempo_sync_code(std::vector<Param>& params, std::initializer_list<co
             if (p.id == id) p.sync_code = code, p.sync_by = by_id ? by_id : "";
 }
 
+// A soft slot that is a time in some of the machine's settings and not in others (the delay of one
+// algorithm, the level of the next): its times come from the machine, as they stand now, through
+// Readouts::Choice::sync_values and sync_times. While it lists none the slot is no time, its Sync menu
+// goes, and a sync set on it goes off (the processor holds its value meanwhile, so nothing is sent); a
+// sync set on it also goes off when the list changes (another algorithm in its unit). Synced values
+// for these are worked out by the plugin's timer (the message thread), so a tempo change reaches them
+// on its next tick (a tenth of a second), not the next block.
+inline void tempo_sync_listed(Param& p) { p.tempo_sync = true, p.sync_listed = true; }
+
 // The value a tempo-synced parameter takes for a note `beats` quarter notes long at `bpm`: a time
 // (ms) is the note's length, a rate (Hz) one cycle per note, in the unit's own count (sync_unit, or
 // `unit` where the machine's setting gives it: Readouts::sync_unit), or the code nearest that time
@@ -101,6 +111,26 @@ inline float synced_value(const Param& p, double bpm, double beats, float by = 0
     if (p.kind == Param::Int || p.kind == Param::Choice) v = std::round(v);
     return v;
 }
+// A listed time (tempo_sync_listed()): the index of the entry in `times` (rising) nearest `x`, or -1
+// when there are none.
+inline int nearest_listed(const std::vector<float>& times, double x) {
+    if (times.empty()) return -1;
+    const auto it = std::lower_bound(times.begin(), times.end(), float(x));
+    if (it == times.begin()) return 0;
+    if (it == times.end()) return int(times.size()) - 1;
+    const int k = int(it - times.begin());
+    return x - double(times[size_t(k - 1)]) <= double(times[size_t(k)]) - x ? k - 1 : k;
+}
+// Its value for a note, as synced_value()'s: the listed value whose time comes nearest the note's.
+// NaN when it lists none.
+inline float listed_value(const Param& p, const std::vector<float>& values, const std::vector<float>& times, double bpm,
+                          double beats) {
+    const double x = p.unit == "Hz" ? bpm / 60.0 / beats : 60000.0 / bpm * beats;
+    const int k = values.size() == times.size() ? nearest_listed(times, x) : -1;
+    return k < 0 ? std::nanf("") : values[size_t(k)];
+}
+// The listed entry a value stands for: the index of the value nearest `v` in `values` (rising), or -1.
+inline int listed_entry(const std::vector<float>& values, float v) { return nearest_listed(values, v); }
 
 // The code nearest `ms` in a table of the unit's own times, in code order (a helper for sync_code).
 template <size_t N>
@@ -203,13 +233,18 @@ struct Readouts {
         std::optional<std::string> section;   // the sub-heading over it now, in place of Param::section
         bool meter = false;   // a value the unit measures (a compressor's gain change): its readout alone, no control
         Columns columns;      // its menu's columns: a heading per name, or empty
+        // a listed time (Param::sync_listed): each plain value it takes now and the real ms (Hz) that gives,
+        // both rising; empty: it is no time now
+        std::vector<float> sync_values, sync_times;
     };
     std::shared_ptr<const std::vector<Choice>> choices;
     // Optional, per parameter in table order: for a tempo-synced parameter whose step the machine's
     // setting decides (an algorithm whose delay counts 2 ms a step, another's 1), the real ms (or Hz)
     // in one step now; 0 or missing: Param::sync_unit; NaN: not known now (a memory is loading, which
     // may change it): the synced value waits as it is. A synced value also stays at or below its
-    // Choice::top, so the unit is never asked for more than it takes.
+    // Choice::top, so the unit is never asked for more than it takes. For a listed time
+    // (Param::sync_listed) only NaN counts: its list is not known now, and Choice::sync_times is not
+    // to be read.
     std::vector<double> sync_unit;
     // Info::units: how the processors are joined now, as shared/core/routing.hpp reads it ("In:A>B:Out"), or "" (no
     // drawing); per Units::Unit, what its card says where its program's list is not shown ("joined to C"), or "".
