@@ -16,8 +16,8 @@
 //   6. kit::PanelBaker, the baked panel finish: after parts move, its update draws what a fresh bake
 //      of the same states draws, and a key pressed and let go leaves the panel as it was.
 //   7. tempo sync (kit::synced_value): a note's value in true ms and Hz, in a unit's own ms (sync_unit),
-//      as a code (tempo_sync_code: a knob's steps, a byte whose table the program picks), within the
-//      parameter's range.
+//      as a code (tempo_sync_code: a knob's steps, a byte whose table the program picks), in the step
+//      and below the limit the machine gives now, within the parameter's range.
 #define KIT_COUNT_ALLOCATIONS
 #include "stub/plugin/stub_machine.hpp"
 #include "host_checks.hpp"
@@ -110,7 +110,7 @@ const kit::MachineType& type(bool midi) {
 }  // namespace midiprobe
 
 // The preset test machine: three parameters; it keeps each set_params() it is handed, with what preset_named()
-// said before it. Not a real unit.
+// said before it, and each set it is told it holds (adopted()). Not a real unit.
 namespace presetprobe {
 class Probe : public kit::Machine {
 public:
@@ -128,12 +128,17 @@ public:
         std::lock_guard<std::mutex> g(m);
         named_ = v;
     }
+    void adopted(const std::vector<float>& v) override {
+        std::lock_guard<std::mutex> g(m);
+        adopts.push_back(v);
+    }
     void process(const float* const*, float* l, float* r, int n) override {
         std::fill(l, l + n, 0.0f);
         std::fill(r, r + n, 0.0f);
     }
     std::mutex m;
     std::vector<Call> calls;
+    std::vector<std::vector<float>> adopts;
 
 private:
     std::vector<float> named_;
@@ -431,6 +436,35 @@ int main(int argc, char** argv) {
         c = calls();
         check(c.size() == 3 && c[2].named.empty() && c[2].values[1] == 5.0f, "a move of the host's own after it: not a preset's");
     }
+    {
+        std::printf("-- a panel setting adopted while another parameter moves (Host::adopt)\n");
+        const kit::MachineType& pt = presetprobe::type();
+        kit_test::Params p(pt.info);
+        kit::Host h(pt, p.ptrs());
+        h.prepare(48000, 256);
+        auto m = pt.boot({}, "", nullptr);
+        auto* probe = static_cast<presetprobe::Probe*>(m.get());
+        h.install(std::move(m));
+        h.sync();   // the machine holds 0, 0, 0
+        // the panel set b to 4; c moved meanwhile, offered nothing (a synced time worked out again in a
+        // new step, the host's automation)
+        const std::vector<float> offered = {std::nanf(""), 4.0f, std::nanf("")};
+        h.adopt([&] { p.v[1].store(4.0f), p.v[2].store(9.0f); }, &offered);
+        std::vector<std::vector<float>> a;
+        {
+            std::lock_guard<std::mutex> g(probe->m);
+            a = probe->adopts;
+            probe->calls.clear();
+        }
+        check(a.size() == 1 && a[0] == std::vector<float>{0.0f, 4.0f, 0.0f}, "only what the panel offered is taken as held: b 4, c still 0");
+        h.sync();
+        std::vector<presetprobe::Probe::Call> c;
+        {
+            std::lock_guard<std::mutex> g(probe->m);
+            c = probe->calls;
+        }
+        check(!c.empty() && c.back().values == std::vector<float>{0.0f, 4.0f, 9.0f}, "and c reaches the machine through set_params()");
+    }
 
     std::printf("5. kit::Seqlock\n");
     {
@@ -616,6 +650,11 @@ int main(int argc, char** argv) {
         check(cs[1].sync_by == "c" && cs[1].sync_unit == 2.0 && kit::synced_value(cs[1], 120, 1, 1) == 125 &&
                   kit::synced_value(cs[1], 120, 2, 0) == 255,
               "a byte by another parameter's table: 1/4 at 120 BPM in 2 ms units, table 1, is 125; 1/2 stops at 255");
+        // the machine's own step and limit now (Readouts::sync_unit, Choice::top): an algorithm whose delay
+        // counts 2 ms a step and stops at 400; a limit at or past the parameter's max changes nothing
+        check(kit::synced_value(ms, 120, 1, 0, 2.0) == 250 && kit::synced_value(ms, 120, 1, 0, 0, 400) == 400 &&
+                  kit::synced_value(ms, 120, 2, 0, 2.0, 400) == 400 && kit::synced_value(ms, 120, 1, 0, 0, 999) == 500,
+              "the machine's step and limit: 1/4 at 120 BPM in 2 ms steps is 250; under a limit of 400 it is 400; a limit of 999 leaves 500");
     }
 
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);

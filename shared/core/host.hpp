@@ -105,6 +105,15 @@ public:
         return {i < readouts_.param.size() ? readouts_.param[i] : std::string(),
                 i < readouts_.label.size() ? readouts_.label[i] : std::string()};
     }
+    // A tempo-synced parameter's step and limit as the machine's setting has them now
+    // (Readouts::sync_unit, Readouts::Choice::top): {0, -1} when it gives none. Not the audio thread.
+    std::pair<double, float> sync_limits(size_t i) const {
+        std::lock_guard<std::mutex> g(readouts_m_);
+        const double u = i < readouts_.sync_unit.size() ? readouts_.sync_unit[i] : 0.0;
+        const auto& c = readouts_.choices;
+        const float top = c && i < c->size() ? float((*c)[i].top) : -1.0f;
+        return {u, top};
+    }
     std::vector<Preset> presets() const {
         std::lock_guard<std::mutex> g(control_);
         return control_machine_ ? control_machine_->presets() : std::vector<Preset>{};
@@ -157,15 +166,18 @@ public:
     // Take settings from the panel (PanelState::adopt) into the host parameters: `write` sets them
     // (on this thread, e.g. through the plugin's parameter objects) while the worker leaves the
     // parameters alone. A machine that already holds them is not asked to type them back: what was
-    // written becomes the applied set, and the machine is told (Machine::adopted). A machine that
-    // takes panel settings through its parameters
-    // (Machine::adopt_through_params) gets them now.
+    // written becomes the applied set, and the machine is told (Machine::adopted). With `offered`
+    // (the PanelState::adopt written, NaN where the panel offered nothing), only those are taken as
+    // the machine's own: any other parameter that moved meanwhile (a synced time worked out again in
+    // a new step, the host's automation) is still the host's and goes through set_params() at the
+    // next poll, where before it was taken as held and never sent. A machine that takes panel
+    // settings through its parameters (Machine::adopt_through_params) gets them now.
     // control_ is not held across write(): a plugin's write calls the host (setValueNotifyingHost,
     // change gestures), and a host may call straight back into the plugin from there, e.g. for the
     // state (machine_state()); REAPER is reported to take it on parameter changes for its undo.
     // Holding it then would hang the plugin for good.
     template <class F>
-    void adopt(F&& write) {
+    void adopt(F&& write, const std::vector<float>* offered = nullptr) {
         {
             std::lock_guard<std::mutex> g(control_);
             adopting_++;
@@ -183,8 +195,12 @@ public:
             apply(false);
             return;
         }
+        const bool whole = !offered || applied_.size() != scratch_.size();   // none applied yet: all of it
         for (size_t i = 0; i < scratch_.size(); i++) scratch_[i] = values_[i]->load(std::memory_order_relaxed);
-        applied_ = scratch_;
+        if (whole) applied_ = scratch_;
+        else
+            for (size_t i = 0; i < scratch_.size(); i++)
+                if (i < offered->size() && !std::isnan((*offered)[i])) applied_[i] = scratch_[i];
         if (control_machine_) control_machine_->adopted(applied_);
     }
     // Set a preset's values (`write` sets them on this thread, as adopt()'s does) and hand them to the machine

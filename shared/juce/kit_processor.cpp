@@ -89,6 +89,7 @@ Processor::Processor(const MachineType& type)
     // a new instance opens the easy editor; KIT_EDITOR=hardware opens the panel (tests, pluginval)
     if (const char* ed = std::getenv("KIT_EDITOR"); ed && std::string(ed) == "hardware") hardware_ = true;
     findRomsAtStart();
+    refreshSyncLimits();   // the machine's steps from the start, not the timer's first tick
     startTimerHz(10);
 }
 
@@ -232,11 +233,26 @@ void Processor::updateSynced() {
     for (auto& s : synced_) {
         const double beats = syncBeats(int(std::lround(s->choice->load())));
         const float by = s->by ? s->by->load() : 0.0f;
-        s->value.store(beats > 0 && bpm > 0 ? synced_value(type_.info.params[s->index], bpm, beats, by) : s->knob->load());
+        const double unit = s->unit.load();
+        if (beats > 0 && bpm > 0 && std::isnan(unit)) {   // the machine's step is not known now (a memory loading): the value waits
+            if (!s->held.load()) s->value.store(s->knob->load()), s->held.store(true);   // with nothing to wait at, the control's own
+            continue;
+        }
+        s->value.store(beats > 0 && bpm > 0 ? synced_value(type_.info.params[s->index], bpm, beats, by, unit, s->top.load())
+                                            : s->knob->load());
+        s->held.store(true);
+    }
+}
+
+void Processor::refreshSyncLimits() {
+    for (auto& s : synced_) {
+        const auto [unit, top] = host_->sync_limits(s->index);
+        s->unit.store(unit), s->top.store(top);
     }
 }
 
 void Processor::timerCallback() {
+    refreshSyncLimits();
     updateSynced();
     int l = int(host_->latency());
     if (l != getLatencySamples()) setLatencySamples(l);
@@ -274,8 +290,9 @@ void Processor::adoptPanelSettings() {
         // a tempo-synced parameter reaches the host as its synced value, which the timer refreshes: refresh
         // it now, or the host takes the old value as adopted and the machine is set back to it until the
         // next tick (the TC 2290 typed its old delay over one set on the panel)
+        refreshSyncLimits();
         updateSynced();
-    });
+    }, &ps.adopt);
 }
 
 void Processor::applyPreset(const Preset& p) {
@@ -384,6 +401,11 @@ void Processor::getStateInformation(juce::MemoryBlock& destData) {
     t.setProperty("editorScale", editorScale, nullptr);
     if (!type_.info.pages.empty()) t.setProperty("editorPage", editorPage, nullptr);
     if (bpm_.load() > 0) t.setProperty("bpm", bpm_.load(), nullptr);   // synced times are right at load
+    if (!synced_.empty()) {   // and what each was sent as: sent so again until the machine says its step (Readouts::sync_unit)
+        juce::ValueTree sv("syncedValues");
+        for (auto& s : synced_) sv.setProperty(juce::Identifier(type_.info.params[s->index].id), s->value.load(), nullptr);
+        t.appendChild(sv, nullptr);
+    }
     t.setProperty("roms", romPaths_.joinIntoString("\n"), nullptr);
     if (hasPanel()) {
         t.setProperty("editor", hardware_ ? "hardware" : "easy", nullptr);
@@ -425,6 +447,11 @@ void Processor::setStateInformation(const void* data, int sizeInBytes) {
         romPaths_ = paths;
     }
     if (!ms.empty() || !host_->has_machine()) boot(ms);
+    if (auto sv = t.getChildWithName("syncedValues"); sv.isValid())
+        for (auto& s : synced_)
+            if (const juce::Identifier id(type_.info.params[s->index].id); sv.hasProperty(id)) s->value.store(float(sv.getProperty(id))), s->held.store(true);
+    host_->refresh_readouts();   // a synced time in the step the booted machine counts (Readouts::sync_unit)
+    refreshSyncLimits();
     updateSynced();
     host_->sync();   // the session's parameters before the next block (offline renders)
 }
