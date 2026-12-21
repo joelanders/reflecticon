@@ -45,6 +45,12 @@ enum P {
 constexpr int kEndless[] = {56};
 
 constexpr int slot_param(int u, int s) { return s < kFirstSlots ? (u ? SlotB : SlotA) + s : u ? SlotB24 : SlotA24; }
+// What the display's ms lasts on the evenly stepped times (delays, taps, predelays, reflections), measured through
+// the plugin: MultiTap 1 Time 0.993836 real ms a step (100 to 1800, program 68), the Dual Delay's 0.993810 (100 to
+// 800, program 100), the 3.6 sec DDL's 0.993810 (100 to 450, program 102). As on the DP/4 (dp4_machine.cpp), 35.5
+// samples at the unit's fs (dp2::kFs): 0.993815. The reflections and the curved times (decays, attacks, releases)
+// are taken as printed. For the host's tempo sync (draw()).
+constexpr double kDisplayMs = 35.5 / (dp2::kFs / 1000.0);
 constexpr int bypass_param(int u) { return u ? BypassB : BypassA; }
 constexpr int mode_param(int u) { return u ? ModeB : ModeA; }
 constexpr int preset_param(int u) { return u ? PresetB : PresetA; }
@@ -115,7 +121,7 @@ public:
         }
         host_.assign(NumParams, 0.0f);
         offered_.assign(NumParams, std::nanf(""));
-        // the catalog: every algorithm's entries, drawn by the OS's own page code (about 40 ms)
+        // the catalog: every algorithm's entries and times, drawn by the OS's own page code (about 130 ms)
         u28_ = roms.bytes(0), u27_ = roms.bytes(1);
         reader_ = std::make_unique<dp2::PageReader>(u28_.data(), u27_.data());
         const std::string bat = engine_.battery();
@@ -360,6 +366,12 @@ public:
         const bool pending = pend.program >= 0 || pend.preset[0] >= 0 || pend.preset[1] >= 0 || pend.config_unit[0] >= 0 ||
                              pend.config_unit[1] >= 0;
         o.choices = drawn_.choices;
+        // the slots' times (choices()) stand for the unit only once what is on its way has loaded: until then the
+        // synced values wait
+        o.sync_unit.assign(NumParams, 0.0);
+        if (pending || p.loading)
+            for (int u = 0; u < 2; u++)
+                for (int s = 0; s < kSlots; s++) o.sync_unit[size_t(slot_param(u, s))] = std::nan("");
         auto entry = [](const std::vector<std::string>& l, int v) { return v + 1 >= 0 && v + 1 < int(l.size()) ? l[size_t(v + 1)] : std::string(" "); };
         o.param[Program] = entry(drawn_.program_list, T.program);
         o.param[Config] = entry(drawn_.config_list, T.config);
@@ -716,6 +728,17 @@ private:
         // The lists (the entries the catalog found whose values are names): each drawn as its page draws
         // every value now, as a name can depend on more than the algorithm (3.6 sec DDL 2U's DelaySet
         // names the controllers as the system pages assign them). A new pointer only when they change.
+        // The times (Catalog::times): each value a slot takes, as its plain value (Engine::want_raw), and what it lasts
+        std::vector<std::vector<float>> sync_v(static_cast<size_t>(NumParams)), sync_t(static_cast<size_t>(NumParams));
+        for (int u = 0; u < 2; u++)
+            for (int s = 0; alg[u] && s < kSlots && s + 1 <= alg[u]->used && s + 1 <= last[u]; s++) {
+                const dp2::CatalogEntry& c = alg[u]->entry[size_t(s + 1)];
+                if (!c.timed) continue;
+                const double real = c.step > 0 ? kDisplayMs : 1.0;   // what the display's ms lasts
+                auto &v = sync_v[size_t(slot_param(u, s))], &t = sync_t[size_t(slot_param(u, s))];
+                for (int x = c.min; x <= c.max; x++)
+                    v.push_back(float(x - c.min) / float(c.max - c.min)), t.push_back(float(alg[u]->time(s + 1, x) * real));
+            }
         std::vector<std::vector<std::string>> names(static_cast<size_t>(NumParams));
         bool fresh = true;
         for (int u = 0; u < 2; u++)
@@ -750,11 +773,13 @@ private:
         }
         bool same = drawn_.choices != nullptr;
         for (size_t i = 0; same && i < names.size(); i++)
-            same = (*drawn_.choices)[i].names == names[i] && (*drawn_.choices)[i].meter == meter[i] && (*drawn_.choices)[i].columns == cols[i];
+            same = (*drawn_.choices)[i].names == names[i] && (*drawn_.choices)[i].meter == meter[i] && (*drawn_.choices)[i].columns == cols[i] &&
+                   (*drawn_.choices)[i].sync_times == sync_t[i] && (*drawn_.choices)[i].sync_values == sync_v[i];
         if (same) return;
         auto ch = std::make_shared<std::vector<kit::Readouts::Choice>>(size_t(NumParams));
         for (size_t i = 0; i < names.size(); i++) {
             (*ch)[i].meter = meter[i];   // the readout alone, no control
+            (*ch)[i].sync_values = std::move(sync_v[i]), (*ch)[i].sync_times = std::move(sync_t[i]);
             if (names[i].empty()) continue;
             if (i == size_t(Program) || i == size_t(Config) || i == size_t(PresetA) || i == size_t(PresetB)) {   // Ints: name k is value min + k
                 (*ch)[i].columns = std::move(cols[i]);   // what -1 stands for under none, then the headings above
@@ -862,6 +887,7 @@ kit::Info make_info() {
             K& p = i.params[size_t(slot_param(u, s))];
             p = {pid, U + " " + what, K::Float, 0, 1, 0, {}, ""};
             p.group = box, p.short_name = what, p.group_pos = s + 2;
+            kit::tempo_sync_listed(p);   // where the algorithm makes it a time (draw(), kDisplayMs)
             p.help = (s == 0 ? std::string("The unit's own mix of effect and input")
                       : s == 1 ? std::string("The unit's output volume")
                                : "A parameter of the algorithm on unit " + U + ", in its edit pages' order, named as its page names it") +
@@ -870,7 +896,14 @@ kit::Info make_info() {
                      (s >= 2 ? " Hidden when the algorithm has fewer parameters. A menu when its values are names "
                                "(Left/Right LFO: Out-of-Phase, In-Phase). GainChange (in the compressors, expanders "
                                "and gates of seven algorithms) is a live meter, read-only on the unit too: shown as "
-                               "the unit's display shows it on its page (\"-12dB\"), with no control."
+                               "the unit's display shows it on its page (\"-12dB\"), with no control. A time (a delay, "
+                               "predelay, tap, reflection, decay, attack or release) can follow the host's tempo: Sync "
+                               "takes the value whose time comes nearest the note; a load sets its own and turns the "
+                               "sync off, as does another algorithm in the unit. The display's ms on a delay, tap, "
+                               "predelay or reflection lasts 0.994 ms (35.5 samples at the unit's 35.72 kHz), so a "
+                               "quarter note at 120 BPM reads 503 ms and lasts 499.9; the curved times (decays, "
+                               "attacks, releases) are taken as the display prints them. The Dual Delay's times sync "
+                               "in whole ms, the hundredths left as they are."
                              : "");
         }
     }
