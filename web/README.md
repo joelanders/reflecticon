@@ -12,6 +12,7 @@ page; they are kept in that browser's IndexedDB and never uploaded. Nothing here
 web/build.sh                                  # all machines, or: web/build.sh sg323 dmx1580
 python3 -m http.server -d web/page 8323       # then open http://localhost:8323/#sg323
 node web/tests/node_check.mjs sg323 <ROM folder> [seconds]
+node web/tests/panel_check.mjs                # the panel drawing only: no ROMs (node_check.mjs runs it too)
 ```
 
 Needs emscripten (`em++`) and CMake (for the machine list only). The page is static: any web server works, no special headers (no
@@ -23,10 +24,11 @@ SharedArrayBuffer). Phones need https for the microphone; the rest works over pl
 | `build.sh` | builds `page/machines/<id>.js` (wasm embedded, ES module) and `page/worklet-<id>.mjs` per machine, and `page/machines/list.mjs`, the page's machine list. The machines are those whose `add_machine_plugin(...)` says `WEB` (or `WEB_SOURCES`, `WEB_FLAGS`), read from a configure-only run of the root CMake project (`build/cfg/machines.tsv`, see `shared/machines.cmake`); nothing here names them |
 | `page/machine.mjs` | the JS class over a module; works on the main thread, in the worklet (no TextDecoder there) and in Node |
 | `page/worklet.mjs` | the AudioWorkletProcessor: boots, takes parameters and panel keys/inputs between blocks, sends readouts and (~30 a second) the panel state |
-| `page/panel.mjs` | the hardware panel as SVG from the machine's `kit::PanelLayout` (mm): keys held while the pointer is down (shift-click latches), computer keys, knobs (drag up/down), encoders (drag or scroll a detent at a time, click to push), switches, LEDs, 7-segment and 14-segment displays |
+| `page/panel.mjs` | the hardware panel as SVG from the machine's `kit::PanelLayout` (mm): keys held while the pointer is down (shift-click latches), computer keys, knobs (drag up/down), encoders (drag or scroll a detent at a time, click to push), switches, LEDs, 7-segment and 14-segment displays, dot-matrix LCDs. Its kinds and styles are by name from `core/panel.hpp`, which `kit_web.cpp` exports with the layout (`enums`): a kind or style added there fails the web build until `kit_web.cpp` names it, then `tests/panel_check.mjs` until `panel.mjs` draws it (`DRAWN`) |
 | `page/app.mjs`, `index.html`, `style.css` | the page: machine tabs, ROM slots, controls built from the parameter table, the panel text, source, dry/wet, output meter |
 | `page/sounds.mjs` | synthesized test sources (drum loop, plucks, clicks, noise bursts) |
-| `tests/node_check.mjs` | the module in Node through the same API, set up as a worklet is (no `performance`, an audio clock): boot, render noise, the panel read and a key pressed, readouts, speed |
+| `tests/node_check.mjs` | the module in Node through the same API, set up as a worklet is (no `performance`, an audio clock): boot, render noise, the panel read and a key pressed, readouts, speed; then `panel_check.mjs` |
+| `tests/panel_check.mjs` | `panel.mjs` drawn in Node over a small DOM stand-in, for every module built in `page/machines` and for a layout with every kind in every style: fails on a kind or style `panel.mjs` does not draw, one not in `panel.hpp`, or a NaN drawn |
 
 How it differs from the plugin:
 - No `kit::Host`: the worklet calls the machine directly, so `set_params()` runs on the audio thread

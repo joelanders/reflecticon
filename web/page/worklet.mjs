@@ -61,7 +61,8 @@ export function register(name, create) {
       if (this.zero.length < n) this.zero = new Float32Array(n);
       const l = inp && inp.length ? inp[0] : this.zero;
       const r = inp && inp.length > 1 ? inp[1] : l;
-      const oL = out[0], oR = out.length > 1 ? out[1] : new Float32Array(n);
+      if (out.length < 2 && !(this.spare && this.spare.length === n)) this.spare = new Float32Array(n);   // mono out: a scratch right
+      const oL = out[0], oR = out.length > 1 ? out[1] : this.spare;
       if (n <= this.m.maxBlock) this.m.process(l, r, oL, oR, n);   // the usual 128 frames: no views
       else for (let at = 0; at < n; at += this.m.maxBlock) {
         const k = Math.min(this.m.maxBlock, n - at);
