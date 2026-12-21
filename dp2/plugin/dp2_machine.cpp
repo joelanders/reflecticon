@@ -48,7 +48,8 @@ constexpr int slot_param(int u, int s) { return s < kFirstSlots ? (u ? SlotB : S
 // What the display's ms lasts on the evenly stepped times (delays, taps, predelays, reflections), measured through
 // the plugin: MultiTap 1 Time 0.993836 real ms a step (100 to 1800, program 68), the Dual Delay's 0.993810 (100 to
 // 800, program 100), the 3.6 sec DDL's 0.993810 (100 to 450, program 102). As on the DP/4 (dp4_machine.cpp), 35.5
-// samples at the unit's fs (dp2::kFs): 0.993815. The reflections and the curved times (decays, attacks, releases)
+// samples at the unit's fs (dp2::kFs): 0.993815. The reflections, inside the reverb, were not measured (on the DP/4
+// they could not be told apart) and are taken to count as the rest; the curved times (decays, attacks, releases)
 // are taken as printed. For the host's tempo sync (draw()).
 constexpr double kDisplayMs = 35.5 / (dp2::kFs / 1000.0);
 constexpr int bypass_param(int u) { return u ? BypassB : BypassA; }
