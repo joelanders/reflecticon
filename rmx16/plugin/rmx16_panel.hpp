@@ -76,11 +76,15 @@ inline kit::PanelLayout rmx16_layout() {
         e.style = E::DialTop | E::PotSkirted;
         add(e);
     };
+    // the rack-ear screws: black heads 9.2 mm across with a hex socket (retrogear-2952; black Phillips in soundgas, brass
+    // in retrogear-5351); the section screws are small zinc ones
     auto hole = [&](float cx, float cy, int style) {
         E e;
         e.kind = E::Hole;
-        float w = style == 0 ? 10.0f : (cx < 30 || cx > 455 ? 4.4f : 3.2f), h = style == 0 ? 6.4f : w;   // section screws are smaller
+        const bool ear = cx < 30 || cx > 455;
+        float w = style == 0 ? 10.0f : (ear ? 9.2f : 3.2f), h = style == 0 ? 6.4f : w;
         e.x = cx - w / 2, e.y = cy - h / 2, e.w = w, e.h = h, e.style = style;
+        if (style != 0 && ear) e.colour = 0xff141414;
         add(e);
     };
 
@@ -182,14 +186,17 @@ inline kit::PanelLayout rmx16_layout() {
         add(b);
     }
     // the AMS keypad (the same part as the DMX's, at the same place on both panels): a 12.8 mm pitch both
-    // ways, 8.5 x 6.6 mm caps, their legends 3 mm high (the photos)
+    // ways, 8.5 x 6.6 mm caps, their legends 3 mm high in a thin regular grotesque (the photos). The star is a
+    // six-armed asterisk 3.1 mm tall: the nearest the faces have is the asterisk operator (U+2217), six-armed; its
+    // em-wide advance must fit the cap, so it is at most 2.1 mm tall here (a plain * is five-armed and 1.2 mm)
     const float kx[4] = {374.1f, 386.9f, 399.7f, 412.5f}, ky[4] = {19.9f, 32.7f, 45.5f, 58.3f};
-    const char* legend[4][4] = {{"1", "2", "3", "A"}, {"4", "5", "6", "B"}, {"7", "8", "9", "C"}, {"*", "0", "#", "D"}};
+    const char* legend[4][4] = {{"1", "2", "3", "A"}, {"4", "5", "6", "B"}, {"7", "8", "9", "C"}, {"\xe2\x88\x97", "0", "#", "D"}};
     const char* hot[4][4] = {{"1", "2", "3", "a"}, {"4", "5", "6", "b"}, {"7", "8", "9", "c"}, {"*.", "0", "#\r", "d"}};
     for (int r = 0; r < 4; r++)
         for (int c = 0; c < 4; c++) {
             key(kx[c], ky[r], 8.5f, 6.6f, 100 + 10 * c + (r + 1), legend[r][c], E::KeypadCream, hot[r][c]);
-            L.elements.back().size = 3.0f;
+            L.elements.back().size = r == 3 && c == 0 ? 5.4f : 3.0f;
+            L.elements.back().font = kit::lettering(kit::Grotesque, 400);
         }
 
     // power
@@ -209,8 +216,21 @@ inline kit::PanelLayout rmx16_layout() {
 
     // the model strip
     frame(33.1f, 78.0f, 449.5f, 86.3f);
-    text(241.3f, 82.15f, "model  rmx 16 : digital  reverberation  system", 4.4f);   // the maker's name and town left off
-    L.elements.back().tracking = 0.06f;   // set wider than the legends (the photo: 19 % wider than solid at 8 % taller)
+    // the maker's name and town left off, so what is left is centred. Set word by word at the photo's spacing (its gaps
+    // are no whole number of spaces: "rmx 16" closer than a space, the colon spaced off both sides): ink from "model" to
+    // "system" 141.7 mm, "rmx" 23.0 mm in, "16" 37.2, the colon's middle 45.6, "digital" 48.3, "reverberation" 72.2,
+    // "system" 120.3 (x = where the ink starts less the first letter's side bearing; the centred colon plus half its
+    // tracking). Letter-spaced wider than the legends (the photo: 19 % wider than solid at 8 % taller)
+    const struct {
+        float x;
+        const char* s;
+        int just;
+    } strip[] = {{170.05f, "model", E::Left}, {193.09f, "rmx", E::Left}, {207.2f, "16", E::Left}, {216.3f, ":", E::Centre},
+                 {218.51f, "digital", E::Left}, {242.27f, "reverberation", E::Left}, {290.6f, "system", E::Left}};
+    for (auto& w : strip) {
+        text(w.x, 82.15f, w.s, 4.4f, w.just);
+        L.elements.back().tracking = 0.06f;
+    }
 
     L.inputs = {{InPot, "pot", 0, 255, 128}, {InPower, "power", 0, 1, 1}};
     L.notes = "Keys go straight to the firmware's keyboard scan (shift-click latches a key down for chords; "
