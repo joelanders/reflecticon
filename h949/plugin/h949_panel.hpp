@@ -295,7 +295,7 @@ inline kit::PanelLayout h949_layout() {
     using art::Vtx;
     kit::PanelLayout L;
     L.width = 483.0f, L.height = 88.9f;
-    L.face = 0xff17181a, L.ink = 0xffe4e4de;
+    L.face = 0xff262a36, L.ink = 0xffe4e4de;   // a dark slate blue: lit, it reads about 50, 55, 70, as in photo 2-1
     L.legend_face = kit::Extended, L.legend_weight = 800;   // heavy, squarish extended capitals (Eurostile Bold Extended style)
     L.leds = NumLeds, L.digits = 4;
     const uint32_t red = 0xffe8402c, green = 0xff3fbf4a, yellow = 0xffe8c43a;
@@ -335,9 +335,10 @@ inline kit::PanelLayout h949_layout() {
         line({{m + g, yLine}, {x1, yLine, r}, {x1, yEnd}}, t, colour);
         text(m, yLine, caption, size, E::Centre, colour);
     };
+    // the keys: flat, square-cornered cream blocks
     auto key = [&](int id, float cx, float cy, float w = 10.0f, float h = 6.2f) {
         E e;
-        e.kind = E::Key, e.id = id, e.x = cx - w / 2, e.y = cy - h / 2, e.w = w, e.h = h, e.style = E::KeypadCream;
+        e.kind = E::Key, e.id = id, e.x = cx - w / 2, e.y = cy - h / 2, e.w = w, e.h = h, e.style = E::ColourSquare, e.colour = 0xffe9e2c3;
         L.elements.push_back(e);
     };
     auto led = [&](int id, float cx, float cy, uint32_t colour, float d, int style = E::LedRound, uint32_t colour2 = 0) {
@@ -353,15 +354,10 @@ inline kit::PanelLayout h949_layout() {
         e.kind = E::Pot, e.param = param, e.x = cx - d / 2, e.y = cy - d / 2, e.w = d, e.h = d, e.style = E::Dial300;
         L.elements.push_back(e);
     };
-    auto screw = [&](float cx, float cy, float d) {   // a cross-head screw
+    auto screw = [&](float cx, float cy, float d) {   // a black Phillips pan-head screw
         E e;
-        e.kind = E::Hole, e.style = 1, e.x = cx - d / 2, e.y = cy - d / 2, e.w = d, e.h = d;
+        e.kind = E::Hole, e.style = 2, e.colour = 0xff141414, e.x = cx - d / 2, e.y = cy - d / 2, e.w = d, e.h = d;
         L.elements.push_back(e);
-        Pen p;
-        const float l = d * 0.34f, t = d * 0.13f;
-        p.rect(cx - l, cy - t / 2, 2 * l, t);
-        p.rect(cx - t / 2, cy - l, t, 2 * l);
-        shape(p, 0xff0b0b0b);
     };
     // a pulse symbol (FUNCTION SELECT, ALGORITHM SELECT): a foot, the pulse, a foot
     auto pulse = [&](float x0, float x1, float yTop, float yBase, uint32_t colour) {
@@ -376,8 +372,17 @@ inline kit::PanelLayout h949_layout() {
             e.kind = E::Frame, e.style = 1, e.colour = 0xff3a3a3c, e.size = 0.6f, e.x = x - 5.25f, e.y = y - 3.2f, e.w = 10.5f, e.h = 6.4f;
             L.elements.push_back(e);
         }
+    // on each ear three grey ring washers, 9.4 mm across, at the top, the middle and the bottom, the screw dark in
+    // the 3 mm hole in each (photo 2-1)
     for (float x : {28.0f, 456.0f})
-        for (float y : {19.0f, 69.0f}) screw(x, y, 6.0f);
+        for (float y : {19.0f, 44.0f, 69.0f}) {
+            Pen p;
+            p.circle(x, y, 4.7f);
+            shape(p, 0xff888884);
+            E h;
+            h.kind = E::Hole, h.x = x - 1.5f, h.y = y - 1.5f, h.w = h.h = 3.0f;
+            L.elements.push_back(h);
+        }
 
     // The maker's name before HARMONIZER is left off, as on every kit panel, and HARMONIZER is centred on
     // the panel in its place. Its letters as measured (left and right edges in mm where the unit prints
@@ -453,13 +458,12 @@ inline kit::PanelLayout h949_layout() {
     text(298.0f, 16.0f, "PITCH RATIO", 2.7f);
     {
         E w;
-        w.kind = E::Window, w.style = E::WindowGlassPrint, w.x = 259.5f, w.y = 23.7f, w.w = 74.0f, w.h = 23.8f;   // the paths
-        // over it (the bezel's lit edge, the screws' crosses) are drawn on its glass
+        w.kind = E::Window, w.style = E::WindowGlassPrint, w.x = 259.5f, w.y = 23.7f, w.w = 74.0f, w.h = 23.8f;
         L.elements.push_back(w);
-        Pen p;   // the bezel's lighter edge
-        p.rrect(259.5f, 23.7f, 74.0f, 23.8f, 0.3f, 0.3f, 0.3f, 0.3f);
-        p.rrect(259.85f, 24.05f, 73.3f, 23.1f, 0, 0, 0, 0, false);
-        shape(p, 0xff5e403a);
+        Pen p;   // the bezel's chamfer over it (down to the cutout's wall), catching the light (photo 2-1; its sides and
+        // foot are in shade)
+        p.poly({{257.5f, 21.7f}, {335.5f, 21.7f}, {334.1f, 23.1f}, {258.9f, 23.1f}});
+        shape(p, 0xff4c4d56);
         for (int i = 0; i < 4; i++) {
             E d;
             d.kind = E::Digit, d.id = i, d.x = 273.05f + 12.2f * float(i), d.y = 29.4f, d.w = 11.4f, d.h = 14.0f, d.size = 1.3f, d.colour = red;
@@ -530,7 +534,9 @@ inline kit::PanelLayout h949_layout() {
     key(KeyAlgorithm, 286.9f, by);
     pulse(281.5f, 285.0f, 62.0f, 64.6f, 0);
     pulse(288.2f, 292.0f, 61.0f, 64.6f, 0);
-    text(290.1f, 63.0f, "2", 1.3f);
+    // "1" and "2" in the pulses, between their legs, on the base line (narrow figures, as the unit's)
+    text(283.35f, 63.6f, "1", 1.6f, E::Centre, 0, narrow);
+    text(290.1f, 63.6f, "2", 1.6f, E::Centre, 0, narrow);
     text(286.8f, 76.3f, "ALGORITHM", 2.1f, E::Centre, 0, narrow);
     text(286.8f, 79.8f, "SELECT", 2.1f, E::Centre, 0, narrow);
     screw(301.0f, 70.8f, 3.6f);
