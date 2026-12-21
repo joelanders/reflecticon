@@ -55,8 +55,17 @@ inline kit::PanelLayout dn780_layout() {
     auto hole = [&](float cx, float cy, int style) {
         E e;
         e.kind = E::Hole;
-        float w = style == 0 ? 10.0f : 4.4f, h = style == 0 ? 6.4f : w;
+        // the screws: chrome Phillips pan heads, 5.8 mm across (retrogear, both photos)
+        float w = style == 0 ? 10.0f : 5.8f, h = style == 0 ? 6.4f : w;
         e.x = cx - w / 2, e.y = cy - h / 2, e.w = w, e.h = h, e.style = style;
+        if (style == 2) e.colour = 0xffd8d8d4;
+        add(e);
+    };
+    // a filled plate (printed; on the display window's glass, a digit's module face)
+    auto plate = [&](float x0, float y0, float x1, float y1, uint32_t col, float corner, int style = 1) {
+        E e;
+        e.kind = E::Frame;
+        e.x = x0, e.y = y0, e.w = x1 - x0, e.h = y1 - y0, e.colour = col, e.size = corner, e.style = style;
         add(e);
     };
     auto path = [&](const std::string& d, float x0, float y0, float x1, float y1, uint32_t col = 0) {
@@ -105,32 +114,38 @@ inline kit::PanelLayout dn780_layout() {
         e.x = x0, e.y = y0, e.w = x1 - x0, e.h = y1 - y0, e.colour = tint, e.style = style;
         add(e);
     };
-    auto led = [&](float cx, float cy, int id, uint32_t col, float d = 1.8f) {
+    auto led = [&](float cx, float cy, int id, uint32_t col, float d = 1.8f, int style = E::LedRound, float w = 0) {
         E e;
         e.kind = E::Led;
-        e.x = cx - d / 2, e.y = cy - d / 2, e.w = e.h = d, e.id = id, e.colour = col;
+        e.w = w > 0 ? w : d, e.h = d;
+        e.x = cx - e.w / 2, e.y = cy - d / 2, e.id = id, e.colour = col, e.style = style;
         add(e);
     };
     const float dig_y = 32.9f;
     auto digit = [&](float cx, int id, uint32_t col, int style = E::Seven) {
-        window(cx - 4.7f, dig_y - 6.4f, cx + 4.7f, dig_y + 6.4f, col == 0xffff3434 ? 0xff200a0a : 0xff1e1a10);
+        // each digit its own LED module behind the glass: a flat dark face (the photos), printed on the glass
+        plate(cx - 4.7f, dig_y - 6.4f, cx + 4.7f, dig_y + 6.4f, col == 0xffff3434 ? 0xff241414 : 0xff26221a, 0.2f);
         E d;
         d.kind = E::Digit;
         d.w = 7.0f, d.h = 10.9f, d.x = cx - d.w / 2, d.y = dig_y - d.h / 2, d.id = id, d.colour = col, d.style = style;
         d.size = 1.9f;   // ~11 % of the height (the lit photo)
         add(d);
     };
-    auto key = [&](float cx, float cy, int id, const char* legend, const char* hot, float w = 16.4f, float h = 8.2f) {
+    // the keys: square charcoal caps with a stadium-shaped dish in the top, the legend in it (all three photos).
+    // The seven blank parameter keys are a lighter grey than the others in every photo.
+    constexpr uint32_t kCap = 0xff303135, kCapLight = 0xff4a4b4f;
+    auto key = [&](float cx, float cy, int id, const char* legend, const char* hot, float w = 16.4f, float h = 8.2f,
+                   uint32_t cap = kCap) {
         E e;
         e.kind = E::Key;
-        e.w = w, e.h = h, e.x = cx - w / 2, e.y = cy - h / 2, e.id = id, e.style = E::DarkSquare, e.text = legend,
-        e.colour = 0xfff4f4f0, e.hotkey = hot;
+        e.w = w, e.h = h, e.x = cx - w / 2, e.y = cy - h / 2, e.id = id, e.style = E::StadiumDish, e.text = legend,
+        e.colour = 0xfff4f4f0, e.colour2 = cap, e.hotkey = hot;
         add(e);
     };
 
     // rack ears and screws
     hole(7.9f, 6.1f, 0), hole(475.1f, 6.1f, 0), hole(7.9f, 82.4f, 0), hole(475.1f, 82.4f, 0);
-    hole(31.5f, 11.9f, 1), hole(451.1f, 12.3f, 1), hole(31.3f, 76.4f, 1), hole(451.3f, 76.1f, 1), hole(229.7f, 76.4f, 1);
+    hole(31.5f, 11.9f, 2), hole(451.1f, 12.3f, 2), hole(31.3f, 76.4f, 2), hole(451.3f, 76.1f, 2), hole(229.7f, 76.4f, 2);
 
     // the model legend (the maker's name and logo to its left are left off)
     text(231.8f, 8.0f, "DN 780   DIGITAL REVERBERATOR / PROCESSOR", 3.1f);
@@ -167,7 +182,10 @@ inline kit::PanelLayout dn780_layout() {
     }
     text(63.6f, 23.8f, "dB", 1.7f, E::Left);
     {
-        E k;   // the input level: a silver cap on a black skirt
+        // the input level: a black knurled body with a flat aluminium top about 0.65-0.7 of its width, a dark
+        // pointer line on it. A light coloured cap (0.76 of the width, a dark line) is the nearest the kit draws:
+        // PotSpun's spun top is 0.9 of the width with a white line, further from the photos
+        E k;
         k.kind = E::Pot;
         const float d = 13.7f;
         k.x = 82.1f - d / 2, k.y = 31.4f - d / 2, k.w = k.h = d, k.param = "inputLevel", k.colour = 0xffc8c8c4,
@@ -217,8 +235,9 @@ inline kit::PanelLayout dn780_layout() {
     sub(255.0f, "3"), sub(282.0f, "4");
     text(313.9f, 36.8f, "m.", 2.1f, E::Centre, white);
     text(355.0f, 37.5f, "Mem.", 2.1f, E::Centre, white);
+    // the parameter indicators: small up-pointing triangular lenses, 2.4 x 2.1 mm (retrogear-b, soundgas)
     const float pled[NumParamLeds] = {135.6f, 166.1f, 186.9f, 213.0f, 243.4f, 268.9f, 299.5f};
-    for (int i = 0; i < NumParamLeds; i++) led(pled[i], 47.6f, LedParam0 + i, lred, 1.6f);
+    for (int i = 0; i < NumParamLeds; i++) led(pled[i], 45.6f, LedParam0 + i, lred, 2.1f, E::LedTriangle, 2.4f);
     text(314.8f, 47.0f, "a", 1.9f, E::Centre, white), text(320.0f, 47.0f, "b", 1.9f, E::Centre, white),
         text(325.2f, 47.0f, "c", 1.9f, E::Centre, white);
     led(314.8f, 49.9f, LedA, lred, 1.4f), led(320.0f, 49.9f, LedB, lred, 1.4f), led(325.2f, 49.9f, LedC, lred, 1.4f);
@@ -240,20 +259,22 @@ inline kit::PanelLayout dn780_layout() {
     };
     for (auto& k : keys) {
         text(k.x, ly, k.label, 2.1f);
-        key(k.x, ky, k.id, k.legend, k.hot);
+        key(k.x, ky, k.id, k.legend, k.hot, 16.4f, 8.2f, *k.legend ? kCap : kCapLight);
     }
 
-    // MEMORY: the keypad
+    // MEMORY: the keypad; the three keys of a row butt together, hairline seams between them
     const float cx[3] = {385.7f, 402.4f, 419.1f}, ry[4] = {25.05f, 37.88f, 50.72f, 63.55f};
     struct P {
         int id;
         const char *legend, *hot;
     } pad[12] = {{Key7, "7", "7"}, {Key8, "8", "8"},   {Key9, "9", "9"}, {Key4, "4", "4"}, {Key5, "5", "5"},     {Key6, "6", "6"},
                  {Key1, "1", "1"}, {Key2, "2", "2"},   {Key3, "3", "3"}, {KeySto, "STO", "s"}, {Key0, "0", "0"}, {KeySeq, "SEQ", "q"}};
-    for (int i = 0; i < 12; i++) key(cx[i % 3], ry[i / 3], pad[i].id, pad[i].legend, pad[i].hot, 15.4f, 8.2f);
+    for (int i = 0; i < 12; i++) key(cx[i % 3], ry[i / 3], pad[i].id, pad[i].legend, pad[i].hot, 16.6f, 8.2f);
 
-    // the power switch (drawn only)
-    window(436.7f, 58.4f, 451.6f, 64.4f, 0xffd82a20);
+    // the power switch (drawn only): a red paddle standing in a black housing that shows round it, most along
+    // its top edge (all three photos)
+    plate(436.4f, 57.8f, 451.7f, 64.7f, 0xff161616, 0.4f);
+    plate(436.8f, 58.8f, 451.3f, 64.4f, 0xffd82a20, 0.4f, 3);
 
     // the software card
     const uint32_t card = 0xff3a342c;
