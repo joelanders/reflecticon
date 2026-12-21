@@ -340,7 +340,7 @@ void H3000Board::analog_mix(const int16_t in[2], const int16_t dac[2], float out
     for (int c = 0; c < 2; c++) {
         if (!g.processed) { out[c] = in[c]; continue; }   // K1 routes the XLR input straight to the output
         // Dry = U4B "MIX OUT", taken after the input MDAC and before the feedback summer U6A (sheet 14).
-        out[c] = kDryScale * in[c] * g.in[c] * g.dry[c] + dac[c] * g.wet[c];
+        out[c] = kOutGain * (kDryScale * in[c] * g.in[c] * g.dry[c] + dac[c] * g.wet[c]);
     }
 }
 
@@ -675,7 +675,7 @@ void H3000Board::analog_step_out(const int16_t in[2], const AnalogGains &g)
         double w = 0;
         for (int k = kOver - 1; k >= 0; k--) w = a.dac[c].tick(a.stair[c].render(m_end - k));
         const double sum = a.de[c].tick(old.dry_mix[c] + old.wet_gain[c] * w);
-        analog_out[c] = float(old.processed ? sum : old.raw[c]);
+        analog_out[c] = float(old.processed ? kOutGain * sum : old.raw[c]);
     }
 }
 

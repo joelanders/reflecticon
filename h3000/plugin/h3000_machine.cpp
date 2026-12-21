@@ -155,18 +155,26 @@ public:
         h3000::Roms r;
         r.os = rom_[0].data(), r.os_len = rom_[0].size();
         for (int i = 0; i < 3; i++) r.effect[i] = rom_[size_t(i + 1)].data(), r.effect_len[i] = rom_[size_t(i + 1)].size();
-        // a session: the battery RAM, then 4 bytes: "H3" and the program the host's slot values were for (int16, high
-        // byte first; -1: none). The battery RAM alone is taken too.
+        // a session: the battery RAM, then 4 bytes: "H4" ("H3" before the output gain, 2026-12-21) and the program
+        // the host's slot values were for (int16, high byte first; -1: none). The battery RAM alone is taken too.
         const bool bat = state.size() == h3000::Engine::kBattery || state.size() == h3000::Engine::kBattery + kTrailer;
         restored_ = bat;
         slots_for_restored_ = -1;
-        if (state.size() == h3000::Engine::kBattery + kTrailer && state.compare(h3000::Engine::kBattery, 2, "H3") == 0) {
+        bool old_gain = state.size() == h3000::Engine::kBattery;
+        if (state.size() == h3000::Engine::kBattery + kTrailer &&
+            (state.compare(h3000::Engine::kBattery, 2, "H4") == 0 || state.compare(h3000::Engine::kBattery, 2, "H3") == 0)) {
             const auto* t = reinterpret_cast<const uint8_t*>(state.data()) + h3000::Engine::kBattery;
             slots_for_restored_ = int16_t(uint16_t(t[2] << 8 | t[3]));
+            old_gain = t[1] == '3';
         } else if (state.size() == h3000::Engine::kBattery) {
             slots_for_restored_ = -2;   // a session from before the tag: as before, type what differs
         }
-        if (!engine_.boot(r, bat ? reinterpret_cast<const uint8_t*>(state.data()) : nullptr, bat ? h3000::Engine::kBattery : 0)) {
+        std::string battery = bat ? state.substr(0, h3000::Engine::kBattery) : std::string();
+        // A session from before the output gain (board.hpp kOutGain): the driver had turned the four master levels
+        // (battery RAM $0284-$0287, signed dB) from the reset's -8 dB to 0 dB to make up for a model 16 dB short.
+        // Masters still all at 0 dB go back to -8 dB, so the session sounds as loud as it did; others are the user's.
+        if (old_gain && battery.compare(kMasters, 4, std::string(4, '\0')) == 0) battery.replace(kMasters, 4, 4, char(0xF8));
+        if (!engine_.boot(r, bat ? reinterpret_cast<const uint8_t*>(battery.data()) : nullptr, bat ? h3000::Engine::kBattery : 0)) {
             *err = "the OS did not start (not the H3000 SE 2.16 ROM set?)";
             return false;
         }
@@ -341,7 +349,7 @@ public:
     std::string state() const override {
         std::string s = engine_.battery();
         const int p = slots_for_.load(std::memory_order_relaxed);
-        s += "H3";
+        s += "H4";
         s += char((p >> 8) & 0xFF);
         s += char(p & 0xFF);
         return s;
@@ -545,6 +553,7 @@ private:
     bool restored_ = false;   // booted from a session's battery RAM
     int slots_for_restored_ = -1;   // the program the restored session's slot values were for (-2: not told)
     static constexpr size_t kTrailer = 4;
+    static constexpr size_t kMasters = 0x284;   // the battery RAM's four master levels (LEVELS), signed dB
     mutable std::atomic<int> slots_for_{-1};
     std::vector<float> host_;
     h3000::Target pending_;

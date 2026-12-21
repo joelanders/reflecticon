@@ -72,8 +72,14 @@ The research project's notes give each assumption with its evidence; the code ta
 ones that change the sound:
 
 - **The feedback path's level** (`board.hpp`, `kFbScale` / `kFbSign`): the gain round the analog feedback loop rests
-  on the Murata filter's insertion loss, taken as 0 dB, which makes the feedback 0.52 of the input at U6A (the level
-  budget allows 0.52 to 2.3), and on that filter not inverting. Every program with feedback rings on this figure.
+  on the input Murata's insertion loss, taken as 0.5 (6 dB, a doubly terminated LC ladder's), which makes the
+  feedback 1.04 of the input at U6A (the level budget allows 0.52 to 2.3), and on that filter not inverting. 0.5 is
+  what the service manual's alignment test leaves with the output module's loss the level budget gives (about
+  0.23). Was 0 dB loss (0.52) until 2026-12-21. Every program with analog feedback rings on this figure. The OS writes a program's
+  "fdback" percentage straight into the feedback MDAC (50 % = 7Eh, 100 % = FEh), so at 1.04 a repeat through a
+  unity program comes back at about the percentage (50 % halves it, 100 % holds it); at 0.52 "100 %" lost 6 dB a
+  repeat. With it the feedback programs ring longer: at 2.5-3 s after a burst 245 and 657 SCARY MOVIE, 642
+  CRYSTAL ECHOES and the H949s 226/613 are 20-45 dB louder than before. Not yet heard against a unit.
 - **The Murata 9th-order low-pass filters** (U5, U28 "AFL811WF", `board.cpp`): no datasheet found; modelled as a
   9th-order filter from the parts' class, not measured.
 - **The converters' full scale** (`board.hpp`): U4B swings 9 V p-p at converter full scale (the analog-path note's
@@ -97,10 +103,14 @@ katakana A0-DF, Greek and mathematical signs E0-FF, 0x5C as the yen sign, 0x7E/0
 reads "∞+5 sec" and 675's ruler "千".
 
 Assumed, not from a unit:
-- **The master levels on a fresh boot** (`engine.hpp`, `boot`): with the battery RAM erased the OS sets its four
-  masters (LEVELS, battery RAM $0284-$0287) to -8 dB, which leaves processed output about 16 dB under bypass. The
-  driver turns them to 0 dB on the LEVELS pages, as the owner's manual (p. 9) has the user set them, and reloads 100.
-  A session's saved battery RAM keeps whatever levels it had.
+- **The output gain** (`board.hpp`, `kOutGain`, +16 dB): the service manual's alignment (102 DUAL SHIFT at 0 cents,
+  all levels 0 dB, +4 dBm in) has "approximately +20 dBm" out, so the unit is unity at the -8 dB in and out its
+  reset sets (battery RAM $0284-$0287, signed dB), and a fresh boot now leaves them there. Converter full scale
+  at the input level's 0 dB stays the plugin's +-1.0 (+4 dBm there is 1 dB under it, the manual's THD
+  condition), so the 16 dB sits after the mix MDAC; bypass stays unity. Measured: unity within 0.5 dB at -8 dB,
+  +15.5 dB at 0 dB. Until 2026-12-21 the model had no such gain and the driver turned the masters to 0 dB at boot
+  to make up for it. A session saved before ("H3") with its masters still
+  all at 0 dB loads with them at -8 dB, so it sounds as it did.
 - **Soft functions** (`menus.hpp`, `functions_first`, `add_functions`): a program that sets up soft functions
   ("feedback = 85.00" on 541 ECHO RAMP, owner's manual p. 9) opens on them. They are found by pressing PARAMETER
   until a page comes round again: if the first screen never does, it was the soft functions, and the menus start at

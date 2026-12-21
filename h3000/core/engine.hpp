@@ -204,27 +204,9 @@ public:
                 key_raw(KSoft2, false);
                 run_silent(1.6);
             }
-            run_silent(3.0);
-            // the master levels (LEVELS, owner's manual p. 9) from the reset's -8 dB to 0 dB, on the unit's own
-            // keys: with both at 0 dB a program at unity is unity in -> out (a unit's own gain around its level
-            // attenuators is not known; the user sets them, as on a unit). The knob turns two counts a dB, and the
-            // OS holds a master at 0 dB at most.
-            auto press = [&](int k) {
-                key_raw(k, true);
-                run_silent(0.15);
-                key_raw(k, false);
-                run_silent(0.35);
-            };
-            for (int page = 0; page < 2; page++) {   // the inputs, then the outputs
-                press(KLevels);
-                for (int i = 0; i < 20; i++) {
-                    knob(1);
-                    run_silent(0.05);
-                }
-                run_silent(0.3);
-            }
-            // then 100 loaded again, for its first screen (a key from the levels page leaves part of it on line 2)
-            for (int k : {int(KProgram), int(KNum1), int(KNum0), int(KNum0), int(KEnt)}) press(k);
+            // the master levels stay at the reset's -8 dB in and out: unity in -> out on a program at unity
+            // (board.hpp kOutGain). Before 2026-12-21 the driver turned them to 0 dB here, to make up for a
+            // model 16 dB short; a session saved then is turned back on load (the plugin's "H3" sessions).
             run_silent(3.0);
         }
         b.model_analog_in = b.model_analog_out = true;
