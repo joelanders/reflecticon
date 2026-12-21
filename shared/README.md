@@ -188,7 +188,12 @@ layout follows its program gives its sweeps at the top of `tests/check_machine.c
 `.github/workflows/checks.yml` runs what needs no ROMs: every machine's check tool compiles, the
 kit's own check runs on its test machine (`shared/tests/stub`, a feedback delay with a 16-byte table
 the test writes itself), also built with the sanitizers (below), every web module builds, and the
-test machine runs in Node set up as the page's AudioWorklet is. The same, locally:
+test machine runs in Node set up as the page's AudioWorklet is. It also builds the H910's plugin
+(the VST3, and on macOS the AU) and its `h910_editor_shot` on macOS, Windows and Linux with the
+release build's toolchains, so the kit's JUCE side (`shared/juce`) is compiled on every pull
+request; the editor's pages are measured with `fit`, the AU goes through auval on macOS and the VST3
+through pluginval on Windows and Linux. Every machine's plugin is still built only on tags
+(`plugin.yml`, about an hour). The ROM-free part, locally:
 
 ```
 cmake -S . -B build-checks -G Ninja -DKIT_CHECKS_ONLY=ON   # no JUCE
