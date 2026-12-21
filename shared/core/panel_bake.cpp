@@ -121,6 +121,8 @@ KeyShape keyShape(const E& e) {
         // the real cap, so its shadow leaves the legend under it legible)
     case E::SquareDisc: return {2.4f, 0.8f, 0.6f, 1.2f, e.colour2 ? e.colour2 & 0xffffff : 0x5c5e64, mColour};   // dish: the
         // disc's height over the square
+    case E::SlopedFront: return {3.2f, 0.4f, 0.5f, 0, e.colour2 ? e.colour2 & 0xffffff : 0x9c9a92, mColour};
+    case E::StadiumDish: return {2.6f, 0.6f, 0.5f, 0.45f, e.colour2 ? e.colour2 & 0xffffff : 0x3b3c40, mColour};   // dish: its depth
     default: return {2.2f, 0.6f, 0.55f, 0, 0x222222, mBlack};
     }
 }
@@ -241,7 +243,7 @@ void PanelBaker::bake(const PanelLayout& L, int w, int h, const uint32_t* print,
     const auto nz = grain(W_, H_, s_);
     const float hw = L.width / 2, hh = L.height / 2;
     // the grain shows less on a light face: brushed aluminium's streaks are faint beside a dark anodising's
-    const float amt = 0.12f - 0.07f * (0.2126f * float(L.face >> 16 & 255) + 0.7152f * float(L.face >> 8 & 255) + 0.0722f * float(L.face & 255)) / 255.0f;
+    const float amt = !L.brushed ? 0.0f : 0.12f - 0.07f * (0.2126f * float(L.face >> 16 & 255) + 0.7152f * float(L.face >> 8 & 255) + 0.0722f * float(L.face & 255)) / 255.0f;
     box(0, 0, L.width, L.height, [&](float x, float y, size_t i, int, int) {
         const float k = 1 + amt * nz[i];
         Al a{face.r * k, face.g * k, face.b * k};
@@ -374,18 +376,27 @@ void PanelBaker::drawStatic(const E& e, int index) {
     const float cx = e.x + e.w / 2, cy = e.y + e.h / 2, hw = e.w / 2, hh = e.h / 2;
     switch (e.kind) {
     case E::Hole:
-        if (e.style == 0) {   // a slot
+        if (e.style == 0) {   // a slot, its ends round unless `size` gives its corners' radius
+            const float rad = e.size > 0 ? std::min(e.size, std::min(hw, hh)) : hh;
             box(e.x, e.y, e.x + e.w, e.y + e.h, [&](float x, float y, size_t i, int, int) {
-                const float d = sdRR(x, y, cx, cy, hw, hh, hh), c = cov(d);
+                const float d = sdRR(x, y, cx, cy, hw, hh, rad), c = cov(d);
                 if (c > 0) put(i, -1.2f * ss(0, 0.15f, -d), hole, mHole, c);
             });
-        } else {   // a screw: a low dome with a hex socket
-            const float R = hw, ri = R * 0.42f * std::cos(kPi / 6);
-            const Al sc = lin(0x5c5c5a);
+        } else {   // a screw: a low dome with a hex socket (style 1) or a Phillips cross (style 2)
+            const float R = hw, ri = R * 0.42f * std::cos(kPi / 6), arm = 0.6f * R, aw = std::max(0.14f, 0.11f * R);
+            const Al sc = lin(e.colour ? e.colour : 0x5c5c5a);
+            const bool cross = e.style == 2;
             box(cx - R, cy - R, cx + R, cy + R, [&](float x, float y, size_t i, int, int) {
                 const float dx = x - cx, dy = y - cy, r = hyp(dx, dy), c = cov(r - R);
                 if (c <= 0) return;
                 float h = std::min(0.7f, 0.35f * R) * std::sqrt(std::max(0.0f, 1 - (r / R) * (r / R)));
+                if (cross) {   // the cross's arms, a little narrower toward their ends
+                    const float ax = std::abs(dx), ay = std::abs(dy);
+                    const float d = std::min(std::max(ax - aw * (1 - 0.3f * ay / arm), ay - arm), std::max(ay - aw * (1 - 0.3f * ax / arm), ax - arm));
+                    const float cr = clamp01(0.5f - d * s_);
+                    put(i, h - 0.4f * cr, mix(sc, hole, cr), cr > 0.5f ? mHole : mScrew, c);
+                    return;
+                }
                 float hx = 0;
                 for (float an : {0.0f, kPi / 3, 2 * kPi / 3}) hx = std::max(hx, std::abs(dx * std::cos(an) + dy * std::sin(an)));
                 if (hx < ri) put(i, h - 0.5f, hole, mHole, c);
@@ -471,7 +482,7 @@ void PanelBaker::drawStatic(const E& e, int index) {
         break;
     case E::Fader: {   // the slot the cap rides in
         const bool vert = e.h > e.w;
-        const float shortS = vert ? e.w : e.h, capLen = shortS * 0.75f, sw = std::max(0.6f, shortS * 0.09f) / 2;
+        const float shortS = vert ? e.w : e.h, capLen = e.size > 0 ? e.size : shortS * 0.75f, sw = std::max(0.6f, shortS * 0.09f) / 2;
         const float len = (vert ? e.h : e.w) - capLen + capLen * 0.4f;
         const float shw = vert ? sw : len / 2, shh = vert ? len / 2 : sw;
         box(cx - shw, cy - shh, cx + shw, cy + shh, [&](float x, float y, size_t i, int, int) {
@@ -486,12 +497,27 @@ void PanelBaker::drawStatic(const E& e, int index) {
 
 // an LED's lens: round (a dome in a dark bezel) or a bar; drawn unlit, as the front end draws it lit
 void PanelBaker::drawLens(const E& l, float oy, float base, bool onKey) {
-    if (l.style == E::LedHidden || l.style == E::LedHiddenBar) return;   // a lamp behind the panel: nothing shows until it lights
+    if (l.style == E::LedHidden || l.style == E::LedHiddenBar || l.style == E::LedLegend) return;   // a lamp behind the panel:
+    // nothing shows until it lights
     const uint32_t col = l.colour ? l.colour : 0xffff2a1a;
-    const Al lens = l.style == E::LedClear ? lin(0x5e5e5a) : mix(lin(col), lin(0x0e0c0c), 0.85f);
+    const bool clear = l.style == E::LedClear || l.style == E::LedClearBar;
+    const Al lens = clear ? lin(0x5e5e5a) : mix(lin(col), lin(0x0e0c0c), 0.85f);
     const Al bez = lin(onKey ? 0x1a0000 : 0x090909);
     const float cx = l.x + l.w / 2, cy = l.y + l.h / 2 + oy;
-    if (l.style == E::LedBar) {
+    if (l.style == E::LedTriangle) {   // a triangular lens, its tip toward `size` degrees from up
+        const float a = l.size * kPi / 180.0f, sa = std::sin(a), ca = std::cos(a);
+        const float along = std::abs(ca) * l.h / 2 + std::abs(sa) * l.w / 2, across = std::abs(ca) * l.w / 2 + std::abs(sa) * l.h / 2;
+        const float k = across / (2 * along), kn = std::sqrt(1 + k * k), b = 0.2f;
+        box(l.x - b, l.y + oy - b, l.x + l.w + b, l.y + l.h + oy + b, [&](float x, float y, size_t i, int, int) {
+            const float dx = x - cx, dy = y - cy, v = dx * sa - dy * ca, u = std::abs(dx * ca + dy * sa);
+            const float d = std::max(-v - along, (u - k * (along - v)) / kn), cb = cov(d - b);
+            if (cb > 0) put(i, base + 0.1f, bez, mBlack, cb);
+            const float c = cov(d);
+            if (c > 0) put(i, base + 0.1f + 0.2f * ss(0, 0.3f, -d), lens, mLens, c);
+        });
+        return;
+    }
+    if (l.style == E::LedBar || l.style == E::LedClearBar) {
         const float hw = l.w / 2, hh = l.h / 2, b = onKey ? 0.2f : 0.25f;
         box(l.x - b, l.y + oy - b, l.x + l.w + b, l.y + l.h + oy + b, [&](float x, float y, size_t i, int, int) {
             const float d = sdRR(x, y, cx, cy, hw, hh, 0.25f), cb = cov(d - b);
@@ -530,6 +556,11 @@ void PanelBaker::drawKey(const E& e, int index, bool down) {
             if (down) a = {a.r * 0.6f, a.g * 0.6f, a.b * 0.6f};
             put(i, h_[i] - (down ? 0.25f * ss(0, 0.8f, -d) : 0.0f), a, mt_[i], c);
         });
+        for (size_t j = 0; j < keyOf_.size(); j++)
+            if (keyOf_[j] == index) {   // its LEDs show through the membrane, dark until lit
+                const E& l = L_->elements[j];
+                drawLens(l, 0, plateUnder(*L_, l.x + l.w / 2, l.y + l.h / 2), false);
+            }
         return;
     }
     const KeyShape k = keyShape(e);
@@ -561,6 +592,18 @@ void PanelBaker::drawKey(const E& e, int index, bool down) {
             return 0.3f + (Ht - 0.3f) * std::sqrt(t) - dish;   // the skirt bows out a little toward the top
         }
         float top = Ht * ss(0, bev, -dc);
+        if (e.style == E::SlopedFront) {   // flat over its upper 0.45, then sloping 2.2 mm down to the front edge
+            const float v = (y - (cy - hh)) / (2 * hh);
+            return top - 2.2f * clamp01((v - 0.45f) / 0.55f) * ss(0, bev, -dc);
+        }
+        if (e.style == E::StadiumDish) {   // a stadium-shaped dish, round in section
+            const float dhw = 0.8f * hw, dhh = 0.5f * hh, ds = sdRR(x, y, cx, cy, dhw, dhh, dhh);
+            if (ds < 0) {
+                const float t = clamp01(-ds / dhh);
+                top -= k.dish * (1 - (1 - t) * (1 - t)) * clamp01(-ds * s_);
+            }
+            return top;
+        }
         if (e.style == E::SquareDisc) {   // the raised disc (the QRS close-ups): a flat top, its edge a quarter round
             // down to a short wall at the foot
             const float m = std::min(hw, hh) + 0.25f, rb = 0.77f * m, rt = 0.66f * m, rf = rb - rt, r = hyp(x - cx, y - cy);
@@ -606,15 +649,17 @@ void PanelBaker::drawPot(const E& e, float p) {
     if (e.style & E::PotSkirted) {   // the AMS knob, in the DMX 15-80S photos' proportions: a 19.1 mm skirt, the index
         // line engraved from its edge 1.9 mm in, a 14.5 mm knurled body, a 0.9 mm chamfer round a spun top
         const float Rs = std::min(e.w, e.h) / 2 - 0.05f, Rb = 0.76f * Rs, ch = 0.065f * Rs;
-        const float lip = 0.35f, skirtTop = std::min(2.2f, 0.3f * H), knurl = std::max(0.08f, 0.012f * Rs);
+        const float lip = 0.35f, skirtTop = std::min(2.2f, 0.3f * H), knurl = std::max(0.12f, 0.02f * Rs);
         const float lineIn = 0.8f * Rs, lineOut = Rs - 0.1f, lineW = 0.16f;   // half its width (a touch over the photo's, to show on screen)
         // the skirt and chamfer are satin-turned and read light from any side (a mirror metal's would go dark facing away)
-        const Al skirt = lin(0xc4c4c0), top = lin(0xd6d6d2), chamfer = lin(0xe2e2de), engraved = lin(0x141416);
+        const Al skirt = lin(0xc4c4c0), top = lin(0xd6d6d2), chamfer = lin(0xe2e2de), engraved = lin(0x141416), band = lin(0xb4b4b0);
+        const float Rt = 0.78f * Rb;
         box(cx - Rs, cy - Rs, cx + Rs, cy + Rs, [&](float x, float y, size_t i, int, int) {
             const float dx = x - cx, dy = y - cy, r = hyp(dx, dy), c = cov(r - Rs);
             if (c <= 0) return;
             rd_[2 * i] = int8_t(std::lround(127 * dx / std::max(r, 1e-4f))), rd_[2 * i + 1] = int8_t(std::lround(127 * dy / std::max(r, 1e-4f)));
-            const float Rk = Rb - knurl * (0.5f + 0.5f * std::cos(96.0f * (std::atan2(dx, -dy) - a)));   // the knurl turns with it
+            const float ph = std::cos(48.0f * (std::atan2(dx, -dy) - a));   // the knurl turns with it
+            const float Rk = Rb - knurl * (0.5f + 0.5f * ph);
             const float cb = cov(r - Rk);   // the body's share of the pixel
             // the skirt: a shallow turned cone from a small lip, the index line engraved in it
             float hs = lip + (skirtTop - lip) * clamp01((Rs - r) / (Rs - Rb));
@@ -623,10 +668,19 @@ void PanelBaker::drawPot(const E& e, float p) {
             const float along = dx * ps + dy * pc, across = std::abs(dx * pc - dy * ps);
             const float cl = clamp01(0.5f - (across - lineW) * s_) * ss(lineIn - 0.05f, lineIn + 0.05f, along) * (1 - ss(lineOut - 0.05f, lineOut + 0.05f, along));
             if (cl > 0) cs = mix(cs, engraved, cl), hs -= 0.12f * cl, ms = cl > 0.5f ? mBlack : ms;
-            // the body's top: the chamfer, then the spun face
-            const float t = clamp01((r - (Rb - ch)) / ch), ht = H - ch * t;
-            const uint8_t mt = t > 0.5f ? mSatin : mSpun;
-            put(i, hs + (ht - hs) * cb, mix(cs, mix(top, chamfer, t), cb), cb > 0.5f ? mt : ms, c);
+            // the body: the spun top in its chamfer, the knurled band round it falling away to the skirt (the RMX16
+            // close-up: the top is 0.78 of the body's width and the band shows all round it)
+            float ht;
+            Al ct;
+            uint8_t mt;
+            if (r < Rt) {
+                const float t = clamp01((r - (Rt - ch)) / ch);
+                ht = H - ch * t, ct = mix(top, chamfer, t), mt = t > 0.5f ? mSatin : mSpun;
+            } else {
+                const float u = clamp01((r - Rt) / (Rb - Rt));
+                ht = H - ch - 0.3f * H * u - 0.1f * H * (0.5f - 0.5f * ph), ct = band, mt = mSatin;
+            }
+            put(i, hs + (ht - hs) * cb, mix(cs, ct, cb), cb > 0.5f ? mt : ms, c);
         });
         return;
     }
@@ -654,11 +708,11 @@ void PanelBaker::drawPot(const E& e, float p) {
             col = capCol;
             m = coloured ? mColour : mSpun;
             if (m == mSpun) rd_[2 * i] = int8_t(std::lround(127 * dx / std::max(r, 1e-4f))), rd_[2 * i + 1] = int8_t(std::lround(127 * dy / std::max(r, 1e-4f)));
-            if (spun || coloured) {   // a painted pointer line
+            if ((spun || coloured) && !(e.style & E::PotNoPointer)) {   // a painted pointer line
                 const float from = coloured ? 0.1f * R : 0.0f, to = spun ? 0.86f * R : capR - 0.04f * R, wd = 0.045f * R;
                 const float cl = clamp01(0.5f - (across - wd) * s_) * ss(from - 0.1f, from, along) * (1 - ss(to, to + 0.1f, along));
                 if (cl > 0) col = mix(col, line, cl), m = cl > 0.5f ? mCream : m;
-            } else {   // the silver cap's pointer is a groove
+            } else if (!spun && !coloured) {   // the silver cap's pointer is a groove
                 const float wd = 0.0425f * R;
                 if (along > R * 0.08f && along < capR - 0.6f * chamfer && across < wd) {
                     const float gv = ss(wd, wd * 0.6f, across);
@@ -688,6 +742,15 @@ void PanelBaker::drawEncoder(const E& e, float turns) {
             const float rd = hyp(x - dcx, y - dcy);
             if (rd < dr) h -= 0.08f * R * (1 - (rd / dr) * (rd / dr));
             put(i, h, col, mGloss, c);
+        });
+        return;
+    }
+    if (e.style & E::EncoderSmooth) {   // a plain cylinder, its top edge rounded a little
+        const float ed = std::max(0.3f, 0.06f * R);
+        box(cx - R, cy - R, cx + R, cy + R, [&](float x, float y, size_t i, int, int) {
+            const float r = hyp(x - cx, y - cy), c = cov(r - R);
+            if (c <= 0) return;
+            put(i, H - ed + ed * std::sqrt(std::max(0.0f, 1 - std::pow(clamp01((r - (R - ed)) / ed), 2.0f))), col, mBlack, c);
         });
         return;
     }
@@ -789,15 +852,21 @@ void PanelBaker::drawSwitch(const E& e, bool on) {
 
 void PanelBaker::drawFader(const E& e, float p) {
     const bool vert = e.h > e.w;
-    const float shortS = vert ? e.w : e.h, capLen = shortS * 0.75f;
+    const float shortS = vert ? e.w : e.h, capLen = e.size > 0 ? e.size : shortS * 0.75f;
     const float cx = vert ? e.x + e.w / 2 : e.x + capLen / 2 + clamp01(p) * (e.w - capLen);
     const float cy = vert ? e.y + e.h - capLen / 2 - clamp01(p) * (e.h - capLen) : e.y + e.h / 2;
     const float hw = vert ? shortS / 2 : capLen / 2, hh = vert ? capLen / 2 : shortS / 2, H = std::clamp(0.5f * shortS, 2.5f, 6.0f);
-    const Al col = lin(0x2a2a2a);
+    const bool wedge = e.style == 1;
+    const Al col = lin(wedge && e.colour ? e.colour : 0x2a2a2a);
     box(cx - hw, cy - hh, cx + hw, cy + hh, [&](float x, float y, size_t i, int, int) {
         const float d = sdRR(x, y, cx, cy, hw, hh, 0.06f * shortS), c = cov(d);
         if (c <= 0) return;
         float h = H * ss(0, std::min(0.5f, 0.2f * shortS), -d);
+        if (wedge) {   // flat over its upper 0.4, then sloping down to its front end; no ridges
+            const float v = vert ? (y - (cy - hh)) / (2 * hh) : (x - (cx - hw)) / (2 * hw);
+            put(i, h - 0.5f * H * clamp01((v - 0.4f) / 0.6f) * ss(0, 0.4f, -d), col, mColour, c);
+            return;
+        }
         const float along = vert ? y - cy : x - cx;   // grip ridges across the cap
         for (int k = -2; k <= 2; k++) h -= 0.3f * ss(capLen * 0.03f, 0.0f, std::abs(along - float(k) * capLen * 0.12f)) * ss(0, 0.4f, -d);
         put(i, h, col, mBlack, c);

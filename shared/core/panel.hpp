@@ -78,12 +78,15 @@ struct PanelElement {
                   // `style` 2 / 3: a horizontal slide switch whose left / right position is on;
                   // `style` 4 / 5: a toggle thrown sideways, right / left is on (w = along the throw). One
                   // with neither `param` nor `id` is drawn only, in its on position
-        Hole,     // a rack-ear slot or a screw head (`style` 0 slot, 1 screw)
+        Hole,     // a rack-ear slot or a screw head: `style` 0 a slot (`size` = its corner radius, 0 = round ends),
+                  // 1 a screw with a hex socket, 2 a Phillips pan head; a screw's `colour` = its head (0 = zinc)
         Path,     // printed artwork (a logo): `text` = SVG path data in panel millimetres (M L H V C Q A Z,
                   // absolute or relative), filled with `colour` (non-zero winding); x/y/w/h = its bounds
         Fader,    // a slide pot: `param` (host parameter) or `id` (PanelInput); vertical when h > w (top = max),
                   // else horizontal (right = max). x/y/w/h = the cap's whole travel; the cap is the short side
-                  // by 0.75 of it. Printed scales are separate elements (Path, Text)
+                  // by `size` along the travel (0 = 0.75 of the short side). Printed scales are separate elements (Path, Text). `style` 1: a wedge cap,
+                  // its top sloping down to its front (lower) end, in `colour` (the SP2016's grey caps); 0 the
+                  // black cap with grip ridges
         Pixels,   // a dot-matrix display (an LCD) showing PanelState::pixels, PanelLayout::pixel_w x pixel_h
                   // dots over x/y/w/h: `colour` = a set dot (darker than the glass: a positive LCD's dark dot;
                   // brighter: a negative LCD's lit one, with a glow), `style` = the backlit glass's colour (ARGB
@@ -100,19 +103,32 @@ struct PanelElement {
                                        // back to the top edge (the AMS function keys; an LED on it sits in the slope)
                     KeyboardCap = 7,   // a tall light grey keyboard keycap, tapered, its dished top inset 3 mm at the
                                        // sides, 3.6 at the back, 2.1 at the front (the DMX 15-80's nudge keys)
-                    SquareDisc = 8 };  // a matte square cap with a raised disc on it, 0.77 of its width at the foot and
+                    SquareDisc = 8,    // a matte square cap with a raised disc on it, 0.77 of its width at the foot and
                                        // 0.66 across its flat top, the edge rounded between, the legend centred on
                                        // its own outline; `colour2` = the cap's colour (0 = slate grey), `colour` =
                                        // the legend's (the QRS keys)
+                    SlopedFront = 9,   // a matte cap whose upper 0.45 is flat and whose lower part slopes down to its
+                                       // front edge, so it reads light over darker; `colour2` = the cap's colour (0 =
+                                       // warm grey), `colour` = the legend's (the SP2016's keys)
+                    StadiumDish = 10 };// a square cap with a stadium-shaped dish in its top, 0.8 of its width and 0.5 of
+                                       // its height, the legend in it; `colour2` = the cap's colour (0 = charcoal),
+                                       // `colour` = the legend's (the DN780's keys)
     enum EncoderStyle { EncoderPush = 1,     // it can be pushed
                         EncoderDimple = 2,   // a smooth dome with a finger dimple, no pointer (the DP Pro's Value knob)
                         EncoderSpun = 4,     // a spun-aluminium cap on a dark knurled skirt, no pointer (the DP/4's Data Entry)
                         EncoderFlat = 8,     // a smooth flat cap (`colour`) on a ribbed skirt, no pointer (the DP/2's data entry)
-                        EncoderKnurled = 16 };   // turned aluminium: a flat polished top 0.8 of the width in a knurled
+                        EncoderKnurled = 16,     // turned aluminium: a flat polished top 0.8 of the width in a knurled
                                                  // band, no pointer (the QRS's knob)
+                        EncoderSmooth = 32 };    // a smooth flat-topped cylinder in `colour`, no pointer, no knurl
+                                                 // (the V-Verb's)
     enum LedStyle { LedRound = 0, LedBar = 1, LedClear = 2,   // LedClear: round, its lens clear (grey when unlit)
                     LedHidden = 3,     // LedHidden: a round lamp behind the panel, unseen until it lights (the SP2016's OVERFLOW)
-                    LedHiddenBar = 4 };   // a bar filling w x h behind a window, unseen until it lights (the QRS meters' segments)
+                    LedHiddenBar = 4,     // a bar filling w x h behind a window, unseen until it lights (the QRS meters' segments)
+                    LedClearBar = 5,      // a bar filling w x h, its lens clear (grey when unlit)
+                    LedTriangle = 6,      // a triangular lens filling w x h, pointing `size` degrees clockwise from up
+                                          // (0 up, 90 right, 180 down, 270 left); dim in its colour when unlit
+                    LedLegend = 7 };      // a legend lit from behind the panel: `text` (cap height `size`, 0 = 2.1 mm,
+                                          // centred in w x h) shows in `colour` when lit and is unseen when dark
     enum WindowStyle { WindowRound = 1,        // round ends
                        WindowGlassPrint = 2 };  // print listed after it (a Text, Path or filled Frame) whose middle is
                                                 // on it is printed on its glass, the baked finish included (the QRS's
@@ -125,8 +141,9 @@ struct PanelElement {
                                       // black knurled skirt (the DP/4's level knobs); `colour` is then unused
                     PotWideCap = 8,   // a coloured cap nearly the knob's width on a thin knurled rim (the Ursa
                                       // Majors'); without it a coloured cap is about three quarters of the width
+                    PotNoPointer = 32,// a coloured cap with no pointer line on it (the SG323's red caps)
                     PotSkirted = 16 };// turned aluminium: a wide shallow skirt carrying an engraved index line, a
-                                      // knurled body about three quarters of the width, a chamfered spun top (the
+                                      // knurled body about three quarters of the width tapering in to a chamfered spun top (the
                                       // AMS knobs); `colour` is then unused
 
     Kind kind = Text;
@@ -158,6 +175,7 @@ struct PanelLayout {
     float width = 0, height = 0;   // mm
     uint32_t face = 0xff141414;    // panel colour
     uint32_t ink = 0xffd8d8d0;     // printed legends and frames
+    bool brushed = true;           // false: a painted face, matte, without the brushed grain (the SG323's)
     float px_per_mm = 0;           // the editor's scale for this panel at its natural size (0 = the kit's 2.4)
     int legend_face = Geometric;   // the printed legends' face (LegendFace) ...
     int legend_weight = 500;       // ... and weight (CSS: 400 regular, 500 medium, 600 semibold, 700 bold, 800 extra bold)
