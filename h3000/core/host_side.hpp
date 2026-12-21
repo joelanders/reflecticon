@@ -30,7 +30,8 @@ struct HostImage {
     int program = -1;      // the running program's number
     bool quiet = false;    // taken with nothing being typed, no panel key for a while and no load on its way
     uint64_t at = 0;       // when, in the unit's samples (kRate)
-    uint64_t touched_at = 0;   // the last key or knob step before it (the panel's or the driver's), likewise
+    uint64_t touched_at = 0;   // the last key or knob step (the panel's or the driver's) or MIDI byte before it, likewise
+    uint32_t loads = 0;        // moves with every load the OS makes, the running program reloaded included
     std::array<uint8_t, 0x2000> sram{}, nvram{};
     std::array<uint8_t, 0x80> ddram{};
     std::array<uint8_t, 0x40> cgram{};

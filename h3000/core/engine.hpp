@@ -296,6 +296,7 @@ public:
                     done += m;
                 }
                 b_->midi_in(bytes, size_t(nb));
+                touched_at_ = t_;   // a controller may move a parameter: not the program moving it itself
             });
             while (done < count) {
                 const int m = std::min(count - done, kChunk);
@@ -409,6 +410,7 @@ private:
             sel_waits_ = 0;
             escapes_ = 0;
             direct_ = 0;
+            cxl_tries_ = 0;
             const int run = program_of_id(running_id());
             slow_ = run >= 0 && run < 800 && slow_for_[run] ? slow_for_[run] : 1;
             target_at_ = t_;
@@ -430,7 +432,7 @@ private:
         if ((t_ % uint64_t(ms(500))) < uint64_t(kChunk)) snapshot_battery();
         drive();
         const bool quiet = !have_next_ && !drv_active() && !verify_pending_ && !edit_pending() && ed_home_ <= 0 && manual_quiet() &&
-                           !b_->load_call_busy();
+                           !b_->load_call_busy() && !loading_screen();
         if ((t_ & 1023) < uint64_t(kChunk) && quiet) offer_state();
         if ((t_ & 2047) < uint64_t(kChunk)) take_images(quiet);
     }
@@ -443,6 +445,12 @@ private:
         im_.quiet = quiet;
         im_.at = t_;
         im_.touched_at = touched_at_;
+        // every load the OS makes, the running program again included (its ENT discards edits): its "Loading
+        // Program" screen, or a call of ours back. (A MIDI program change shows no screen; MIDI bytes touch.)
+        const bool ld = loading_screen();
+        if ((ld && !was_loading_) || b_->direct_loads != direct_seen_) loads_++;
+        was_loading_ = ld, direct_seen_ = b_->direct_loads;
+        im_.loads = loads_;
         im_.serial = ++img_serial_;
         img_.write(im_);
         // (a load without the keys shows no "Loading Program" screen: the old program's stays up until it is done)
@@ -542,9 +550,13 @@ private:
             // (keys typed there would be left half done: CXL first). A load that has not landed in kDirectMs
             // (the OS never back at its main loop, or a program the ROMs lack) is typed as the manual does.
             if (direct_ == 0 && sel != -1) {
-                plan(KCxl);
-                settle_ = ms(400);
-                return;
+                if (++cxl_tries_ > 2) {   // the screen stays (keys scanned slowly): type on it instead
+                    direct_ = 2;
+                } else {
+                    plan(KCxl);
+                    settle_ = ms(400);
+                    return;
+                }
             }
             if (direct_ == 0) {
                 direct_ = 1;
@@ -554,6 +566,13 @@ private:
                 loaded_at_ = 0;
                 verify_pending_ = true;
                 verify_at_ = t_ + uint64_t(ms(kDirectMs));
+                return;
+            }
+            if (direct_ == 1 && b_->load_call_running()) {
+                // started late (a busy main loop) and still running: keys typed now would reach the OS inside its
+                // load and load the program again when it is back. Wait for it, as far as kTargetMs allows.
+                verify_pending_ = true;
+                verify_at_ = t_ + uint64_t(ms(200));
                 return;
             }
             if (direct_ == 1) {
@@ -665,6 +684,8 @@ private:
         const uint8_t* d = b_->lcd_ddram();
         return d[0] >= '1' && d[0] <= '9' && d[3] == ' ';
     }
+    // The OS's "Loading Program ..." (ENT on the program screen, $AFE1), up while it loads
+    bool loading_screen() const { return std::memcmp(b_->lcd_ddram(), "Loading Program", 15) == 0; }
     void plan(int key) {
         if (act_n_ < int(acts_.size())) acts_[size_t(act_n_++)] = {key, kHold * slow_, kGap * slow_, 0, watching_};
     }
@@ -912,7 +933,10 @@ private:
 
     // knob
     int knob_dir_ = 1, knob_left_ = 0, knob_pos_ = 0;
-    uint64_t touched_at_ = 0;   // the last key or knob step (HostImage::touched_at)
+    uint64_t touched_at_ = 0;   // the last key or knob step, or MIDI byte (HostImage::touched_at)
+    uint32_t loads_ = 0;        // HostImage::loads
+    bool was_loading_ = false;  // loading_screen() at the last image
+    uint64_t direct_seen_ = 0;  // H3000Board::direct_loads at the last image
     uint64_t knob_next_ = 0;
 
     // driver (the unit's thread)
@@ -923,7 +947,7 @@ private:
     uint64_t loaded_at_ = 0;
     Target next_;
     bool have_next_ = false, verify_pending_ = false, gave_up_last_ = false;
-    int direct_ = 0;   // this target's load without the keys: 0 not tried, 1 asked for, 2 did not land (typed)
+    int direct_ = 0, cxl_tries_ = 0;   // this target's load without the keys: 0 not tried, 1 asked for, 2 did not land (typed)
     static constexpr int kDirectMs = 3000;
     uint32_t done_serial_ = 0;
     int tries_ = 0, last_step_ = -1, sel_waits_ = 0, escapes_ = 0;

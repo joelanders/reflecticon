@@ -95,6 +95,7 @@ void H3000Board::call_step()
         std::memcpy(m_stub, stub, sizeof stub);
         m_call_regs = {cpu.a, cpu.b, cpu.dp, cpu.cc, cpu.x, cpu.y, cpu.u, cpu.s};
         m_call_state = true;
+        m_call_at = m_samples;
         m_call_prog = -1;
         cpu.pc = kStub;
         return;

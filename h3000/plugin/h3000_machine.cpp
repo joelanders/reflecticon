@@ -421,6 +421,11 @@ private:
         const h3000::HostImage im = engine_.image();
         if (im.serial && im.serial != image_seen_) {
             image_seen_ = im.serial;
+            if (im.loads != seen_loads_) {   // a load since (the running program again: its values reverted)
+                seen_loads_ = im.loads;
+                seen_raw_.fill(kNone);
+                moving_.fill(false);
+            }
             settings_.read(im);
             image_quiet_ = im.quiet;
             // a slot whose value changed between two images with no key or knob in between, nor for kUntouched
@@ -557,6 +562,7 @@ private:
     uint32_t edits_posted_ = 0;
     mutable std::array<int, h3000::Settings::kSlots> offered_raw_{}, posted_raw_{}, seen_raw_{};
     mutable std::array<bool, h3000::Settings::kSlots> moving_{};   // moved by the program itself (refresh())
+    mutable uint32_t seen_loads_ = 0;   // HostImage::loads of the image refresh() last read
     mutable bool seen_quiet_ = false;   // the image refresh() last read: quiet, its touched_at and at
     mutable uint64_t seen_touched_ = 0, seen_at_ = 0;
     static constexpr uint64_t kUntouched = uint64_t(h3000::ms(500));

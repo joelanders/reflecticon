@@ -132,10 +132,13 @@ public:
     // $A434 with the program number in D: the OS looks the program up ($88BB; a program the ROMs lack is
     // left alone), sets it up ($B069, $9E88) and loads it ($A262) as for a program change or a boot. Back
     // at the stub's end the registers the main loop had are put back and it goes on from $856B.
+    // cancel_load() drops a request not started yet; a call that has started runs to its end. A call not back
+    // in kCallLimit no longer counts as busy (none has been seen: a watchdog, so nothing waits on it for good).
     void request_load(int program) { m_call_prog = program; }
-    void cancel_load() { if (!m_call_state) m_call_prog = -1; }
-    bool load_call_busy() const { return m_call_prog >= 0 || m_call_state; }
-    uint64_t direct_loads = 0;
+    void cancel_load() { m_call_prog = -1; }
+    bool load_call_running() const { return m_call_state && m_samples - m_call_at < kCallLimit; }
+    bool load_call_busy() const { return m_call_prog >= 0 || load_call_running(); }
+    uint64_t direct_loads = 0;   // calls back at the stub's end
 
     M6809 cpu{this};
     DspSection dsp;
@@ -155,8 +158,10 @@ private:
     std::vector<uint8_t> m_os;
     // the load call (request_load)
     static constexpr uint16_t kMainLoop = 0x856B, kStub = 0x4000, kStubDone = 0x4002;
+    static constexpr uint64_t kCallLimit = 10 * 44100;   // samples
     int m_call_prog = -1;
     bool m_call_state = false;
+    uint64_t m_call_at = 0;   // m_samples when the call started
     uint8_t m_stub[24] = {};
     struct { uint8_t a, b, dp, cc; uint16_t x, y, u, s; } m_call_regs{};
     void call_step();

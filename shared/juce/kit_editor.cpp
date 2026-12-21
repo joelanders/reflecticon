@@ -458,7 +458,8 @@ void StepCombo::showPopup() {
 // The menu's window kept out of the accessibility tree. JUCE's menu highlights its first item when an accessibility
 // client focuses the window while no item is highlighted (MenuWindow's focus action, selectNextItem), as happens
 // between rows: in Live the highlight jumped back to the first preset while the mouse moved, and went to the row
-// under it only once the mouse stopped. Hovering, clicking and the arrow keys work as before.
+// under it only once the mouse stopped. Hovering, clicking and the arrow keys work as before. The cost: screen
+// readers (VoiceOver) cannot read these menus; the boxes themselves stay readable. Not confirmed in Live yet.
 void ListLook::preparePopupMenuWindow(juce::Component& window) {
     LookAndFeel_V4::preparePopupMenuWindow(window);
     window.setAccessible(false);
@@ -792,6 +793,9 @@ void Editor::setPage(int page) {
     layoutSize();
 }
 
+// Info::steady_window, once a machine runs: with no ROMs the editor stays compact (the ROM button, Bypass, Mix)
+bool Editor::steadyWindow() const { return proc_.info().steady_window && proc_.host().has_machine(); }
+
 // The layout is made at a native size (one per mode) and drawn scaled to the window: the window
 // keeps the native proportions, between half and three times the native size.
 void Editor::layoutSize() {
@@ -804,7 +808,7 @@ void Editor::layoutSize() {
         const int g = int(groups_.size());
         nativeW_ = g ? 2 * kPad + columns() * boxW() + (columns() - 1) * kGap : kW;
         nativeH_ = chromeH() + easyHeight();
-        if (proc_.info().steady_window) {
+        if (steadyWindow()) {
             nativeW_ = std::max({nativeW_, keepW_, proc_.info().easy_min_w});
             nativeH_ = std::max({nativeH_, keepH_, proc_.info().easy_min_h});
             keepW_ = nativeW_, keepH_ = nativeH_;
@@ -1365,7 +1369,7 @@ void Editor::layoutNative() {
         }
     }
     b.removeFromTop(12);
-    if (proc_.info().steady_window) {   // the bar at the window's foot, wherever the rows end
+    if (steadyWindow()) {   // the bar at the window's foot, wherever the rows end
         b = juce::Rectangle<int>(nativeW_, nativeH_).reduced(kPad);
         b = b.removeFromBottom(28 + 8 + 20);
     }

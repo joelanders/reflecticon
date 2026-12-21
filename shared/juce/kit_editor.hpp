@@ -103,6 +103,7 @@ private:
     void chooseRoms();
     void setMode(bool hardware);
     void layoutSize();
+    bool steadyWindow() const;
     void layoutNative();
     int easyHeight() const;   // the rows' part of the easy layout
     // Box columns: two when two boxes or a wide one are shown; with Info::hide_unused and no wide

@@ -126,12 +126,24 @@ Assumed, not from a unit:
   way and show the same screen and parameters as typed; the parameters are up in 1.2 s (median; typed 2.35 s). A
   load that has not landed in 3 s is typed as before. Unlike ENT, it shows no "Loading Program" screen, so the
   driver waits for the call to return, not for the screen. The stub is the emulator's: the unit has no such
-  memory, and a user can only do this by MIDI, within the program-change map's range.
+  memory, and a user can only do this by MIDI, within the program-change map's range. A call that has started runs
+  to its end: the 3 s fallback waits for it rather than typing into the OS's load; a request not started yet is
+  dropped by a panel key or a give-up; a call not back in 10 s stops counting as busy (none has been seen).
 - **Values the program moves itself** (`h3000_machine.cpp`, `moving_`; `HostImage::touched_at`): some programs
   move a parameter on their own (507 DGDLY+WAH+MICRO's cutoffs follow the input, as its LCD shows). Offered to the
   host as they moved, 30 times a second, a host's late echo of an older value read as the host moving it, and the
   driver chased the value on the panel for good (seen in Live). A slot whose value changes between two images
-  with no key or knob in between is not offered again until the next load; its readout still moves.
+  with no key or knob in between is not offered again until the next load; its readout still moves. MIDI bytes
+  count as a touch (a controller may move a parameter), and every load the OS makes counts as a load, the running
+  program reloaded on the panel included (`HostImage::loads`: its "Loading Program" screen, or a call of ours), so
+  the values such a reload puts back reach the host. Over all 325 programs 20 move values of their own (LFO-like
+  pitch, delay, cutoff and width sweeps; 112 partly with the input): none then writes to the host or holds a key.
+- **List names printed twice** (`menus.hpp`, `show`): the 103 algorithm's "deglitch" redraws the value the step
+  before left, so its names came out one behind: swapped when the walk ran on 103, both alike on 238. Each value
+  is now stepped to twice before it is read.
+- **Readouts that look wrong but are the unit's** (checked on the running OS's LCD): 112 STUTTER's "left in",
+  "right in" and "left out" read 48 dB with no gain heard (a -19 dBFS tone comes out at -19.6); the DENSE ROOM
+  algorithm's "level1" reads "25 %     %", a stray '%' the OS leaves on that line.
 - **Readouts of note ranges and spacing**: 100/101/111's "low note"/"highnote" read the half of the LCD's
   "D2 thru C6" they set, and a row is named with the LCD's spacing where the soft key's differs only in spaces
   ("apdelay1" reads "ap delay 1").

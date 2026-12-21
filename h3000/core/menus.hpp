@@ -251,8 +251,12 @@ struct Menus {
         return s.peek16(0x6044) == 0x91F8;
     }
     // After select(): the text the unit shows for value v (the OS's knob step from v), and the digits its
-    // keypad takes for it ($609A, as the knob step formats them); `s` is changed.
+    // keypad takes for it ($609A, as the knob step formats them); `s` is changed. Stepped there twice: some
+    // parameters' redraw prints the value the step before left (the 103 algorithm's "deglitch", a list of two:
+    // once, its names came out one value behind, swapped on 103 and both alike on 238).
     static std::string show(HostSide& s, int v, std::string* digits = nullptr, bool* bar = nullptr) {
+        s.poke16(0x6062, uint16_t(v + int16_t(s.peek16(0x615D))));
+        s.call(0x8E33);
         s.poke16(0x6062, uint16_t(v + int16_t(s.peek16(0x615D))));
         s.call(0x8E33);
         if (digits) *digits = trim(lcd_chars_raw(s, 0x609A, 16));
