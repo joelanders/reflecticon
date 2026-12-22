@@ -3,7 +3,8 @@
 // 48 kHz in 128-frame blocks, checks the output, prints readouts and speed.
 // It runs as the worklet does: an AudioWorklet has no `performance`, only `currentTime`, so both are
 // set up that way before the module loads (worklet.mjs then supplies the clock the module needs), and
-// the hardware panel is read and a key pressed while audio runs.
+// the hardware panel is read and a key pressed while audio runs. Then panel_check.mjs: the page's panel drawing
+// for every machine module built, against core/panel.hpp (no ROMs needed).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -67,4 +68,7 @@ if (layout) check(!panelErr && panels > 0, `the panel reads and takes a key with
 const r = m.readouts();
 check(r.param.length === m.info.params.length, `readouts for ${r.param.length} params; panel "${r.panel}"`);
 console.log(`  latency ${m.latency()} samples; ${secs} s in ${s.toFixed(2)} s = ${(Number(secs) / s).toFixed(1)}x real time; ${m.presets().length} presets`);
+// the page's panel drawing against core/panel.hpp, for every machine module built (panel_check.mjs)
+console.log('panel.mjs against core/panel.hpp');
+fails += await (await import('./panel_check.mjs')).checkPanels();
 process.exit(fails ? 1 : 0);

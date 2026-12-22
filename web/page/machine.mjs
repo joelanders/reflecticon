@@ -12,6 +12,7 @@ export class Machine {
     this.mod = mod;
     this.info = JSON.parse(this.str(mod._kw_info()));
     this.maxBlock = mod._kw_max_block();
+    this.bufs = [0, 1, 2, 3].map((i) => mod._kw_buf(i) >> 2);   // the audio buffers (static: they do not move)
   }
 
   str(ptr) { return this.mod.UTF8ToString(ptr); }
@@ -79,15 +80,13 @@ export class Machine {
   panelInput(id, v) { this.mod._kw_panel_input(id, v); }
   panel() { return JSON.parse(this.str(this.mod._kw_panel())); }
 
-  // n <= maxBlock frames; inL/inR may be the same array
+  // n <= maxBlock frames; inL/inR may be the same array. Allocates nothing (it runs on the audio thread).
   process(inL, inR, outL, outR, n) {
-    const m = this.mod;
-    const b = (i) => m._kw_buf(i) >> 2;
-    m.HEAPF32.set(n === inL.length ? inL : inL.subarray(0, n), b(0));
-    m.HEAPF32.set(n === inR.length ? inR : inR.subarray(0, n), b(1));
+    const m = this.mod, b = this.bufs, i0 = b[0], i1 = b[1], o0 = b[2], o1 = b[3];
+    let h = m.HEAPF32;
+    for (let i = 0; i < n; i++) { h[i0 + i] = inL[i]; h[i1 + i] = inR[i]; }
     m._kw_process(n);
-    const h = m.HEAPF32;   // after the call: memory may have grown
-    outL.set(h.subarray(b(2), b(2) + n));
-    outR.set(h.subarray(b(3), b(3) + n));
+    h = m.HEAPF32;   // after the call: memory may have grown
+    for (let i = 0; i < n; i++) { outL[i] = h[o0 + i]; outR[i] = h[o1 + i]; }
   }
 }

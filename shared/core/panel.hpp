@@ -145,6 +145,11 @@ struct PanelElement {
                     PotSkirted = 16 };// turned aluminium: a wide shallow skirt carrying an engraved index line, a
                                       // knurled body about three quarters of the width tapering in to a chamfered spun top (the
                                       // AMS knobs); `colour` is then unused
+    // The styles Frame, Switch, Hole and Fader describe above, by name (the renderers compare the numbers)
+    enum FrameStyle { FrameOutline = 0, FramePlate = 1, FrameInset = 2, FrameBlock = 3 };
+    enum SwitchStyle { SwitchDownOn = 0, SwitchUpOn = 1, SlideLeftOn = 2, SlideRightOn = 3, ThrowRightOn = 4, ThrowLeftOn = 5 };
+    enum HoleStyle { HoleSlot = 0, HoleScrew = 1, HolePhillips = 2 };
+    enum FaderStyle { FaderRidged = 0, FaderWedge = 1 };
 
     Kind kind = Text;
     float x = 0, y = 0, w = 0, h = 0;

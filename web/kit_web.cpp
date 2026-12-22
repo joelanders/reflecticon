@@ -65,15 +65,218 @@ std::string q_bytes(const std::string& s) {
     }
     return o + "\"";
 }
+// a number: a whole one exactly (an ARGB colour 0xffRRGGBB needs 10 digits), others to float precision
 std::string num(double v) {
     char b[32];
-    std::snprintf(b, sizeof b, "%.9g", v);
+    if (v == std::floor(v) && std::fabs(v) < 9007199254740992.0) std::snprintf(b, sizeof b, "%.0f", v);
+    else std::snprintf(b, sizeof b, "%.9g", v);
     return b;
 }
 std::string strs(const std::vector<std::string>& v) {
     std::string o = "[";
     for (size_t i = 0; i < v.size(); i++) o += (i ? "," : "") + q(v[i]);
     return o + "]";
+}
+
+// ---- the panel's kinds and styles by name (core/panel.hpp), for page/panel.mjs (kw_panel_layout's "enums") ----
+// Each name comes from a switch over the C++ enum with no default, and a switch that misses an enumerator is an
+// error here: a kind or style added to panel.hpp fails the web build until it is named below, and then
+// tests/node_check.mjs fails until panel.mjs draws it.
+#pragma clang diagnostic error "-Wswitch"
+using E = kit::PanelElement;
+const char* name(kit::Param::Kind v) {
+    switch (v) {
+    case kit::Param::Int: return "int";
+    case kit::Param::Choice: return "choice";
+    case kit::Param::Bool: return "bool";
+    case kit::Param::Float: return "float";
+    }
+    return "?";
+}
+const char* name(E::Kind v) {
+    switch (v) {
+    case E::Frame: return "frame";
+    case E::Window: return "window";
+    case E::Text: return "text";
+    case E::Key: return "key";
+    case E::Led: return "led";
+    case E::Digit: return "digit";
+    case E::Alpha: return "alpha";
+    case E::Pot: return "pot";
+    case E::Switch: return "switch";
+    case E::Hole: return "hole";
+    case E::Path: return "path";
+    case E::Fader: return "fader";
+    case E::Pixels: return "pixels";
+    case E::Encoder: return "encoder";
+    }
+    return nullptr;
+}
+const char* name(E::FrameStyle v) {
+    switch (v) {
+    case E::FrameOutline: return "FrameOutline";
+    case E::FramePlate: return "FramePlate";
+    case E::FrameInset: return "FrameInset";
+    case E::FrameBlock: return "FrameBlock";
+    }
+    return nullptr;
+}
+const char* name(E::WindowStyle v) {
+    switch (v) {
+    case E::WindowRound: return "WindowRound";
+    case E::WindowGlassPrint: return "WindowGlassPrint";
+    }
+    return nullptr;
+}
+const char* name(E::Justify v) {
+    switch (v) {
+    case E::Centre: return "Centre";
+    case E::Left: return "Left";
+    case E::Right: return "Right";
+    }
+    return nullptr;
+}
+const char* name(E::KeyStyle v) {
+    switch (v) {
+    case E::DarkSquare: return "DarkSquare";
+    case E::KeypadCream: return "KeypadCream";
+    case E::LightSquare: return "LightSquare";
+    case E::ColourSquare: return "ColourSquare";
+    case E::Printed: return "Printed";
+    case E::DarkRound: return "DarkRound";
+    case E::AmsFunction: return "AmsFunction";
+    case E::KeyboardCap: return "KeyboardCap";
+    case E::SquareDisc: return "SquareDisc";
+    case E::SlopedFront: return "SlopedFront";
+    case E::StadiumDish: return "StadiumDish";
+    }
+    return nullptr;
+}
+const char* name(E::LedStyle v) {
+    switch (v) {
+    case E::LedRound: return "LedRound";
+    case E::LedBar: return "LedBar";
+    case E::LedClear: return "LedClear";
+    case E::LedHidden: return "LedHidden";
+    case E::LedHiddenBar: return "LedHiddenBar";
+    case E::LedClearBar: return "LedClearBar";
+    case E::LedTriangle: return "LedTriangle";
+    case E::LedLegend: return "LedLegend";
+    }
+    return nullptr;
+}
+const char* name(E::DigitStyle v) {
+    switch (v) {
+    case E::Seven: return "Seven";
+    case E::Sign: return "Sign";
+    }
+    return nullptr;
+}
+const char* name(E::AlphaStyle v) {
+    switch (v) {
+    case E::AlphaDots: return "AlphaDots";
+    }
+    return nullptr;
+}
+const char* name(E::DialStyle v) {
+    switch (v) {
+    case E::DialTop: return "DialTop";
+    case E::Dial300: return "Dial300";
+    case E::DialMask: return nullptr;   // the bits the dial styles take (exported as "mask")
+    }
+    return nullptr;
+}
+const char* name(E::PotStyle v) {
+    switch (v) {
+    case E::PotSpun: return "PotSpun";
+    case E::PotWideCap: return "PotWideCap";
+    case E::PotSkirted: return "PotSkirted";
+    case E::PotNoPointer: return "PotNoPointer";
+    }
+    return nullptr;
+}
+const char* name(E::SwitchStyle v) {
+    switch (v) {
+    case E::SwitchDownOn: return "SwitchDownOn";
+    case E::SwitchUpOn: return "SwitchUpOn";
+    case E::SlideLeftOn: return "SlideLeftOn";
+    case E::SlideRightOn: return "SlideRightOn";
+    case E::ThrowRightOn: return "ThrowRightOn";
+    case E::ThrowLeftOn: return "ThrowLeftOn";
+    }
+    return nullptr;
+}
+const char* name(E::HoleStyle v) {
+    switch (v) {
+    case E::HoleSlot: return "HoleSlot";
+    case E::HoleScrew: return "HoleScrew";
+    case E::HolePhillips: return "HolePhillips";
+    }
+    return nullptr;
+}
+const char* name(E::FaderStyle v) {
+    switch (v) {
+    case E::FaderRidged: return "FaderRidged";
+    case E::FaderWedge: return "FaderWedge";
+    }
+    return nullptr;
+}
+const char* name(E::EncoderStyle v) {
+    switch (v) {
+    case E::EncoderPush: return "EncoderPush";
+    case E::EncoderDimple: return "EncoderDimple";
+    case E::EncoderSpun: return "EncoderSpun";
+    case E::EncoderFlat: return "EncoderFlat";
+    case E::EncoderKnurled: return "EncoderKnurled";
+    case E::EncoderSmooth: return "EncoderSmooth";
+    }
+    return nullptr;
+}
+// The values below 256 an enum names, {"name": value, ...}. (The enums' values are small; panel.mjs's check
+// sees a style above them as unknown.)
+constexpr int kNamed = 256;
+static_assert(E::Encoder < 32 && E::StadiumDish < kNamed && E::EncoderSmooth < kNamed && E::PotNoPointer < kNamed &&
+                  E::LedLegend < kNamed && E::ThrowLeftOn < kNamed,
+              "a panel enum outgrew the range kit_web.cpp names");
+template <class T>
+std::string names() {
+    std::string o = "{";
+    for (int v = 0; v < kNamed; v++)
+        if (const char* n = name(T(v))) o += (o.size() > 1 ? ",\"" : "\"") + std::string(n) + "\":" + std::to_string(v);
+    return o + "}";
+}
+// What an element's `style` holds, by kind: one of `values` (in the bits `mask`, if given), plus any of `bits`; or
+// a colour; {} = nothing (0)
+std::string style_of(E::Kind k) {
+    switch (k) {
+    case E::Frame: return "{\"values\":" + names<E::FrameStyle>() + "}";
+    case E::Window: return "{\"bits\":" + names<E::WindowStyle>() + "}";
+    case E::Text: return "{\"values\":" + names<E::Justify>() + "}";
+    case E::Key: return "{\"values\":" + names<E::KeyStyle>() + "}";
+    case E::Led: return "{\"values\":" + names<E::LedStyle>() + "}";
+    case E::Digit: return "{\"values\":" + names<E::DigitStyle>() + "}";
+    case E::Alpha: return "{\"bits\":" + names<E::AlphaStyle>() + "}";
+    case E::Pot:
+        return "{\"values\":" + names<E::DialStyle>() + ",\"mask\":" + std::to_string(int(E::DialMask)) + ",\"bits\":" + names<E::PotStyle>() + "}";
+    case E::Switch: return "{\"values\":" + names<E::SwitchStyle>() + "}";
+    case E::Hole: return "{\"values\":" + names<E::HoleStyle>() + "}";
+    case E::Path: return "{}";
+    case E::Fader: return "{\"values\":" + names<E::FaderStyle>() + "}";
+    case E::Pixels: return "{\"colour\":true}";
+    case E::Encoder: return "{\"bits\":" + names<E::EncoderStyle>() + "}";
+    }
+    return "{}";
+}
+// {kinds: [name by value], styles: {kind: style_of}}
+std::string panel_enums() {
+    std::string kinds = "[", styles = "{";
+    for (int v = 0; v < 32; v++) {
+        const char* n = name(E::Kind(v));
+        if (!n) break;   // the kinds are numbered from 0 without gaps
+        kinds += (v ? ",\"" : "\"") + std::string(n) + "\"";
+        styles += (v ? ",\"" : "\"") + std::string(n) + "\":" + style_of(E::Kind(v));
+    }
+    return "{\"kinds\":" + kinds + "],\"styles\":" + styles + "}}";
 }
 
 }  // namespace
@@ -84,13 +287,12 @@ extern "C" {
 EMSCRIPTEN_KEEPALIVE const char* kw_info() {
     static std::string o;
     const kit::Info& i = kw_machine_type().info;
-    static const char* kinds[] = {"int", "choice", "bool", "float"};
     o = "{\"name\":" + q(i.name) + ",\"about\":" + q(i.about) + ",\"tag\":" + q(i.state_tag) +
         ",\"inputs\":" + num(i.inputs) + ",\"tail\":" + num(i.tail_seconds) + ",\"params\":[";
     for (size_t k = 0; k < i.params.size(); k++) {
         const auto& p = i.params[k];
         o += (k ? "," : "") + std::string("{\"id\":") + q(p.id) + ",\"name\":" + q(p.name) + ",\"kind\":\"" +
-             kinds[p.kind] + "\",\"min\":" + num(p.min) + ",\"max\":" + num(p.max) + ",\"def\":" + num(p.def) +
+             name(p.kind) + "\",\"min\":" + num(p.min) + ",\"max\":" + num(p.max) + ",\"def\":" + num(p.def) +
              ",\"choices\":" + strs(p.choices) + ",\"unit\":" + q(p.unit) + "}";
     }
     o += "],\"roms\":[";
@@ -206,17 +408,17 @@ EMSCRIPTEN_KEEPALIVE const char* kw_presets() {
 }
 
 // ---- hardware panel (core/panel.hpp) ----
-// {width, height, face, ink, weight, lettering, keyLettering, tracking, leds, digits, alpha, notes, inputs:[{id,name,min,max,def}],
+// {width, height, face, ink, weight, lettering, keyLettering, tracking, leds, digits, alpha, notes, pixelW, pixelH,
+//  enums (the kinds and styles by name: panel_enums), inputs:[{id,name,min,max,def}],
 //  elements:[{k, x, y, w, h, id, param, text, colour, colour2, size, style, count, hotkey, font, tracking}]}; colours as ARGB
 // numbers; empty elements = no hardware panel
 EMSCRIPTEN_KEEPALIVE const char* kw_panel_layout() {
     static std::string o;
     const kit::PanelLayout& L = kw_machine_type().info.panel;
-    static const char* kinds[] = {"frame", "window", "text", "key", "led", "digit", "alpha", "pot", "switch", "hole", "path", "fader", "pixels", "encoder"};
     o = "{\"width\":" + num(L.width) + ",\"height\":" + num(L.height) + ",\"face\":" + num(L.face) + ",\"ink\":" + num(L.ink) + ",\"weight\":" + num(L.legend_weight) + ",\"lettering\":" + num(L.legend_face) +
         ",\"keyLettering\":" + num(L.key_lettering) + ",\"tracking\":" + num(L.legend_tracking) +
         ",\"leds\":" + num(L.leds) + ",\"digits\":" + num(L.digits) + ",\"alpha\":" + num(L.alpha) + ",\"notes\":" + q(L.notes) +
-        ",\"inputs\":[";
+        ",\"pixelW\":" + num(L.pixel_w) + ",\"pixelH\":" + num(L.pixel_h) + ",\"enums\":" + panel_enums() + ",\"inputs\":[";
     for (size_t k = 0; k < L.inputs.size(); k++) {
         const auto& in = L.inputs[k];
         o += (k ? "," : "") + std::string("{\"id\":") + num(in.id) + ",\"name\":" + q(in.name) + ",\"min\":" + num(in.min) +
@@ -225,7 +427,7 @@ EMSCRIPTEN_KEEPALIVE const char* kw_panel_layout() {
     o += "],\"elements\":[";
     for (size_t k = 0; k < L.elements.size(); k++) {
         const auto& e = L.elements[k];
-        o += (k ? "," : "") + std::string("{\"k\":\"") + kinds[e.kind] + "\",\"x\":" + num(e.x) + ",\"y\":" + num(e.y) +
+        o += (k ? "," : "") + std::string("{\"k\":\"") + (name(e.kind) ? name(e.kind) : "?") + "\",\"x\":" + num(e.x) + ",\"y\":" + num(e.y) +
              ",\"w\":" + num(e.w) + ",\"h\":" + num(e.h) + ",\"id\":" + num(e.id) + ",\"param\":" + q(e.param) +
              ",\"text\":" + q(e.text) + ",\"colour\":" + num(e.colour) + ",\"colour2\":" + num(e.colour2) + ",\"size\":" + num(e.size) + ",\"style\":" + num(e.style) +
              ",\"count\":" + num(e.count) + ",\"hotkey\":" + q(e.hotkey) + ",\"font\":" + num(e.font) + ",\"tracking\":" + num(e.tracking) + "}";
@@ -239,7 +441,7 @@ EMSCRIPTEN_KEEPALIVE void kw_panel_key(int id, int down) {
 EMSCRIPTEN_KEEPALIVE void kw_panel_input(int id, float v) {
     if (st().m) st().m->panel_input(id, v);
 }
-// {valid, digits:[], leds:[], alpha, held:[], locked:[], adopt:[] (null = leave), serial}
+// {valid, digits:[], leds:[], alpha, pixels ('0'/'1' a dot), held:[], locked:[], adopt:[] (null = leave), serial}
 EMSCRIPTEN_KEEPALIVE const char* kw_panel() {
     static std::string o;
     if (!st().m) return "{\"valid\":false}";
@@ -249,8 +451,13 @@ EMSCRIPTEN_KEEPALIVE const char* kw_panel() {
         for (size_t i = 0; i < v.size(); i++) r += (i ? "," : "") + std::to_string(int(v[i]));
         return r + "]";
     };
+    auto pixels = [](const std::vector<uint8_t>& v) {   // a Pixels display's dots as '0' and '1'
+        std::string r(v.size(), '0');
+        for (size_t i = 0; i < v.size(); i++) r[i] = v[i] ? '1' : '0';
+        return r;
+    };
     o = std::string("{\"valid\":") + (p.valid ? "true" : "false") + ",\"digits\":" + ints(p.digits) + ",\"leds\":" + ints(p.leds) +
-        ",\"alpha\":" + q_bytes(p.alpha) + ",\"held\":" + ints(p.held) + ",\"locked\":" + ints(p.locked) + ",\"adopt\":[";
+        ",\"alpha\":" + q_bytes(p.alpha) + ",\"pixels\":\"" + pixels(p.pixels) + "\",\"held\":" + ints(p.held) + ",\"locked\":" + ints(p.locked) + ",\"adopt\":[";
     for (size_t i = 0; i < p.adopt.size(); i++) o += (i ? "," : "") + (std::isnan(p.adopt[i]) ? std::string("null") : num(p.adopt[i]));
     return (o += "],\"serial\":" + std::to_string(p.adopt_serial) + "}").c_str();
 }
