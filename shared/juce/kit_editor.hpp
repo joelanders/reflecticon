@@ -187,6 +187,7 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> ba;
         std::unique_ptr<StepCombo> sync;   // Param::tempo_sync: off or a note value
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> syncA;
+        bool syncGone = false;   // Param::sync_listed: no time now, no Sync menu (its column stays, the rows aligned)
         int group = -1;   // index in groups_, or -1: the shared controls under the boxes
         int pos = 0;      // order in its box (Param::group_pos)
         juce::String section;       // the sub-heading shown over it: Param::section, or the machine's (Readouts::Choice)

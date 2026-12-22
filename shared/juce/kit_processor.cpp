@@ -76,6 +76,7 @@ Processor::Processor(const MachineType& type)
             s->knob = raw.back();
             s->choice = params.getRawParameterValue(syncId(p));
             if (!p.sync_by.empty()) s->by = params.getRawParameterValue(p.sync_by);
+            s->listed = p.sync_listed;
             s->value = s->knob->load();
             raw.back() = &s->value;
             synced_.push_back(std::move(s));
@@ -204,6 +205,12 @@ void Processor::boot(const std::string& state) {
         return;
     }
     host_->install(std::move(m));
+    adoptedSerial_ = 0;   // a new machine counts its offers from 0 (PanelState::adopt_serial)
+    host_->refresh_readouts();   // its readouts, not the machine's before it
+    {   // a new machine: the lists the last one had are no history for its own (a session's, restored)
+        std::lock_guard<std::mutex> g(listedM_);
+        for (auto& s : synced_) s->seenState = 0, s->seenTimes.clear(), s->seenLists.reset(), s->stale.store(false), s->state.store(0);
+    }
     setLatencySamples(int(host_->latency()));
     status_ = juce::String(roms_.describe(type_.info.roms));
     statusOk_ = true;
@@ -234,6 +241,17 @@ void Processor::updateSynced() {
         const double beats = syncBeats(int(std::lround(s->choice->load())));
         const float by = s->by ? s->by->load() : 0.0f;
         const double unit = s->unit.load();
+        if (s->listed) {   // the timer's value for the note (refreshSyncLimits()), while its list stands; else it waits as it is
+            const float lv = s->listedValue.load();
+            if (!(beats > 0 && bpm > 0)) s->value.store(s->knob->load());
+            else if (s->state.load() == 2 && !s->stale.load() && s->listedChoice.load() == int(std::lround(s->choice->load())) &&
+                     !std::isnan(lv))
+                s->value.store(lv);
+            else if (!s->held.load())
+                s->value.store(s->knob->load());
+            s->held.store(true);
+            continue;
+        }
         if (beats > 0 && bpm > 0 && std::isnan(unit)) {   // the machine's step is not known now (a memory loading): the value waits
             if (!s->held.load()) s->value.store(s->knob->load()), s->held.store(true);   // with nothing to wait at, the control's own
             continue;
@@ -245,15 +263,74 @@ void Processor::updateSynced() {
 }
 
 void Processor::refreshSyncLimits() {
+    std::lock_guard<std::mutex> g(listedM_);
+    std::shared_ptr<const std::vector<Readouts::Choice>> lists;
+    bool read = false;
     for (auto& s : synced_) {
         const auto [unit, top] = host_->sync_limits(s->index);
         s->unit.store(unit), s->top.store(top);
+        if (!s->listed) continue;
+        if (!read) lists = host_->choices(), read = true;
+        if (std::isnan(unit) || !lists) {   // its list not known now (a load on its way): the value waits
+            s->state.store(0);
+            continue;
+        }
+        const Readouts::Choice* c = s->index < lists->size() ? &(*lists)[s->index] : nullptr;
+        const bool timed = c && !c->sync_times.empty() && c->sync_times.size() == c->sync_values.size();
+        const int st = timed ? 2 : 1;
+        const int ch = int(std::lround(s->choice->load()));
+        if (ch <= 0) s->stale.store(false);   // only a sync that is on goes off
+        if (lists != s->seenLists || st != s->seenState) {   // the lists are made again only when they change
+            if (ch > 0 && s->seenState != 0 && (st != s->seenState || (timed && c->sync_times != s->seenTimes))) s->stale.store(true);
+            s->seenState = st;
+            if (timed) s->seenTimes = c->sync_times;
+            else s->seenTimes.clear();
+            s->seenLists = lists;
+        }
+        const double beats = syncBeats(ch), bpm = bpm_.load();
+        s->listedValue.store(timed && beats > 0 && bpm > 0
+                                 ? listed_value(type_.info.params[s->index], c->sync_values, c->sync_times, bpm, beats)
+                                 : std::nanf(""));
+        s->listedChoice.store(ch);
+        s->state.store(st);
+        s->wasTime.store(timed);
     }
+}
+
+void Processor::dropStaleSyncs() {
+    for (auto& s : synced_) {
+        if (!s->listed) continue;
+        if (std::lround(s->choice->load()) <= 0) {
+            s->stale.store(false);
+            continue;
+        }
+        if (!s->stale.load() && s->state.load() != 1) continue;
+        const auto& info = type_.info.params[s->index];
+        const float held = s->value.load();
+        if (auto* prm = dynamic_cast<juce::RangedAudioParameter*>(params.getParameter(info.id))) {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost(prm->convertTo0to1(held));
+            prm->endChangeGesture();
+        }
+        if (auto* sp = params.getParameter(syncId(info))) {
+            sp->beginChangeGesture();
+            sp->setValueNotifyingHost(0.0f);
+            sp->endChangeGesture();
+        }
+        s->stale.store(false);
+    }
+}
+
+bool Processor::syncOffered(size_t i) const {
+    for (auto& s : synced_)
+        if (s->index == i) return !s->listed || s->wasTime.load() || std::lround(s->choice->load()) > 0;
+    return false;
 }
 
 void Processor::timerCallback() {
     refreshSyncLimits();
     updateSynced();
+    dropStaleSyncs();
     int l = int(host_->latency());
     if (l != getLatencySamples()) setLatencySamples(l);
     adoptPanelSettings();
@@ -272,9 +349,17 @@ void Processor::adoptPanelSettings() {
             if (!prm) continue;
             if (syncChoice(i) > 0) {   // following the tempo: a new time set on the panel turns that off
                 float now = 0;
+                bool listed = false;
                 for (auto& s : synced_)
-                    if (s->index == i) now = s->value.load();
-                if (std::abs(ps.adopt[i] - now) < 0.5f) continue;
+                    if (s->index == i) now = s->value.load(), listed = s->listed;
+                bool same = std::abs(ps.adopt[i] - now) < 0.5f;
+                if (listed) {   // the same entry of its list (a soft slot's values are fractions of its range)
+                    const auto lists = host_->choices();
+                    const Readouts::Choice* c = lists && i < lists->size() ? &(*lists)[i] : nullptr;
+                    same = c && !c->sync_values.empty() ? listed_entry(c->sync_values, ps.adopt[i]) == listed_entry(c->sync_values, now)
+                                                        : std::abs(ps.adopt[i] - now) < 1e-6f;
+                }
+                if (same) continue;
                 if (auto* sp = params.getParameter(syncId(type_.info.params[i]))) {
                     sp->beginChangeGesture();
                     sp->setValueNotifyingHost(0.0f);
@@ -446,10 +531,13 @@ void Processor::setStateInformation(const void* data, int sizeInBytes) {
         roms_ = set;
         romPaths_ = paths;
     }
-    if (!ms.empty() || !host_->has_machine()) boot(ms);
+    // the synced values before the boot, so the machine's first call carries the session's values as the host
+    // will hold them, not what the processor was built with (a machine may take that call as what the host
+    // holds: the DP/4's take_edits)
     if (auto sv = t.getChildWithName("syncedValues"); sv.isValid())
         for (auto& s : synced_)
             if (const juce::Identifier id(type_.info.params[s->index].id); sv.hasProperty(id)) s->value.store(float(sv.getProperty(id))), s->held.store(true);
+    if (!ms.empty() || !host_->has_machine()) boot(ms);
     host_->refresh_readouts();   // a synced time in the step the booted machine counts (Readouts::sync_unit)
     refreshSyncLimits();
     updateSynced();

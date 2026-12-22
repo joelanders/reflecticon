@@ -760,7 +760,7 @@ void Editor::showRows() {
         r->readout.setVisible(show);
         r->control()->setVisible(show && !r->meter);
         if (r->named) (r->useNamed ? (juce::Component*)r->slider.get() : r->named.get())->setVisible(false);
-        if (r->sync) r->sync->setVisible(show && !proc_.hardwareMode());
+        if (r->sync) r->sync->setVisible(show && !proc_.hardwareMode() && !r->syncGone);
         if (r->prev) {
             const bool steps = show && !r->meter && r->steps && r->list() && !proc_.hardwareMode();
             r->prev->setVisible(steps);
@@ -1498,6 +1498,10 @@ void Editor::timerCallback() {
             }
         }
         const int sc = row.sync ? proc_.syncChoice(i) : 0;
+        if (row.sync) {   // a listed time's menu while it is one (or synced)
+            const bool gone = !proc_.syncOffered(i);
+            if (gone != row.syncGone) row.syncGone = gone, relayout = true;
+        }
         // a dropdown's readout that only says what the dropdown says ("Room 3", "1 AMBIENCE") is left blank;
         // not while synced: the dropdown shows its own setting, the readout the tempo's ("1/8 · 240 ms")
         auto* list = row.useNamed ? row.named.get() : row.combo.get();
