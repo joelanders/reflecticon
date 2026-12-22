@@ -1,4 +1,4 @@
-// Eventide H910 Harmonizer: the whole unit, streamed at kOs x fs one sub-sample at a time, so that the
+// Eventide H910: the whole unit, streamed at kOs x fs one sub-sample at a time, so that the
 // feedback loop closes sub-sample by sub-sample.
 //
 // A C++ port of the H910 research project's eventide-h910/emu/unit.py, statement for statement:

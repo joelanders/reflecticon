@@ -1,4 +1,4 @@
-// Eventide H949 Harmonizer: the whole unit, streamed at kOs x fs one sub-sample at a time, so that the
+// Eventide H949: the whole unit, streamed at kOs x fs one sub-sample at a time, so that the
 // feedback loop closes sample by sample.
 //
 // A C++ port of the H949 research project's eventide-h949/emu/panel.py (front panel, HA931 control logic,

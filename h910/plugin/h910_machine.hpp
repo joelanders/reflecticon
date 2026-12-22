@@ -1,4 +1,4 @@
-// The Eventide H910 Harmonizer as a kit::Machine: h910::Unit (core/unit.hpp: the HD910 board's slot logic,
+// The Eventide H910 as a kit::Machine: h910::Unit (core/unit.hpp: the HD910 board's slot logic,
 // the HA920 analog path, the 303A companders and the feedback loop, all from the technical manual's
 // schematics; the unit has no ROMs) with the front panel's controls as parameters.
 //

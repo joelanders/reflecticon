@@ -1,4 +1,4 @@
-// The Eventide H949 Harmonizer as a kit::Machine: h949::Unit (core/unit.hpp: the HD921 CPU running the
+// The Eventide H949 as a kit::Machine: h949::Unit (core/unit.hpp: the HD921 CPU running the
 // unit's own micro-program from its ten PROMs, the HA931 control logic and analog path, the HP941 feedback
 // loop) with the front panel's controls as parameters.
 //

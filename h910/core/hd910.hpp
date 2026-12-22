@@ -1,4 +1,4 @@
-// Eventide H910 Harmonizer: the HD910 digital board at time-slot level, from the technical manual's sheets
+// Eventide H910: the HD910 digital board at time-slot level, from the technical manual's sheets
 // T15-T18 and its T22 timing diagram.
 //
 // A C++ port of the H910 research project's eventide-h910/emu/hd910.py, statement for statement, so that it
