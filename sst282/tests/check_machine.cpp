@@ -6,7 +6,7 @@
 //   3. readouts for the defaults and a few settings;
 //   4. an impulse through the host: the program's audition taps heard at their PROM times, the
 //      feedback's tail, direct only;
-//   5. the kit's host checks (block sizes, no allocation, a change reaches the machine, instances);
+//   5. the kit's checks every machine runs (shared/tests/host_checks.hpp run_standard_checks);
 //   6. the panel keys: programs, row, decay, MIXED/DRY, REVERB/ECHO, PUSH TO SET with the echo pot;
 //   7. a live change while audio runs;
 //   8. what it costs (real-time factor).
@@ -274,15 +274,23 @@ int main(int argc, char** argv) {
                                                               std::to_string(int(t.info.tail_seconds)) + " s)");
     }
 
-    std::printf("5. host checks\n");
-    fails += kit_test::run_host_checks(t, roms, Program, 6.0f, 0.0);
-    fails += kit_test::run_names_check(t, roms, 0.05);   // settings whose values are names are lists
-    fails += kit_test::run_panel_adopt_check(t, roms, sst282plug::KeyProgram1 + 2, Program);
-    fails += kit_test::run_panel_override_check(t, roms, sst282plug::KeyProgram1 + 2, Program, 9.0f);
-    fails += kit_test::run_tail_check(t, roms, {{"full feedback, a room", {1, 0, 0, 0, 1, 1, 1, 1, 1.0f}},
-                                                 {"full feedback, echo 255 ms", {1, 0, 0, 0, 1, 1, 1, 1, 1.0f, 1, 1, 0, 0, 255}},
-                                                 {"full feedback, long program", {1, 0, 0, 0, 1, 1, 1, 1, 1.0f, 1, 0, 3, 1}}});
-    fails += kit_test::run_session_start_check(t, roms, Program, 6.0f);
+    std::printf("5. the kit's checks every machine runs\n");
+    {
+        kit_test::Spec spec;
+        spec.change_param = Program, spec.change_to = 6.0f;
+        spec.names_settle = 0.05;
+        spec.tail_settings = {{"full feedback, a room", {1, 0, 0, 0, 1, 1, 1, 1, 1.0f}},
+                              {"full feedback, echo 255 ms", {1, 0, 0, 0, 1, 1, 1, 1, 1.0f, 1, 1, 0, 0, 255}},
+                              {"full feedback, long program", {1, 0, 0, 0, 1, 1, 1, 1, 1.0f, 1, 0, 3, 1}}};
+        spec.panel_key = kit_test::Spec::Key{{sst282plug::KeyProgram1 + 2}, Program, 0.0};
+        spec.panel_override = kit_test::Spec::Override{{sst282plug::KeyProgram1 + 2}, Program, 9.0f, 0.0};
+        // DRY (MIXED off) with the direct signal at full and no cuts: the input alone
+        std::vector<float> dry;
+        for (auto& prm : t.info.params) dry.push_back(prm.def);
+        dry[size_t(Direct)] = 1, dry[size_t(Mixed)] = 0, dry[size_t(LfCut)] = 0, dry[size_t(HfCut)] = 0;
+        spec.dry = dry;
+        fails += kit_test::run_standard_checks(t, roms, spec);
+    }
 
     std::printf("6. panel keys\n");
     {

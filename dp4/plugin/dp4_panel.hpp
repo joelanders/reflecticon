@@ -340,21 +340,23 @@ inline kit::PanelLayout dp4_layout() {
 
     // the power switch (artwork), measured off the daylight photograph: a black bezel lit along its top and left
     // edges, the rocker in its dark opening, pressed in at the bottom ("on" is the top): its upper end tilts out
-    // to the light as a lit facet with a bright lower edge, the face below it nearly black
+    // to the light as a lit facet with a bright lower edge, the face below it nearly black. The switch is symmetrical:
+    // the photograph sees into the bezel from the left and above (its opening 2.9 mm from the left edge, 1.3 from the
+    // right, 3.1 from the top, 2.3 from the bottom), so the rocker's parts are centred in it at their measured sizes
     path(427.0f, 53.1f, 442.2f, 75.6f, round_rect(427.0f, 53.1f, 442.2f, 75.6f, 0.8f), 0xff080809);          // the bezel's shadow
     path(427.3f, 53.4f, 441.9f, 75.3f, round_rect(427.3f, 53.4f, 441.9f, 75.3f, 0.6f), 0xff161618);          // its face
     path(427.7f, 53.5f, 441.5f, 53.9f, round_rect(427.7f, 53.5f, 441.5f, 53.9f, 0.2f), 0x70ffffff);          // its lit top edge
     path(427.4f, 53.8f, 427.75f, 75.0f, rect(427.4f, 53.8f, 427.75f, 75.0f), 0x26ffffff);                    // and left edge
-    path(430.2f, 56.5f, 440.6f, 73.0f, round_rect(430.2f, 56.5f, 440.6f, 73.0f, 0.9f), 0xff030304);          // the opening
-    path(430.8f, 57.3f, 440.0f, 72.4f, round_rect(430.8f, 57.3f, 440.0f, 72.4f, 1.0f), 0xff141416);          // the rocker
-    path(430.85f, 60.6f, 431.15f, 71.6f, rect(430.85f, 60.6f, 431.15f, 71.6f), 0x16ffffff);                  // its left side
-    path(431.4f, 71.95f, 439.4f, 72.3f, round_rect(431.4f, 71.95f, 439.4f, 72.3f, 0.15f), 0x14ffffff);       // its bottom edge
-    path(431.0f, 57.5f, 439.8f, 60.4f,
-         "M 431.900 57.500 H 438.900 Q 439.300 57.500 439.400 57.900 L 439.800 60.400 H 431.000 L 431.400 57.900 Q 431.500 57.500 "
-         "431.900 57.500 Z",
+    path(429.4f, 56.1f, 439.8f, 72.6f, round_rect(429.4f, 56.1f, 439.8f, 72.6f, 0.9f), 0xff030304);          // the opening
+    path(430.0f, 56.9f, 439.2f, 72.0f, round_rect(430.0f, 56.9f, 439.2f, 72.0f, 1.0f), 0xff141416);          // the rocker
+    path(430.05f, 60.2f, 430.35f, 71.2f, rect(430.05f, 60.2f, 430.35f, 71.2f), 0x16ffffff);                  // its left side
+    path(430.6f, 71.55f, 438.6f, 71.9f, round_rect(430.6f, 71.55f, 438.6f, 71.9f, 0.15f), 0x14ffffff);       // its bottom edge
+    path(430.2f, 57.1f, 439.0f, 60.0f,
+         "M 431.100 57.100 H 438.100 Q 438.500 57.100 438.600 57.500 L 439.000 60.000 H 430.200 L 430.600 57.500 Q 430.700 57.100 "
+         "431.100 57.100 Z",
          0xff38383b);                                                                                       // the lit facet
-    path(431.0f, 60.05f, 439.8f, 60.4f, rect(431.0f, 60.05f, 439.8f, 60.4f), 0x60ffffff);                    // its lower edge
-    path(431.1f, 57.6f, 431.45f, 60.3f, "M 431.450 57.900 L 431.100 60.300 H 431.400 L 431.700 57.700 Z", 0x30ffffff);   // its left edge
+    path(430.2f, 59.65f, 439.0f, 60.0f, rect(430.2f, 59.65f, 439.0f, 60.0f), 0x60ffffff);                    // its lower edge
+    path(430.3f, 57.2f, 430.65f, 59.9f, "M 430.650 57.500 L 430.300 59.900 H 430.600 L 430.900 57.300 Z", 0x30ffffff);   // its left edge
     text(434.5f, 50.0f, "on", kWhite, 2.1f);
     text(434.5f, 81.05f, "power", kWhite, 2.1f);
     return L;

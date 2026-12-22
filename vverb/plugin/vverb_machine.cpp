@@ -182,6 +182,13 @@ constexpr Setting kSettings[] = {
     {132, "xFreq", "X-frequency", "X-freq", 400, GDetector},
 };
 constexpr int NumSettings = int(sizeof kSettings / sizeof kSettings[0]);
+// Tempo sync: the delays the display shows in ms (pre-delay, ER delay, the plate's ER taps, the delays'
+// pre-delays and times), a step a ms, except the Delay algorithm's two delay times, 2 ms a step (its
+// value routine, c001c570, shows step 500 as 1000 ms; measured 2.000 ms a step through the plugin).
+// LFO and pan speeds are shown as 1-100 with no unit, the chorus delays are under 50 ms: not synced.
+constexpr int kSyncedNrpn[] = {4, 3, 48, 49, 50, 51, 60, 61, 68, 69, 76, 77};
+constexpr int kDelayAlg = 8;
+double sync_unit(int alg, int nrpn) { return alg == kDelayAlg && (nrpn == 61 || nrpn == 69) ? 2.0 : 1.0; }
 constexpr int kMaxNrpn = 133;
 // The tail told: one figure for the machine, covering the factory memories and combis as they are
 // (a combi with its own routing): the kit's tail check over all 301 rings 12.2 s at most (memory 130
@@ -428,10 +435,12 @@ public:
         unit_->panel_view(s.pixels.data(), &word);
         for (int i = 0; i < NumLeds; i++) s.leds[size_t(i)] = (word >> kLedBit[i] & 1) ? 255 : 0;
         // memories chosen on the panel (or by a combi) go back to the host's parameters
+        const uint32_t loads = loads_.load(std::memory_order_acquire);
         const bool taken = taken_.load(std::memory_order_acquire) == asked_;   // first: then what is published is at least as new
         const uint64_t p = published_.load(std::memory_order_acquire);
         const Seen seen = seen_unpack(p);
         const bool loading = (p >> 48 & 3) || !taken;
+        if (!loading) panel_loads_.store(loads, std::memory_order_release);   // this panel offers what the loads up to here left
         // and each engine's settings as the firmware holds them (a memory's, or edited on the panel),
         // except those the host has asked for and the firmware has not yet taken
         if (!loading && v_.size() >= size_t(NumAll)) {
@@ -607,6 +616,22 @@ public:
         o.panel = b;
         if (failed_.load()) o.status = std::string("The DSP emulation stopped: ") + fail_msg_.data();
         o.choices = choices();
+        // the step of a synced delay in the running algorithm. Not known (NaN) while the engine loads a
+        // memory or the host's last move is not taken yet, nor after a load until the panel has offered
+        // what the memory set: the adopt compares that with the synced value and turns the sync off,
+        // where a value worked out in the new algorithm's step first would be sent over the memory's.
+        o.sync_unit.assign(size_t(NumAll), 0.0);
+        {
+            const bool behind = panel_loads_.load(std::memory_order_acquire) != loads_.load(std::memory_order_acquire);
+            const uint64_t pl = published_.load(std::memory_order_acquire);
+            const bool taken = taken_.load(std::memory_order_acquire) == asked_;
+            for (int e = 0; e < 2; e++) {
+                const int alg = alg_pub_[e].load(std::memory_order_relaxed);
+                const bool settling = behind || !taken || (pl >> (48 + e) & 1) || alg < 0;
+                for (size_t i = 0; i < size_t(NumSettings); i++)
+                    o.sync_unit[pidx(e, i)] = settling ? std::numeric_limits<double>::quiet_NaN() : sync_unit(alg, kSettings[i].nrpn);
+            }
+        }
         return o;
     }
 
@@ -732,6 +757,7 @@ private:
         // kLoadMs if it never does (a combi number with no record)
         auto load = [&](int engine, int number) {
             unit_->program(engine, number);
+            loads_.fetch_add(1, std::memory_order_release);
             for (int e = 0; e < 2; e++)
                 if (engine == 2 || engine == e) {
                     loading_[e] = true, load_until_[e] = unit_->ms() + kLoadMs;
@@ -1138,6 +1164,8 @@ private:
     bool audio_ = false;
     std::atomic<int> inputs_{InAB}, output_{OutAB};
     std::atomic<uint64_t> published_{0};
+    std::atomic<uint32_t> loads_{0};                // memory loads begun (unit owner side)
+    mutable std::atomic<uint32_t> panel_loads_{0};  // loads_ as the last panel() that offered settings saw it
     std::atomic<bool> failed_{false};
     kit::PanelKeyQueue<64> keys_;
     std::array<std::atomic<int>, 5> detents_{};
@@ -1274,6 +1302,12 @@ kit::Info make_info() {
                      std::to_string(st.nrpn) + " on the engine's MIDI channel and read back from it. The value is the unit's own step "
                      "number; the readout is what its display shows for it. Blank when the running algorithm has none; a memory load or a panel edit sets it from "
                      "the firmware.";
+            for (int n : kSyncedNrpn)
+                if (n == st.nrpn) {
+                    p.tempo_sync = true;
+                    p.help += std::string(" Synced to a note, it takes the nearest ms") + (n == 61 || n == 69 ? " (2 ms on Delay)" : "") +
+                              ", up to the running algorithm's limit; a memory load sets its own time and turns the sync off.";
+                }
             i.params.push_back(std::move(p));
         }
         for (const char* g : kGroupName) i.groups.push_back(std::string(e ? "B: " : "A: ") + g);

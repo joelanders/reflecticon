@@ -32,6 +32,7 @@ shared/
   plugin/<name>_panel.hpp    the hardware panel layout, if it has one
   plugin/<name>_plugin.cpp   KIT_DEFINE_PLUGIN(...)
   tests/check_machine.cpp
+  tests/params.snapshot  the parameter table as ctest holds it (shared/tests/param_snapshot.cpp)
 ensoniq/                 cores two machines share (dp4/ and dp2/): the ES5510 and the 6801/6303 CPU
 ```
 
@@ -54,6 +55,10 @@ ensoniq/                 cores two machines share (dp4/ and dp2/): the ES5510 an
    for the tail, a panel key and what it sets, a dry setting for the latency. A check the machine
    cannot take is skipped by name with the reason (`spec.skip["latency"] = "..."`), which is printed;
    one left without either fails. So every check reaches every machine, including ones added later.
+   The parameter table needs no ROMs: ctest runs `<name>_params` on every pull request, which holds it to
+   `tests/params.snapshot` (ids, their order, kinds, ranges, Choice names, `state_tag`; see
+   `shared/tests/param_snapshot.cpp`). Write it for a new machine, or accept a change, with
+   `build-checks/<name>/<name>_params --update`, and commit it.
 
 The kit does the rest: host parameters, the worker thread that applies them, machine swaps
 without locking the audio thread, mono/stereo input, latency reporting, finding and remembering
@@ -188,7 +193,12 @@ layout follows its program gives its sweeps at the top of `tests/check_machine.c
 `.github/workflows/checks.yml` runs what needs no ROMs: every machine's check tool compiles, the
 kit's own check runs on its test machine (`shared/tests/stub`, a feedback delay with a 16-byte table
 the test writes itself), also built with the sanitizers (below), every web module builds, and the
-test machine runs in Node set up as the page's AudioWorklet is. The same, locally:
+test machine runs in Node set up as the page's AudioWorklet is. It also builds the H910's plugin
+(the VST3, and on macOS the AU) and its `h910_editor_shot` on macOS, Windows and Linux with the
+release build's toolchains, so the kit's JUCE side (`shared/juce`) is compiled on every pull
+request; the editor's pages are measured with `fit`, the AU goes through auval on macOS and the VST3
+through pluginval on Windows and Linux. Every machine's plugin is still built only on tags
+(`plugin.yml`, about an hour). The ROM-free part, locally:
 
 ```
 cmake -S . -B build-checks -G Ninja -DKIT_CHECKS_ONLY=ON   # no JUCE
@@ -196,6 +206,13 @@ cmake --build build-checks && ctest --test-dir build-checks --output-on-failure
 sh web/build.sh stub && build-checks/shared/tests/check_kit --write-rom /tmp/stubrom   # an existing folder
 node web/tests/node_check.mjs stub /tmp/stubrom
 ```
+
+ctest also holds every machine's parameter table to its `<name>/tests/params.snapshot` with no ROMs
+(`<name>_params`): a parameter renamed, moved or removed, a range or a Choice's order changed, or a new
+`state_tag` would lose users' saved sessions, presets or automation, and fails. A change that keeps them
+(a parameter appended) is accepted with `build-checks/<name>/<name>_params --update`, a breaking one only
+with `--update --break`, said why in the pull request. `resampler_check` measures the rate bridges'
+resampler on its own.
 
 A machine's own check tool still needs that machine's ROMs, so it runs only on your computer: run
 it before opening a pull request that touches the machine or the kit. The H910 needs none, so its
