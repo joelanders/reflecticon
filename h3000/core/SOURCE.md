@@ -71,15 +71,12 @@ parameter list was used.
 The research project's notes give each assumption with its evidence; the code tags each `[GUESS]` (about 25). The
 ones that change the sound:
 
-- **The feedback path's level** (`board.hpp`, `kFbScale` / `kFbSign`): the gain round the analog feedback loop rests
-  on the input Murata's insertion loss, taken as 0.5 (6 dB, a doubly terminated LC ladder's), which makes the
-  feedback 1.04 of the input at U6A (the level budget allows 0.52 to 2.3), and on that filter not inverting. 0.5 is
-  what the service manual's alignment test leaves with the output module's loss the level budget gives (about
-  0.23). Was 0 dB loss (0.52) until 2026-12-21. Every program with analog feedback rings on this figure. The OS writes a program's
-  "fdback" percentage straight into the feedback MDAC (50 % = 7Eh, 100 % = FEh), so at 1.04 a repeat through a
-  unity program comes back at about the percentage (50 % halves it, 100 % holds it); at 0.52 "100 %" lost 6 dB a
-  repeat. With it the feedback programs ring longer: at 2.5-3 s after a burst 245 and 657 SCARY MOVIE, 642
-  CRYSTAL ECHOES and the H949s 226/613 are 20-45 dB louder than before. Not yet heard against a unit.
+- **The feedback path's level** (`board.hpp`, `kFbScale` / `kFbSign`): one channel's analog feedback at 100 % (the
+  OS writes the "fdback" percentage straight into the feedback MDAC: 50 % = 7Eh, 100 % = FEh) comes back at 0.52 of
+  the level it went out at. That takes the input Murata's loss as 0 dB, a guess, and the filter as not inverting.
+  At twice that, 102 ran away with its feedback at 100 %, where the owner's manual warns of unstable output only on
+  101 with both channels' feedback high (at 0.52 101 still decays with both at 100 %, so 0.52 may be low). How long
+  every program with analog feedback rings rests on this figure; not measured on a unit.
 - **The Murata 9th-order low-pass filters** (U5, U28 "AFL811WF", `board.cpp`): no datasheet found; modelled as a
   9th-order filter from the parts' class, not measured.
 - **The converters' full scale** (`board.hpp`): U4B swings 9 V p-p at converter full scale (the analog-path note's

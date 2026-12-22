@@ -97,13 +97,11 @@ public:
     // Was 1/15 (assumed the processed reference sits at the U5 output level). 2026-12-18 (analog-path note): the processed reference VRB equals the dry reference VRA for the
     // same signal (real unit: dry = wet within ~1 dB), and VRA = U4B x7.8 of the U4A output, while the
     // input reaches U6A after the Murata U5 (gain L5). So feedback/input at U6A = (7.8/L5)*(10K/150K)
-    // = 0.52/L5. L5 = 0.5 (6 dB, a doubly terminated LC ladder's loss): the service manual's alignment test
-    // (below, kOutGain) with the output module's loss the level budget gives (L28 about 0.23, analog-path note)
-    // leaves L5 about 0.5; the budget allows 0.52..2.3 for the ratio.
+    // = 0.52/L5. [GUESS] L5 = 1. 1.04 (L5 = 0.5), tried 2026-12-21, made 102 run away with its feedback at 100 %;
+    // the owner's manual warns of unstable output on 101 only for high settings of both channels together.
     // Sign: U31+U29C invert; the processed path is non-inverting overall (p.42 text), so
     // kFbSign = -(polarity of U5). [GUESS] U5 non-inverting (LC ladder + buffer) -> -1.
-    static constexpr float kMurataInLoss = 0.5f;
-    static constexpr float kFbScale = 7.8f / 15.0f / kMurataInLoss, kFbSign = -1.0f;
+    static constexpr float kFbScale = 7.8f / 15.0f, kFbSign = -1.0f;
     // The gain from the converters' level to the output XLRs. The service manual's alignment (p. 16 of the
     // synthxl scan): 102 DUAL SHIFT at 0 cents and 0 ms, all levels 0 dB, a +4 dBm sine in, "the H3000 should
     // have an output of approximately +20 dBm". So the unit gains 16 dB at 0 dB levels and is unity at the -8 dB
