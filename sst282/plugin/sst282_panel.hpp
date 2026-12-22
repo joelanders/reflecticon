@@ -28,7 +28,7 @@
 //   inputs   1 the echo delay pot (1-255 ms, as the SAR reads it)
 //
 // Legends: all read clearly in the photo. Judgement calls: the attenuator scales' infinity mark prints
-// as a round "OO" and is drawn as the infinity sign; the input and feedback knobs hide one numeral
+// as a bold "OO" as tall as "0dB", drawn so (two zeros set touching); the input and feedback knobs hide one numeral
 // each in every photo (the "2" and the "8"), drawn at their places in the 0-10 series; the LF / HF CUT
 // scales' 9 o'clock numeral is hidden under the cap in every photo and is left off.
 //
@@ -92,11 +92,14 @@ inline kit::PanelLayout sst282_layout() {
         text(x, y, s, size);
         L.elements.back().tracking = 0.1f;
     };
+    // the rack-ear holes are ovals (8.0 x 6.3 mm through the hole in all four straight photos); the panel screws
+    // black Phillips pan heads 6.4 mm across (sn20923B, sn1007-9)
     auto hole = [&](float cx, float cy, int style) {
         E e;
         e.kind = E::Hole;
-        float w = style == 0 ? 8.0f : 5.4f, h = style == 0 ? 6.6f : w;
+        float w = style == 0 ? 8.0f : 6.4f, h = style == 0 ? 6.6f : w;
         e.x = cx - w / 2, e.y = cy - h / 2, e.w = w, e.h = h, e.style = style;
+        if (style != 0) e.colour = 0xff141414;
         add(e);
     };
     auto led = [&](float cx, float cy, int id, uint32_t col, float w = 8.0f, float h = 2.6f) {   // the flat rectangular lenses
@@ -127,18 +130,38 @@ inline kit::PanelLayout sst282_layout() {
         e.x = x0, e.y = y0, e.w = x1 - x0, e.h = y1 - y0, e.text = buf;
         add(e);
     };
-    auto seg = [&](float x0, float y0, float x1, float y1) {   // a straight stroke with square ends
+    auto seg = [&](float x0, float y0, float x1, float y1, float wt = lw) {   // a straight stroke with square ends
         const float len = std::hypot(x1 - x0, y1 - y0);
         if (len <= 0) return;
-        const float dx = (x1 - x0) / len * lw / 2, dy = (y1 - y0) / len * lw / 2;
+        const float dx = (x1 - x0) / len * wt / 2, dy = (y1 - y0) / len * wt / 2;
         const float ax = x0 - dx, ay = y0 - dy, bx = x1 + dx, by = y1 + dy;   // extended by half the weight
         std::snprintf(buf, sizeof buf, "M%.3f %.3f L%.3f %.3f L%.3f %.3f L%.3f %.3f Z", ax - dy, ay + dx, bx - dy, by + dx, bx + dy, by - dx,
                       ax + dy, ay - dx);
-        path(std::fmin(x0, x1) - lw, std::fmin(y0, y1) - lw, std::fmax(x0, x1) + lw, std::fmax(y0, y1) + lw);
+        path(std::fmin(x0, x1) - wt, std::fmin(y0, y1) - wt, std::fmax(x0, x1) + wt, std::fmax(y0, y1) + wt);
     };
     auto poly = [&](std::initializer_list<float> p) {   // x0 y0 x1 y1 ...
         const float* v = p.begin();
         for (size_t i = 0; i + 3 < p.size(); i += 2) seg(v[i], v[i + 1], v[i + 2], v[i + 3]);
+    };
+    auto bend = [&](std::initializer_list<float> p, float r) {   // a polyline, each corner eased round over r mm of either leg
+        const float* v = p.begin();
+        const size_t n = p.size() / 2;
+        float px = v[0], py = v[1];
+        for (size_t i = 1; i + 1 < n; i++) {
+            const float x = v[2 * i], y = v[2 * i + 1], ax = v[2 * i - 2], ay = v[2 * i - 1], bx = v[2 * i + 2], by = v[2 * i + 3];
+            const float la = std::hypot(x - ax, y - ay), lb = std::hypot(bx - x, by - y);
+            const float ra = std::fmin(r, la / 2), rb = std::fmin(r, lb / 2);
+            const float sx = x + (ax - x) / la * ra, sy = y + (ay - y) / la * ra, ex = x + (bx - x) / lb * rb, ey = y + (by - y) / lb * rb;
+            seg(px, py, sx, sy);
+            px = sx, py = sy;
+            for (int k = 1; k <= 4; k++) {   // the corner as a quadratic curve, in four strokes
+                const float t = float(k) / 4, u = 1 - t;
+                const float qx = u * u * sx + 2 * u * t * x + t * t * ex, qy = u * u * sy + 2 * u * t * y + t * t * ey;
+                seg(px, py, qx, qy);
+                px = qx, py = qy;
+            }
+        }
+        seg(px, py, v[2 * n - 2], v[2 * n - 1]);
     };
     auto arrow = [&](float tx, float ty, float ux, float uy) {   // a head with its tip at (tx, ty), pointing along (ux, uy)
         const float n = std::hypot(ux, uy);
@@ -165,13 +188,14 @@ inline kit::PanelLayout sst282_layout() {
         ring(cx, cy, r);
         seg(cx - 0.62f * r, cy, cx + 0.62f * r, cy), seg(cx, cy - 0.62f * r, cx, cy + 0.62f * r);
     };
-    auto varres = [&](float cx, float cy) {   // the variable-resistor symbol across a line: a zigzag and an arrow
-        const float ux = 0.62f, uy = -0.78f, nx = 0.78f, ny = 0.62f;   // along the zigzag (up-right) and across it
-        const float a[7] = {-4.4f, -3.0f, -1.5f, 0.0f, 1.5f, 3.0f, 4.4f}, o[7] = {0, 1.1f, -1.1f, 1.1f, -1.1f, 1.1f, 0};
-        for (int i = 0; i < 6; i++)
-            seg(cx + a[i] * ux + o[i] * nx, cy + a[i] * uy + o[i] * ny, cx + a[i + 1] * ux + o[i + 1] * nx, cy + a[i + 1] * uy + o[i + 1] * ny);
-        seg(cx - 1.6f, cy - 0.4f, cx + 3.2f, cy - 3.8f);
-        arrow(cx + 4.2f, cy - 4.5f, 4.8f, -3.4f);
+    // the variable-resistor symbol across a line: an upright zigzag (five corners 1.95 mm apart, 1.64 mm side to side,
+    // 11.4 mm tall in the photo) and an arrow through it from lower left to upper right
+    auto varres = [&](float cx, float cy) {
+        const float zx[7] = {-0.4f, 0.82f, -0.82f, 0.82f, -0.82f, 0.82f, -0.4f}, zy[7] = {-5.7f, -3.9f, -1.95f, 0.0f, 1.95f, 3.9f, 5.7f};
+        for (int i = 0; i < 6; i++) seg(cx + zx[i], cy + zy[i], cx + zx[i + 1], cy + zy[i + 1]);
+        const float tx = 4.5f, ty = -4.0f, fx = -3.25f, fy = 2.95f, len = std::hypot(tx - fx, ty - fy);   // its tip and tail
+        seg(cx + fx, cy + fy, cx + tx - 1.7f * (tx - fx) / len, cy + ty - 1.7f * (ty - fy) / len);
+        arrow(cx + tx, cy + ty, tx - fx, ty - fy);
     };
     // the position symbols beside the latching buttons: a baseline with a step (low: out, tall: in)
     auto step = [&](float x0, float x1, float hx0, float hx1, float base, float top) {
@@ -180,8 +204,8 @@ inline kit::PanelLayout sst282_layout() {
 
     // rack slots and the panel screws
     hole(8.9f, 37.9f, 0), hole(474.1f, 38.0f, 0), hole(9.0f, 95.2f, 0), hole(473.7f, 95.6f, 0);
-    hole(33.5f, 18.3f, 1), hole(449.3f, 18.3f, 1), hole(33.1f, 105.5f, 1), hole(449.0f, 106.5f, 1);
-    hole(114.6f, 110.4f, 1), hole(359.8f, 110.6f, 1);
+    hole(33.5f, 18.3f, 2), hole(449.3f, 18.3f, 2), hole(33.1f, 105.5f, 2), hole(449.0f, 106.5f, 2);
+    hole(114.6f, 110.4f, 2), hole(359.8f, 110.6f, 2);
 
     // ---- the block diagram across the top ----
     text(42.1f, 22.5f, "IN", 2.3f);
@@ -192,13 +216,20 @@ inline kit::PanelLayout sst282_layout() {
     summer(69.2f, 22.5f, 5.6f);
     poly({92.2f, 5.3f, 84.3f, 5.3f, 74.6f, 15.9f}), arrow(73.4f, 17.3f, -0.68f, 0.74f);
     text(94.0f, 5.3f, "REVERB/ECHO", 2.3f, E::Left);
-    seg(74.8f, 22.5f, 78.7f, 22.5f), arrow(80.4f, 22.5f, 1, 0);
-    // the equaliser box with its response curves
-    rect(80.4f, 16.2f, 119.2f, 28.8f);
+    seg(74.8f, 22.5f, 78.9f, 22.5f), arrow(80.6f, 22.5f, 1, 0);
+    // the equaliser box: a heavy frame (a 1.2-1.3 mm band in every photo, twice the signal lines) round the response
+    // curves. A flat line runs the whole width under the numerals; two low-cut curves leave it for a lower and a lowest
+    // level at the left (the knees under 300 and between 60 and 300), two high-cut curves at the right (under 2k and
+    // between 2k and 7kHz); each runs straight between knees eased round (sn20923B, cross-checked on sn1007-9 and sn1658)
+    for (float y : {16.5f, 28.2f}) seg(81.15f, y, 118.85f, y, 1.2f);
+    for (float x : {81.15f, 118.85f}) seg(x, 16.5f, x, 28.2f, 1.2f);
     text(84.6f, 18.9f, "60", 2.2f), text(94.4f, 18.9f, "300", 2.2f), text(104.9f, 18.9f, "2k", 2.2f), text(113.7f, 18.9f, "7kHz", 2.2f);
-    seg(92.2f, 22.4f, 103.8f, 22.4f);
-    poly({82.8f, 24.9f, 92.2f, 22.4f}), poly({82.8f, 26.6f, 92.2f, 23.6f});
-    poly({103.8f, 22.4f, 117.2f, 23.9f}), poly({103.8f, 23.6f, 117.2f, 25.3f}), poly({103.8f, 24.6f, 117.2f, 26.8f});
+    {
+        const float yt = 21.3f, ym = 24.0f, yb = 26.6f, x0 = 83.2f, x1 = 116.9f;
+        seg(x0, yt, x1, yt);
+        bend({x0, ym, 84.45f, ym, 89.9f, yt, 91.5f, yt}, 1.0f), bend({x0, yb, 84.35f, yb, 95.1f, yt, 96.7f, yt}, 1.0f);
+        bend({103.2f, yt, 104.8f, yt, 114.7f, yb, x1, yb}, 1.0f), bend({108.5f, yt, 110.1f, yt, 115.15f, ym, x1, ym}, 1.0f);
+    }
     seg(119.2f, 22.5f, 183.4f, 22.5f), arrow(185.1f, 22.5f, 1, 0);
     // the processor, its tap arrows down to the mixer, and the feedback sum above it
     rect(185.1f, 18.0f, 324.6f, 29.6f);
@@ -207,9 +238,11 @@ inline kit::PanelLayout sst282_layout() {
     summer(277.8f, 9.3f, 5.6f);
     poly({222.1f, 18.0f, 222.1f, 5.3f, 269.1f, 5.3f, 271.6f, 6.6f}), arrow(273.1f, 7.4f, 1.0f, 0.55f);
     poly({227.2f, 18.0f, 227.2f, 9.3f, 270.5f, 9.3f}), arrow(272.2f, 9.3f, 1, 0);
-    disc(260.4f, 11.9f, 0.45f), disc(262.7f, 13.3f, 0.45f), disc(264.8f, 14.4f, 0.45f);
-    seg(266.6f, 12.8f, 269.3f, 11.9f), arrow(270.9f, 11.4f, 1.0f, -0.35f);
-    seg(273.6f, 14.8f, 272.0f, 16.6f), arrow(271.0f, 18.0f, -0.6f, 1.0f);
+    // the other taps: three dots curving down to the right, a short arrow on from them into the node, and a line up from
+    // the processor bending into the node from below (every photo: three dots, four arrowheads at the node)
+    disc(260.6f, 11.8f, 0.6f), disc(262.2f, 14.05f, 0.6f), disc(264.9f, 15.25f, 0.6f);
+    seg(266.6f, 12.4f, 270.5f, 11.41f), arrow(272.15f, 10.99f, 1.0f, -0.254f);
+    bend({271.2f, 18.0f, 271.2f, 16.2f, 272.64f, 14.88f}, 0.8f), arrow(273.84f, 13.68f, 1.0f, -1.0f);
     seg(231.5f, 16.5f, 231.5f, 18.0f), seg(268.3f, 16.5f, 268.3f, 18.0f);
     // the REVERB / ECHO selector and the feedback pot, back round to the input
     poly({283.4f, 8.9f, 349.4f, 8.9f, 349.4f, 20.7f, 366.0f, 20.7f});
@@ -218,10 +251,14 @@ inline kit::PanelLayout sst282_layout() {
     seg(374.7f, 23.1f, 368.4f, 21.0f);
     text(357.9f, 18.4f, "REVERB", 2.3f), text(357.2f, 24.4f, "ECHO", 2.3f);
     poly({374.7f, 23.1f, 419.3f, 23.1f, 419.3f, 5.3f, 403.0f, 5.3f}), arrow(401.3f, 5.3f, -1, 0);
-    varres(409.2f, 23.2f);
+    varres(408.2f, 23.1f);
 
     // ---- input and equalisation ----
-    const uint32_t black = 0xff1c1c1c, blue = 0xff2a6cc4, red = 0xffe0261c;
+    // the knob caps: the photo's medians (sn20923B) blue #024588, red #b60101, black #050505, as cap colours. The kit
+    // lights a flat cap to about 0.94 x its linear colour plus a 0.014 sheen, so blue and red are (median - sheen) / 0.94
+    // (drawn they come out near #204588 and #b62020, the sheen lifting the zero channels); the black can't go below the
+    // sheen and draws #222222
+    const uint32_t black = 0xff050505, blue = 0xff003e88, red = 0xffb80000;
     // the key caps: the photo's medians (header) #1a4862, #01305a, #c90101, #d5261c, #ecdbaf, as cap colours
     const uint32_t capProgram = 0xff08405f, capMixed = 0xff002356, capReverb = 0xffdc0000, capRed = 0xffeb170a, capPower = 0xfffff2bd;
     struct Num { float dx, dy; const char* s; };
@@ -243,7 +280,7 @@ inline kit::PanelLayout sst282_layout() {
 
     // ---- direct and the audition delay mixer (attenuator scales in dB) ----
     const std::initializer_list<Num> atten = {{-4.4f, -16.3f, "9"}, {-13.1f, -10.5f, "12"}, {11.0f, -12.2f, "6"}, {-16.6f, 4.1f, "18"},
-                                              {15.8f, 1.7f, "3"},   {-9.2f, 14.6f, "\xe2\x88\x9e"}, {9.6f, 14.6f, "0dB"}};
+                                              {15.8f, 1.7f, "3"},   {9.6f, 14.6f, "0dB"}};
     const float kx[5] = {152.7f, 193.9f, 233.9f, 274.2f, 314.6f};
     const char* kparam[5] = {"direct", "taps12", "taps34", "taps56", "taps78"};
     const char* klabel[5] = {"DIRECT", "TAPS 1 & 2", "TAPS 3 & 4", "TAPS 5 & 6", "TAPS 7 & 8"};
@@ -251,6 +288,8 @@ inline kit::PanelLayout sst282_layout() {
         text(kx[i], 38.2f, klabel[i]);
         pot(kx[i], 59.5f, 21.5f, kparam[i], -1, blue);
         scale(kx[i], 59.5f, atten, 2.7f);
+        text(kx[i] - 9.2f, 59.5f + 14.6f, "00", 2.7f);   // the infinity mark: two bold zeros touching, as tall as 0dB
+        L.elements.back().tracking = -0.08f;
     }
     poly({141.3f, 31.8f, 153.9f, 31.8f, 153.9f, 34.6f});   // the DIRECT path mark over its legend
     head(254.3f, 34.3f, "AUDITION DELAY MIXER");
@@ -261,8 +300,10 @@ inline kit::PanelLayout sst282_layout() {
     step(333.4f, 345.0f, 336.9f, 342.2f, 64.9f, 62.1f);
     step(333.4f, 344.6f, 335.8f, 342.6f, 84.4f, 78.4f);
     text(354.7f, 63.3f, "MIXED", 2.9f), text(370.3f, 63.3f, "REVERB", 2.9f);
-    key(354.9f, 71.5f, 14.8f, 7.3f, KeyMixed, capMixed, "m");
-    key(370.8f, 71.5f, 14.8f, 7.3f, KeyMode, capReverb, "e");
+    // the two caps butt, a ~0.5 mm seam between them (their tops 348.5-362.9 and 363.4-378.3 mm in the photo): the
+    // kit draws a cap 0.25 mm in from its rect, so the rects touch
+    key(355.7f, 71.5f, 15.2f, 7.3f, KeyMixed, capMixed, "m");
+    key(370.9f, 71.5f, 15.2f, 7.3f, KeyMode, capReverb, "e");
     text(354.6f, 81.2f, "DRY", 2.9f), text(370.3f, 81.2f, "ECHO", 2.9f);
 
     // ---- feedback ----
@@ -272,7 +313,10 @@ inline kit::PanelLayout sst282_layout() {
     scale(407.4f, 59.1f, zeroTen, 2.0f);
 
     // ---- the model legend (the maker's name above it is left off) and the peak meter ----
+    // the unit's face is a wide bold serif none of the kit's faces matches: the grotesque is kept, letter-spaced to
+    // the unit's span (SPACE 37.5-59.6 mm, STATION 62.4-91.6, SST-282 from 95.3)
     text(37.3f, 94.2f, "SPACE STATION", 4.5f, E::Left);
+    L.elements.back().tracking = 0.064f;
     text(95.2f, 94.6f, "SST-282", 3.7f, E::Left);
     const float px[4] = {54.3f, 68.6f, 82.6f, 96.6f};
     const char* pn[4] = {"\xe2\x88\x92" "30", "\xe2\x88\x92" "15", "\xe2\x88\x92" "6", "0"};
@@ -296,7 +340,7 @@ inline kit::PanelLayout sst282_layout() {
     for (int i = 0; i < 8; i++) {
         const float x = 169.3f + 15.03f * float(i);
         text(x + 0.8f, 101.7f, top[i], 2.9f);
-        key(x, 110.0f, 14.0f, 6.9f, KeyProgram1 + i, capProgram, hot[i]);
+        key(x, 110.0f, 15.03f, 6.9f, KeyProgram1 + i, capProgram, hot[i]);   // rects touching: ~0.5 mm seams, as the unit's
         text(x + (i < 5 ? 0.3f : 0.6f), 122.5f, bottom[i], 2.7f);
     }
     text(193.0f, 95.5f, "ROOMS", 3.2f);

@@ -149,11 +149,15 @@ inline kit::PanelLayout qrs_layout() {
         add(e);
     };
 
-    // rack-ear slots (EIA spacing) and the handle bolts (the handles themselves are left off)
+    // rack-ear slots (EIA spacing) and the handle bolts (the handles themselves are left off): bright zinc socket-head
+    // screws (retrogear-437, the left-half close-up)
     for (float sx : {8.95f, 474.05f})
         for (float sy : {6.35f, 82.55f}) hole(sx, sy, 8.0f, 6.0f, 0);
     for (float bx : {27.9f, 455.1f})
-        for (float by : {17.0f, 72.45f}) hole(bx, by, 10.0f, 10.0f, 1);
+        for (float by : {17.0f, 72.45f}) {
+            hole(bx, by, 10.0f, 10.0f, 1);
+            L.elements.back().colour = 0xffb8b8b4;
+        }
 
     // the violet overlay
     const uint32_t violet = 0xff2b2347, grey = 0xff5a5f6a, black = 0xff121114;
@@ -181,7 +185,7 @@ inline kit::PanelLayout qrs_layout() {
     const char* bl[6] = {"L", "R", "1", "2", "3", "4"};
     const float bar0 = 19.05f, bar1 = 69.78f, pitch = (bar1 - bar0) / float(NumMeterLeds);
     for (int b = 0; b < 6; b++) {
-        plate(bx[b] - 2.75f, bar0, bx[b] + 2.75f, bar1, 0xff574e78, 0.2f);
+        plate(bx[b] - 3.05f, bar0, bx[b] + 3.05f, bar1, 0xff574e78, 0.2f);   // 6.1 mm wide, about twice the gaps (retrogear-437)
         for (int i = 0; i < NumMeterLeds; i++)
             led(bx[b], bar0 + pitch * (i + 0.5f), LedMeter0 + b * NumMeterLeds + i, 3.9f, 1.45f, E::LedHiddenBar);
         text(bx[b], 73.6f, bl[b], 1.5f);
@@ -228,14 +232,18 @@ inline kit::PanelLayout qrs_layout() {
         display(188.2f, 218.4f, 195.4f, 217.6f, row[r], 191.05f, lunit[r], llab[r], 198.86f, 3 * r);
     }
     // right: high end, reverb time, low end, room size
-    const char* runit[4] = {"x", "SEC", "x", "m3"};
+    const char* runit[4] = {"x", "SEC", "x", "m\xc2\xb3"};   // cubic metres: a superscript 3
     const char* rlab[4] = {"HIGH END", "", "LOW END", ""};
     for (int r = 0; r < 4; r++) {
         display(271.2f, 301.4f, 271.4f, 293.7f, row[r], 298.3f, runit[r], rlab[r], 276.8f, 12 + 3 * r);
         key(kr[0], row[r], 9 + 2 * r, "\xe2\x88\x92", "", slate, 7.0f, 15.3f, 15.3f, 0xffece9de, thin);
         key(kr[1], row[r], 10 + 2 * r, "+", "", slate, 7.0f, 15.3f, 15.3f, 0xffece9de, thin);
     }
-    text(202.7f, 12.0f, "1st REFLECTION", 2.2f);
+    // "1st" as the unit prints it: the 1 at full height, the "st" small lowercase on the same baseline (its x-height about
+    // half the capitals'; the left-half close-up), ink placed as in retrogear-437 (1 at 189.3, R at 194.5, N ending 220.3)
+    text(188.17f, 12.0f, "1", 2.2f, E::Left);
+    text(190.43f, 12.0f + 0.487f * (2.2f - 1.55f), "st", 1.55f, E::Left);   // its baseline on the 1's (0.487 of the cap height under y)
+    text(193.8f, 12.0f, "REFLECTION", 2.2f, E::Left);
     text(286.2f, 12.0f, "REVERB TIME", 2.2f);
     text(203.1f, 77.6f, "REVERB", 2.2f);
     text(285.2f, 77.6f, "ROOM SIZE", 2.2f);
@@ -266,7 +274,8 @@ inline kit::PanelLayout qrs_layout() {
     for (int r = 0; r < 4; r++)
         for (int c = 0; c < 2; c++) {
             const int n = dig[r][c];
-            key(mx[1 + c], row[r], KeyMem1 + n - 1, lg[n], lg[n], coal, 6.0f);
+            // DIN-like numerals, narrower and lighter than the bold grotesque, 6.2 mm tall (retrogear-437, the lit close-up)
+            key(mx[1 + c], row[r], KeyMem1 + n - 1, lg[n], lg[n], coal, 6.2f, 15.3f, 15.3f, 0xffece9de, kit::lettering(kit::Condensed, 700));
         }
 
     // the badge above the power switch, set into the face (the maker's logo on it left off): printed, its

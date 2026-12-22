@@ -80,12 +80,34 @@ inline kit::PanelLayout dmx1580_layout() {
         e.x = cx - 3.0f, e.y = cy - 5.5f, e.w = 6.0f, e.h = 11.0f, e.param = param, e.style = style;
         add(e);
     };
+    // the rack-ear screws: black heads 9.2 mm across with a hex socket (retrogear-2943; black in the soundgas photos)
     auto hole = [&](float cx, float cy, int style) {
         E e;
         e.kind = E::Hole;
-        float w = style == 0 ? 10.0f : 4.4f, h = style == 0 ? 6.4f : 4.4f;
+        float w = style == 0 ? 10.0f : 9.2f, h = style == 0 ? 6.4f : 9.2f;
         e.x = cx - w / 2, e.y = cy - h / 2, e.w = w, e.h = h, e.style = style;
+        if (style != 0) e.colour = 0xff141414;
         add(e);
+    };
+    // printed artwork in panel millimetres, filled in the ink
+    auto path = [&](float x0, float y0, float x1, float y1, std::string d) {
+        E e;
+        e.kind = E::Path, e.x = x0, e.y = y0, e.w = x1 - x0, e.h = y1 - y0, e.text = std::move(d);
+        add(e);
+    };
+    auto num = [](float v) { return std::to_string(v); };
+    // a printed line as thick as the frames' (0.32 mm)
+    auto rule = [&](float x0, float x1, float y) {
+        const float t = 0.16f;
+        path(x0, y - t, x1, y + t, "M" + num(x0) + " " + num(y - t) + "H" + num(x1) + "V" + num(y + t) + "H" + num(x0) + "Z");
+    };
+    // a chevron 2.9 mm wide and 2.7 high, its legs 0.75 mm across, its point at (cx, tip) pointing up (or down)
+    auto chevron = [&](float cx, float tip, bool up) {
+        const float a = 1.45f, h = 2.7f, t = 0.75f, in = h * t / a, s = up ? 1.0f : -1.0f;
+        const float base = tip + s * h;
+        path(cx - a, std::min(tip, base), cx + a, std::max(tip, base),
+             "M" + num(cx - a) + " " + num(base) + "L" + num(cx) + " " + num(tip) + "L" + num(cx + a) + " " + num(base) + "H" +
+                 num(cx + a - t) + "L" + num(cx) + " " + num(tip + s * in) + "L" + num(cx - a + t) + " " + num(base) + "Z");
     };
     const uint32_t red = 0xffff3020, amber = 0xffffa020, green = 0xff30d040;
 
@@ -134,12 +156,15 @@ inline kit::PanelLayout dmx1580_layout() {
     led(150.7f, 60.65f, LedB12, amber);
     led(150.7f, 67.0f, LedB18, green);
     text(151.0f, 72.3f, "18dB", 2.7f);
-    text(126.0f, 38.6f, "input");
-    text(138.5f, 38.6f, "\xe2\x80\x94\xe2\x80\x94");
-    text(152.0f, 38.6f, "h/room");
-    text(162.6f, 38.6f, "\xe2\x80\x94\xe2\x80\x94");
-    text(173.0f, 38.6f, "regen");
-    text(184.3f, 38.6f, "\xe2\x80\x94\xe2\x80\x94");
+    // the ch.a / ch.b divide: one line from the frame's left edge to its right, through the x-height of the words set
+    // in its gaps, each over its column (retrogear-2943, soundgas-b)
+    text(130.3f, 38.9f, "input");
+    text(151.5f, 38.9f, "h/room");
+    text(170.7f, 38.9f, "regen");
+    rule(111.7f, 124.8f, 39.3f);   // the line stops 1 mm short of each word
+    rule(135.6f, 143.8f, 39.3f);
+    rule(158.7f, 164.4f, 39.3f);
+    rule(176.4f, 188.0f, 39.3f);
 
     // vco speed / depth
     frame(190.5f, 2.9f, 226.8f, 75.4f);
@@ -167,7 +192,7 @@ inline kit::PanelLayout dmx1580_layout() {
     led(266.0f, 20.2f, -1, 0xffd8c060, E::LedClear);   // a third LED here, never seen lit: its lens is clear (grey) in the photos
     led(266.0f, 27.95f, LedVco, green);
     text(266.0f, 32.9f, "vco");
-    text(306.6f, 5.9f, "delay \xc2\xb7 milliseconds", 2.2f);
+    text(306.6f, 5.9f, "delay \xc2\xb7 milliseconds");   // as large as "xtal" (retrogear-2943)
     {
         E w;
         w.kind = E::Window;
@@ -182,11 +207,12 @@ inline kit::PanelLayout dmx1580_layout() {
         d.size = 2.25f;   // bold: ~13 % of the height (dim segments in the unlit photo; no lit photo)
         add(d);
     }
-    text(349.6f, 6.9f, "\xe2\x88\xa7", 2.45f);   // the ^ / v arrows: their LEDs are not lit by this firmware
+    // the ^ / v arrows, each a pair of chevrons stacked point to foot (retrogear-2943): their LEDs are not lit by this firmware
+    chevron(349.6f, 4.0f, true), chevron(349.6f, 6.7f, true);
     led(349.6f, 13.1f, -1, red);
     led(349.6f, 20.2f, -1, 0xffd8c060, E::LedClear);
     led(349.6f, 27.5f, -1, green);
-    text(349.6f, 33.9f, "\xe2\x88\xa8", 2.45f);
+    chevron(349.6f, 34.85f, false), chevron(349.6f, 37.55f, false);
     led(282.9f, 37.6f, LedA, amber);
     led(307.5f, 37.6f, LedB, green);
     led(332.5f, 37.6f, LedC, red);
@@ -222,15 +248,18 @@ inline kit::PanelLayout dmx1580_layout() {
         add(b);
     }
     // the AMS keypad (the RMX16's part, at the same place on both panels): a 12.8 mm pitch both ways, 8.5 x 6.6 mm caps,
-    // their legends 3 mm high (the photos)
+    // their legends 3 mm high in a thin regular grotesque (the photos). The star is a six-armed asterisk 3.1 mm tall: the
+    // nearest the faces have is the asterisk operator (U+2217), six-armed; its em-wide advance must fit the cap, so it is
+    // at most 2.1 mm tall here (a plain * is five-armed and 1.2 mm)
     const float kx[4] = {374.1f, 386.9f, 399.7f, 412.5f}, ky[4] = {19.9f, 32.7f, 45.5f, 58.3f};
-    const char* legend[4][4] = {{"1", "2", "3", "A"}, {"4", "5", "6", "B"}, {"7", "8", "9", "C"}, {"*", "0", "#", "D"}};
+    const char* legend[4][4] = {{"1", "2", "3", "A"}, {"4", "5", "6", "B"}, {"7", "8", "9", "C"}, {"\xe2\x88\x97", "0", "#", "D"}};
     const int code[4][4] = {{1, 2, 3, 0xA}, {4, 5, 6, 0xB}, {7, 8, 9, 0xC}, {0xF, 0, 0xD, 0xE}};
     const char* hot[4][4] = {{"1", "2", "3", "a"}, {"4", "5", "6", "b"}, {"7", "8", "9", "c"}, {"*.", "0", "#\r", "d"}};
     for (int r = 0; r < 4; r++)
         for (int c = 0; c < 4; c++) {
             key(kx[c], ky[r], 8.5f, 6.6f, code[r][c], legend[r][c], E::KeypadCream, hot[r][c]);
-            L.elements.back().size = 3.0f;
+            L.elements.back().size = code[r][c] == 0xF ? 5.4f : 3.0f;
+            L.elements.back().font = kit::lettering(kit::Grotesque, 400);
         }
 
     // power, reset (drawn; not emulated: the core has no cold restart while streaming)
@@ -245,7 +274,20 @@ inline kit::PanelLayout dmx1580_layout() {
     text(439.0f, 69.1f, "reset");
 
     frame(33.1f, 78.0f, 449.5f, 86.3f);
-    text(241.5f, 82.15f, "model dmx15-80S: computer controlled stereo digital delay", 2.9f);   // the maker's name and town left off
+    // as large as the RMX16's strip (4.5 mm figures in retrogear-2943); the maker's name and town left off, so what is left
+    // is centred. Set in runs at the photo's spacing (its gaps are no whole number of spaces): ink from "model" to "delay"
+    // 198.4 mm, "dmx" 24.4 mm in, the S 58.3, the colon's middle 63.8, "computer" 66.6 (x = where the ink starts less the
+    // first letter's side bearing; the centred colon plus half its tracking)
+    const struct {
+        float x;
+        const char* s;
+        int just;
+    } strip[] = {{141.9f, "model", E::Left}, {166.44f, "dmx15-80", E::Left}, {200.33f, "S", E::Left}, {206.3f, ":", E::Centre},
+                 {208.66f, "computer controlled stereo digital delay", E::Left}};
+    for (auto& w : strip) {
+        text(w.x, 82.15f, w.s, 4.4f, w.just);
+        L.elements.back().tracking = 0.035f;
+    }
 
     L.notes = "Keys go straight to the firmware's keypad scan (shift-click latches a key down; computer keys: "
               "digits, . or * for *, Return or # for #, a b c d, arrows nudge). Knobs and switches are the "

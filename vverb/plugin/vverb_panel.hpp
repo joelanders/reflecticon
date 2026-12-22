@@ -4,7 +4,9 @@
 // the three rows of four keys, the PRESET wheel, POWER.
 // Positions are scaled from front-on photographs of the unit (a product photograph and owners'
 // photographs), to about a millimetre; not measured from a unit. The model name is printed; the
-// maker's name, logo and the 24/96 badge are left off.
+// maker's name, logo and the 24/96 badge are left off. The keys' caps lean with the dividers on the
+// unit (parallelograms); here they are upright, each row set further left as on the unit. The wheel's
+// turned rings round its foot and the legends' oblique lettering are not drawn.
 //
 // Everything goes through the firmware's own panel chain (core/vverb_unit.hpp): keys and encoders
 // are the bits the firmware scans, the LCD is what it wrote to its two controllers, the LEDs are
@@ -17,6 +19,7 @@
 //   LEDs      Led below, each a bit of the LED word (LedBit)
 #pragma once
 #include "../../shared/core/panel.hpp"
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 
@@ -76,10 +79,17 @@ inline kit::PanelLayout vverb_layout() {
         e.x = x, e.y = y, e.text = s, e.size = size, e.style = just, e.colour = col;
         add(e);
     };
-    auto bar = [&](float cx, float cy, int id, uint32_t col, float w, float h) {   // the unit's LEDs are bars
+    auto bar = [&](float cx, float cy, int id, uint32_t col, float w, float h) {   // the unit's LEDs are bars, their
+        // lenses clear (grey when dark) [the photographs]
         E e;
         e.kind = E::Led;
-        e.x = cx - w / 2, e.y = cy - h / 2, e.w = w, e.h = h, e.id = id, e.colour = col, e.style = E::LedBar;
+        e.x = cx - w / 2, e.y = cy - h / 2, e.w = w, e.h = h, e.id = id, e.colour = col, e.style = E::LedClearBar;
+        add(e);
+    };
+    auto art = [&](float x, float y, float w, float h, const char* d, uint32_t col) {
+        E e;
+        e.kind = E::Path;
+        e.x = x, e.y = y, e.w = w, e.h = h, e.text = d, e.colour = col;
         add(e);
     };
     auto plate = [&](float x, float y, float w, float h, uint32_t col, float radius = 0.6f) {
@@ -88,38 +98,50 @@ inline kit::PanelLayout vverb_layout() {
         e.x = x, e.y = y, e.w = w, e.h = h, e.style = 1, e.colour = col, e.size = radius;
         add(e);
     };
-    auto hole = [&](float cx, float cy) {
+    auto hole = [&](float cx, float cy) {   // 10 x 7 mm, 6.3 mm in from the top and bottom edges [the product
+        // photograph; the owner's photograph of the left ear]
         E e;
         e.kind = E::Hole;
-        e.x = cx - 4.5f, e.y = cy - 3.0f, e.w = 9.0f, e.h = 6.0f, e.style = 0;
+        e.x = cx - 5.0f, e.y = cy - 3.5f, e.w = 10.0f, e.h = 7.0f, e.style = 0;
         add(e);
     };
-    // the engraved lines between the sections lean to the right, as on the unit
+    // the engraved lines between the sections lean to the right, about 10 degrees, from 3.2 to 40.8 mm down the
+    // face, as on the unit [the product photograph]; `x` is where a line crosses the middle (21 mm)
     auto divider = [&](float x) {
         E e;
         e.kind = E::Path;
-        char d[96];
-        std::snprintf(d, sizeof d, "M%.2f 5 L%.2f 5 L%.2f 37 L%.2f 37 Z", double(x + 1.3f), double(x + 1.6f), double(x - 1.3f), double(x - 1.6f));
+        constexpr float lean = 0.176f, top = 3.2f, bot = 40.8f, mid = 21.0f, hw = 0.15f;
+        const float xt = x + lean * (mid - top), xb = x - lean * (bot - mid);
+        char d[128];
+        std::snprintf(d, sizeof d, "M%.2f %.2f L%.2f %.2f L%.2f %.2f L%.2f %.2f Z", double(xt - hw), double(top), double(xt + hw), double(top),
+                      double(xb + hw), double(bot), double(xb - hw), double(bot));
         e.text = d, e.colour = 0xff6a6a66;
-        e.x = x - 1.6f, e.y = 5.0f, e.w = 3.2f, e.h = 32.0f;
+        e.x = xb - hw, e.y = top, e.w = xt - xb + 2 * hw, e.h = bot - top;
         add(e);
     };
 
-    // rack ears
-    hole(8.0f, 9.5f), hole(8.0f, 35.0f), hole(475.0f, 9.5f), hole(475.0f, 35.0f);
+    // rack ears: separate plates, a little lighter than the face, a dark seam where each meets it [the photographs]
+    constexpr float kEar = 27.6f;
+    plate(0.0f, 0.0f, kEar, L.height, 0x40ffffff, 0.0f);
+    plate(L.width - kEar, 0.0f, kEar, L.height, 0x40ffffff, 0.0f);
+    plate(kEar - 0.15f, 0.0f, 0.3f, L.height, 0xff3c3c3a, 0.0f);
+    plate(L.width - kEar - 0.15f, 0.0f, 0.3f, L.height, 0xff3c3c3a, 0.0f);
+    hole(8.6f, 6.3f), hole(8.6f, 38.15f), hole(L.width - 8.6f, 6.3f), hole(L.width - 8.6f, 38.15f);
 
-    // the model name, left of the window
-    text(16.0f, 13.5f, "V-VERB PRO", 2.3f, E::Left);
-    text(16.0f, 17.6f, "MODEL REV2496", 1.25f, E::Left);
-    text(16.0f, 23.0f, "ULTRA HIGH-", 1.05f, E::Left);
-    text(16.0f, 25.2f, "PERFORMANCE", 1.05f, E::Left);
-    text(16.0f, 27.4f, "DUAL-ENGINE", 1.05f, E::Left);
-    text(16.0f, 29.6f, "REVERB MODELER", 1.05f, E::Left);
+    // the model name, on the left ear [the owner's photograph of the left ear]; the 24/96 badge left of the four
+    // lines under it is left off
+    text(2.0f, 14.6f, "V-VERB PRO", 2.4f, E::Left);
+    text(1.8f, 17.95f, "MODEL REV2496", 1.2f, E::Left);
+    text(12.0f, 21.4f, "ULTRA HIGH-", 1.2f, E::Left);
+    text(12.0f, 23.9f, "PERFORMANCE", 1.2f, E::Left);
+    text(11.7f, 26.3f, "DUAL-ENGINE", 1.2f, E::Left);
+    text(11.4f, 28.95f, "REVERB MODELER", 1.2f, E::Left);
 
-    // the black window: the input meter, the LCD, the status LEDs
+    // the black window: the input meter, the LCD, the status LEDs; the meter scale and the status legends are
+    // printed on its glass
     {
         E w;
-        w.kind = E::Window;
+        w.kind = E::Window, w.style = E::WindowGlassPrint;
         w.x = 38.0f, w.y = 3.5f, w.w = 136.0f, w.h = 38.5f, w.colour = kBlack;
         add(w);
     }
@@ -133,21 +155,26 @@ inline kit::PanelLayout vverb_layout() {
             bar(xr, y, LedMeterR + s, col, 4.6f, 1.5f);
             text((xl + xr) / 2, y, step[s], 1.35f, E::Centre, kLight);
         }
-        text(xl, 38.0f, "L", 1.5f, E::Centre, kLight);
+        // L and R in light rounded boxes, dark letters [the owner's photograph of the left half]
+        plate(xl - 1.3f, 38.0f - 1.35f, 2.6f, 2.7f, kLight, 0.5f);
+        text(xl, 38.0f, "L", 1.35f, E::Centre, kBlack);
         text((xl + xr) / 2, 38.0f, "dB", 1.35f, E::Centre, kLight);
-        text(xr, 38.0f, "R", 1.5f, E::Centre, kLight);
+        plate(xr - 1.3f, 38.0f - 1.35f, 2.6f, 2.7f, kLight, 0.5f);
+        text(xr, 38.0f, "R", 1.35f, E::Centre, kBlack);
     }
     const float lx = 72.0f, ly = 5.5f, lw = 64.0f, lh = 32.0f;
     {
-        // a negative LCD: lit dots on dark glass [the photographs]
+        // a negative LCD: lit dots on deep green glass [the photographs; the glass sampled between the dots of
+        // the owner's close-up of the display]
         E p;
         p.kind = E::Pixels;
         p.x = lx, p.y = ly, p.w = lw, p.h = lh;
-        p.colour = 0xffc4e23c, p.style = int(0xff141a0c);
+        p.colour = 0xffc4e23c, p.style = int(0xff1d3720);
         p.size = 0.92f;   // a graphic LCD's finer grid: its dots nearly touch
         add(p);
-        static const char* col[4] = {"A", "B", "C", "D"};   // the four columns EDIT A-D turn
+        static const char* col[4] = {"A", "B", "C", "D"};   // the four columns EDIT A-D turn, ruled off: | A | B | C | D |
         for (int c = 0; c < 4; c++) text(lx + lw / 8 + float(c) * lw / 4, 39.8f, col[c], 1.3f, E::Centre, kLight);
+        for (int c = 0; c <= 4; c++) plate(lx + float(c) * lw / 4 - 0.15f, 39.8f - 1.1f, 0.3f, 2.2f, kLight, 0.1f);
     }
     {
         const float tx = 160.0f, bx = 166.0f;
@@ -166,39 +193,69 @@ inline kit::PanelLayout vverb_layout() {
         status(35.4f, LedMidi, "MIDI IN");
     }
 
-    // EDIT A-D, each in its own section
+    // EDIT A-D, each in its own section: smooth dark charcoal cylinders, no pointer [the photographs; 14.4 mm across,
+    // their centres 22 mm down, in the product photograph]
+    const uint32_t kKnob = 0xff333333;
     for (float x : {180.0f, 206.0f, 232.0f, 258.0f, 284.0f}) divider(x);
     static const char* letter[4] = {"A", "B", "C", "D"};
     static const char* edit[4] = {"EDIT A", "EDIT B", "EDIT C", "EDIT D"};
     for (int c = 0; c < 4; c++) {
         const float cx = 194.0f + 26.0f * float(c);
-        plate(cx - 10.0f, 5.6f, 4.4f, 4.0f, 0xff141414);
-        text(cx - 7.8f, 7.6f, letter[c], 2.0f, E::Centre, kLight);
-        text(cx - 0.5f, 7.6f, "EDIT", 1.4f, E::Left);
+        plate(cx - 10.0f, 3.3f, 4.4f, 3.6f, 0xff141414);
+        text(cx - 7.8f, 5.1f, letter[c], 2.0f, E::Centre, kLight);
+        text(cx - 0.5f, 5.1f, "EDIT", 1.4f, E::Left);
         E e;
         e.kind = E::Encoder;
-        e.x = cx - 7.0f, e.y = 26.0f - 7.0f, e.w = e.h = 14.0f, e.id = kEncoderIds + 10 * (4 - c), e.style = 1, e.text = edit[c];
+        e.x = cx - 7.9f, e.y = 22.0f - 7.9f, e.w = e.h = 15.8f, e.id = kEncoderIds + 10 * (4 - c);
+        e.style = E::EncoderPush | E::EncoderSmooth, e.colour = kKnob, e.text = edit[c];
         add(e);
     }
-    text(232.0f, 40.6f, "TURN \xe2\x80\x93 PUSH", 1.35f);
-
-    // the keys: three rows of four, legends over them, an LED in each cap's left end
+    // TURN -(o)- PUSH under the end of the middle divider: a knob drawn as a ring round a dot, a dash each side
     {
-        const float x0 = 300.0f, dx = 19.5f, y0 = 12.2f, dy = 12.0f, w = 15.5f, h = 6.4f;
+        const float sx = 228.9f, sy = 39.0f, ro = 1.4f, ri = 1.15f, dot = 0.6f, dash = 0.11f;
+        char d[512];
+        std::snprintf(d, sizeof d,
+                      "M%.2f %.2f A%.2f %.2f 0 1 1 %.2f %.2f A%.2f %.2f 0 1 1 %.2f %.2f Z "
+                      "M%.2f %.2f A%.2f %.2f 0 1 0 %.2f %.2f A%.2f %.2f 0 1 0 %.2f %.2f Z "
+                      "M%.2f %.2f A%.2f %.2f 0 1 1 %.2f %.2f A%.2f %.2f 0 1 1 %.2f %.2f Z "
+                      "M%.2f %.2f H%.2f V%.2f H%.2f Z M%.2f %.2f H%.2f V%.2f H%.2f Z",
+                      double(sx - ro), double(sy), double(ro), double(ro), double(sx + ro), double(sy), double(ro), double(ro), double(sx - ro), double(sy),
+                      double(sx - ri), double(sy), double(ri), double(ri), double(sx + ri), double(sy), double(ri), double(ri), double(sx - ri), double(sy),
+                      double(sx - dot), double(sy), double(dot), double(dot), double(sx + dot), double(sy), double(dot), double(dot), double(sx - dot), double(sy),
+                      double(sx - ro - 1.1f), double(sy - dash), double(sx - ro + 0.1f), double(sy + dash), double(sx - ro - 1.1f),
+                      double(sx + ro - 0.1f), double(sy - dash), double(sx + ro + 1.1f), double(sy + dash), double(sx + ro - 0.1f));
+        art(sx - ro - 1.1f, sy - ro, 2 * (ro + 1.1f), 2 * ro, d, 0);
+        text(sx - ro - 1.9f, sy, "TURN", 1.35f, E::Right);
+        text(sx + ro + 1.7f, sy, "PUSH", 1.35f, E::Left);
+    }
+
+    // the keys: three rows of four, the caps nearly touching, each row set 2.45 mm further left than the one above
+    // (the caps lean with the dividers); legends over them, a clear LED in each cap's upper left corner [the
+    // product photograph: 17.4 x 7.3 mm caps on an 18.4 mm pitch, rows 13.65 mm apart]
+    {
+        const float x0 = 303.3f, dx = 18.4f, shear = -2.45f, y0 = 8.1f, dy = 13.65f, w = 17.4f, h = 7.3f, above = 5.45f, lean = 0.95f;
         auto key = [&](int col, int row, int id, const char* legend, int led_id, const char* hot) {
-            const float cx = x0 + float(col) * dx, cy = y0 + float(row) * dy;
+            const float cx = x0 + float(col) * dx + float(row) * shear, cy = y0 + float(row) * dy;
             E e;
             e.kind = E::Key;
             e.x = cx - w / 2, e.y = cy - h / 2, e.w = w, e.h = h, e.id = id, e.style = E::DarkSquare, e.hotkey = hot;
             add(e);
-            if (led_id >= 0) bar(cx - 4.6f, cy, led_id, kAmber, 3.0f, 1.2f);
-            if (legend[0]) text(cx, cy - 5.3f, legend, 1.4f);
+            if (led_id >= 0) bar(cx - 4.5f, cy - 1.65f, led_id, kAmber, 3.8f, 1.5f);
+            if (legend[0]) text(cx + lean, cy - above, legend, 1.4f);
         };
         key(0, 0, KeyEngineA, "ENGINE A", LedEngineA, "a");
         key(1, 0, KeyEdit, "EDIT", LedEdit, "e");
         key(2, 0, KeyPageBack, "", -1, "[");
         key(3, 0, KeyPageFwd, "", -1, "]");
-        text(x0 + 2.5f * dx, y0 - 5.3f, "\xe2\x97\x80  PAGE  \xe2\x96\xb6", 1.4f);
+        {   // PAGE between the two keys' legends, a flat arrowhead over each [the product photograph]
+            const float pc = x0 + 2.5f * dx + lean, py = y0 - above, aw = 1.5f, ah = 0.55f;
+            text(pc, py, "PAGE", 1.4f);
+            char d[160];
+            std::snprintf(d, sizeof d, "M%.2f %.2f L%.2f %.2f L%.2f %.2f Z M%.2f %.2f L%.2f %.2f L%.2f %.2f Z",
+                          double(pc - 9.3f - aw), double(py), double(pc - 9.3f + aw), double(py - ah), double(pc - 9.3f + aw), double(py + ah),
+                          double(pc + 8.9f + aw), double(py), double(pc + 8.9f - aw), double(py - ah), double(pc + 8.9f - aw), double(py + ah));
+            art(pc - 9.3f - aw, py - ah, 18.2f + 2 * aw, 2 * ah, d, 0);
+        }
         key(0, 1, KeyEngineB, "ENGINE B", LedEngineB, "b");
         key(1, 1, KeyGraph, "GRAPH", LedGraph, "g");
         key(2, 1, KeyCompare, "COMPARE", LedCompare, "m");
@@ -206,25 +263,36 @@ inline kit::PanelLayout vverb_layout() {
         key(0, 2, KeyCombi, "COMBI.", LedCombi, "c");
         key(1, 2, KeyStore, "STORE", LedStore, "s");
         key(2, 2, KeySetup, "SETUP", LedSetup, "u");
-        key(3, 2, KeyOk, "OK / TAP", LedOk, "\r");
+        key(3, 2, KeyOk, "OK/TAP", LedOk, "\r");
     }
 
-    // the PRESET wheel (no legend on the unit)
+    // the PRESET wheel (no legend on the unit): the same smooth cylinder, its flat top 27 mm across on a wider
+    // foot (34 mm) [the photographs]; drawn as one cylinder 30 mm across
     divider(373.0f);
     {
         E e;
         e.kind = E::Encoder;
-        e.x = 400.0f - 15.0f, e.y = 22.5f - 15.0f, e.w = e.h = 30.0f, e.id = kEncoderIds, e.style = 0, e.text = "PRESET";
+        e.x = 400.0f - 16.5f, e.y = 22.5f - 16.5f, e.w = e.h = 33.0f, e.id = kEncoderIds, e.style = E::EncoderSmooth, e.colour = kKnob, e.text = "PRESET";
         add(e);
     }
 
-    // POWER: a rocker in its bezel (drawn only)
+    // POWER: a rocker in its bezel (drawn only), the power symbol over it, printed lighter than the legends [the
+    // owner's photograph of the right half]
     divider(427.0f);
     plate(433.0f, 8.5f, 17.0f, 25.0f, 0xff101010, 1.0f);
     plate(435.5f, 11.0f, 12.0f, 20.0f, 0xff242424, 0.8f);
     plate(435.5f, 11.0f, 12.0f, 9.5f, 0xff2e2e2e, 0.8f);
+    {
+        const float px = 441.5f, py = 4.5f, ro = 1.7f, ri = 1.42f, gap = 0.62f, sw = 0.14f;   // gap: the opening's half-angle
+        const float sg = std::sin(gap), cg = std::cos(gap);
+        char d[320];
+        std::snprintf(d, sizeof d, "M%.3f %.3f A%.2f %.2f 0 1 1 %.3f %.3f L%.3f %.3f A%.2f %.2f 0 1 0 %.3f %.3f Z M%.3f %.3f H%.3f V%.3f H%.3f Z",
+                      double(px + ro * sg), double(py - ro * cg), double(ro), double(ro), double(px - ro * sg), double(py - ro * cg),
+                      double(px - ri * sg), double(py - ri * cg), double(ri), double(ri), double(px + ri * sg), double(py - ri * cg),
+                      double(px - sw), double(py - ro - 0.25f), double(px + sw), double(py - 0.1f), double(px - sw));
+        art(px - ro, py - ro - 0.25f, 2 * ro, 2 * ro + 0.25f, d, 0xff8a8a86);
+    }
     text(441.5f, 38.6f, "POWER", 1.4f);
-    divider(456.0f);
     return L;
 }
 
