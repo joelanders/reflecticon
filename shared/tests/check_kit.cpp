@@ -466,6 +466,24 @@ int main(int argc, char** argv) {
         }
         check(!c.empty() && c.back().values == std::vector<float>{0.0f, 4.0f, 9.0f}, "and c reaches the machine through set_params()");
     }
+    {
+        std::printf("-- an offline render: each block's parameters reach the machine before it (Host::render_block)\n");
+        const kit::MachineType& pt = presetprobe::type();
+        kit_test::Params p(pt.info);
+        kit::Host h(pt, p.ptrs());
+        h.prepare(48000, 256);
+        auto m = pt.boot({}, "", nullptr);
+        auto* probe = static_cast<presetprobe::Probe*>(m.get());
+        h.install(std::move(m));
+        int late = 0;
+        for (int k = 1; k <= 500; k++) {   // far faster than the worker's 2 ms poll
+            p.v[0].store(float(k) * 0.01f);
+            h.render_block(256);
+            std::lock_guard<std::mutex> g(probe->m);
+            if (probe->calls.empty() || probe->calls.back().values[0] != float(k) * 0.01f) late++;
+        }
+        check(late == 0, "500 blocks, a new value at each: " + std::to_string(late) + " late");
+    }
 
     std::printf("5. kit::Seqlock\n");
     {

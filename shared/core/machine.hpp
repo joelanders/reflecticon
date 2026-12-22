@@ -3,7 +3,8 @@
 //
 // Threads (kit::Host keeps to these):
 //   control  boot (MachineType::boot), prepare(), set_params(), readouts(), presets(), state().
-//            Never two at once (Host holds one mutex for all of them), never on the audio thread.
+//            Never two at once (Host holds one mutex for all of them), never on the audio thread but in an
+//            offline render (Host::render_block(), between process() calls), so none may wait for audio.
 //            set_params() may run concurrently with process(): the machine hands its results to
 //            the audio side itself (kit::Mailbox), and may take milliseconds (firmware runs).
 //   audio    process(), and midi() before it for a machine that takes MIDI. Never blocks,

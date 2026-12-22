@@ -136,6 +136,17 @@ public:
         std::lock_guard<std::mutex> g(control_);
         apply(false);
     }
+    // Before each process() of an offline render, on the thread that renders: parameter changes now, and a live
+    // machine's readouts every 50 ms of audio. The worker keeps to the clock on the wall, which a render outruns:
+    // a change reached the machine seconds of audio late. This waits for the machine's control side (its lock, its
+    // firmware typed at), which only a render may; no machine waits for audio there.
+    void render_block(int n) {
+        std::lock_guard<std::mutex> g(control_);
+        apply(false);
+        if (!control_machine_ || !control_machine_->live_readouts()) return;
+        render_at_ += n;
+        if (render_at_ >= rate_ / 20) render_at_ = 0, refresh();
+    }
     uint64_t param_updates() const { return updates_.load(); }
     // Read the readouts from the machine now (tests; the worker does it for live machines).
     void refresh_readouts() {
@@ -362,6 +373,7 @@ private:
     int adopting_ = 0;                   // adopt() calls writing parameters now (control_ guards it)
     std::unique_ptr<Machine> staged_;    // installed before the rate was known
     int rate_ = 0, block_ = 512, ticks_ = 0;
+    int render_at_ = 0;                  // render_block(): samples since it read the readouts
     std::vector<float> scratch_, applied_;
     std::vector<float> clean_[2];   // audio thread: a block's input with its non-finite samples zeroed
     std::atomic<long> latency_{0};

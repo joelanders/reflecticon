@@ -430,8 +430,10 @@ void Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&
         if (auto* ph = getPlayHead())
             if (auto pos = ph->getPosition())
                 if (auto bpm = pos->getBpm(); bpm && *bpm > 1.0) bpm_.store(*bpm);
+        if (isNonRealtime()) refreshSyncLimits();   // the timer's part, in step with the render
         updateSynced();
     }
+    if (isNonRealtime()) host_->render_block(n);
     // in chunks of the prepared block (a host may exceed it); the inputs are copied or mixed into
     // scratch_ first, since the outputs overwrite the buffer in place
     for (int at = 0; at < n; at += maxBlock_) {
