@@ -17,6 +17,8 @@ The DVP-1 project stays the master copy: re-copy the files above if it changes.
 
 - **µPD7810 CPU core**: MAME's `upd7810` (Juergen Buchmueller, BSD-3-Clause, `third_party/upd7810/LICENSE-mame-upd7810`),
   taken out of MAME by the Lemus project's port script, with that project's corrections marked "Lemus" in the code.
+  `emu.h` and those corrections are the Lemus project's own work (github.com/lemus-dev/lemus), AGPL-3.0 like this
+  repository; MAME's code keeps its BSD-3-Clause licence.
 - **MAME's skeleton driver** `src/mame/korg/korgdvp1.cpp` (AJR, BSD-3-Clause): it already gave the chips, the clocks,
   the memory map (battery RAM 8000–87FF, LEDs at A000, DSP mailboxes at C000), the port B names (input select, MUTE,
   BUSY, DSP RES, ROM/RAM, INT0/1) and the ROM's name and checksum. Read as a reference; no code is copied from it.

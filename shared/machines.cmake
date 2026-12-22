@@ -3,7 +3,9 @@
 #
 #   kit_add_machines()   adds every folder at the repository root that has a CMakeLists.txt, a core/
 #                        and a plugin/ (the rule shared/tests/no_rom_bytes.py uses), in name order,
-#                        then writes <build>/machines.tsv
+#                        then writes <build>/machines.tsv; with KIT_CHECKS_ONLY, also each machine's
+#                        <id>_params test (shared/tests/param_snapshot.cpp: its parameter table against
+#                        <id>/tests/params.snapshot), so a machine added later is covered too
 #
 # machines.tsv: a comment line, then one line per machine, tab-separated, "-" for an empty field:
 #   id  product  plugin_name  manufacturer_code  plugin_code  web  web_flags  web_sources  release_roms  au_type
@@ -76,6 +78,22 @@ function(kit_record_machine target)
     endforeach()
     string(REGEX REPLACE "\t$" "" row "${row}")
     set_property(GLOBAL APPEND PROPERTY KIT_MACHINE_ROWS "${row}")
+    set_property(GLOBAL APPEND PROPERTY KIT_MACHINE_TARGETS ${target})
+endfunction()
+
+# <id>_params: the machine's parameter table against <id>/tests/params.snapshot, linked against the machine's
+# JUCE-free library (KIT_CHECKS_ONLY's add_machine_plugin). The machine's code is in namespace <id>plug.
+function(kit_add_param_snapshot target)
+    get_target_property(dir ${target} SOURCE_DIR)
+    add_executable(${target}_params ${KIT_REPO_ROOT}/shared/tests/param_snapshot.cpp)
+    target_link_libraries(${target}_params PRIVATE ${target})
+    target_compile_definitions(${target}_params PRIVATE KIT_MACHINE_NS=${target}plug KIT_MACHINE_ID="${target}"
+                               KIT_SNAPSHOT="${dir}/tests/params.snapshot")
+    target_compile_options(${target}_params PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/O2,-O2 -Wall>)
+    set_target_properties(${target}_params PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/${target})
+    add_test(NAME ${target}_params COMMAND ${target}_params)
+    set_tests_properties(${target}_params PROPERTIES FIXTURES_REQUIRED kit_rom_free_built)
+    set_property(GLOBAL APPEND PROPERTY KIT_ROM_FREE_TARGETS ${target}_params)
 endfunction()
 
 macro(kit_add_machines)
@@ -92,4 +110,17 @@ macro(kit_add_machines)
         string(APPEND kit_tsv "${kit_row}\n")
     endforeach()
     file(WRITE ${CMAKE_BINARY_DIR}/machines.tsv "${kit_tsv}")
+    if(KIT_CHECKS_ONLY)
+        get_property(kit_targets GLOBAL PROPERTY KIT_MACHINE_TARGETS)
+        foreach(kit_target IN LISTS kit_targets)
+            kit_add_param_snapshot(${kit_target})
+        endforeach()
+    endif()
+    # The ROM-free tests' targets, built by ctest itself before they run where a build left them out (the
+    # sanitizer jobs build only the targets they name): a no-op where they are built already.
+    get_property(kit_rom_free GLOBAL PROPERTY KIT_ROM_FREE_TARGETS)
+    if(kit_rom_free)
+        add_test(NAME kit_build_rom_free_tests COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target ${kit_rom_free})
+        set_tests_properties(kit_build_rom_free_tests PROPERTIES FIXTURES_SETUP kit_rom_free_built)
+    endif()
 endmacro()
