@@ -9,52 +9,52 @@ midi_input no
 param 0 program Int -1 199 2
 param 1 aBypass Bool 0 1 0
 param 2 bBypass Bool 0 1 0
-param 3 a01 Float 0 1 0 soft
-param 4 a02 Float 0 1 0 soft
-param 5 a03 Float 0 1 0 soft
-param 6 a04 Float 0 1 0 soft
-param 7 a05 Float 0 1 0 soft
-param 8 a06 Float 0 1 0 soft
-param 9 a07 Float 0 1 0 soft
-param 10 a08 Float 0 1 0 soft
-param 11 a09 Float 0 1 0 soft
-param 12 a10 Float 0 1 0 soft
-param 13 a11 Float 0 1 0 soft
-param 14 a12 Float 0 1 0 soft
-param 15 a13 Float 0 1 0 soft
-param 16 a14 Float 0 1 0 soft
-param 17 a15 Float 0 1 0 soft
-param 18 a16 Float 0 1 0 soft
-param 19 a17 Float 0 1 0 soft
-param 20 a18 Float 0 1 0 soft
-param 21 a19 Float 0 1 0 soft
-param 22 a20 Float 0 1 0 soft
-param 23 a21 Float 0 1 0 soft
-param 24 a22 Float 0 1 0 soft
-param 25 a23 Float 0 1 0 soft
-param 26 b01 Float 0 1 0 soft
-param 27 b02 Float 0 1 0 soft
-param 28 b03 Float 0 1 0 soft
-param 29 b04 Float 0 1 0 soft
-param 30 b05 Float 0 1 0 soft
-param 31 b06 Float 0 1 0 soft
-param 32 b07 Float 0 1 0 soft
-param 33 b08 Float 0 1 0 soft
-param 34 b09 Float 0 1 0 soft
-param 35 b10 Float 0 1 0 soft
-param 36 b11 Float 0 1 0 soft
-param 37 b12 Float 0 1 0 soft
-param 38 b13 Float 0 1 0 soft
-param 39 b14 Float 0 1 0 soft
-param 40 b15 Float 0 1 0 soft
-param 41 b16 Float 0 1 0 soft
-param 42 b17 Float 0 1 0 soft
-param 43 b18 Float 0 1 0 soft
-param 44 b19 Float 0 1 0 soft
-param 45 b20 Float 0 1 0 soft
-param 46 b21 Float 0 1 0 soft
-param 47 b22 Float 0 1 0 soft
-param 48 b23 Float 0 1 0 soft
+param 3 a01 Float 0 1 0 sync soft
+param 4 a02 Float 0 1 0 sync soft
+param 5 a03 Float 0 1 0 sync soft
+param 6 a04 Float 0 1 0 sync soft
+param 7 a05 Float 0 1 0 sync soft
+param 8 a06 Float 0 1 0 sync soft
+param 9 a07 Float 0 1 0 sync soft
+param 10 a08 Float 0 1 0 sync soft
+param 11 a09 Float 0 1 0 sync soft
+param 12 a10 Float 0 1 0 sync soft
+param 13 a11 Float 0 1 0 sync soft
+param 14 a12 Float 0 1 0 sync soft
+param 15 a13 Float 0 1 0 sync soft
+param 16 a14 Float 0 1 0 sync soft
+param 17 a15 Float 0 1 0 sync soft
+param 18 a16 Float 0 1 0 sync soft
+param 19 a17 Float 0 1 0 sync soft
+param 20 a18 Float 0 1 0 sync soft
+param 21 a19 Float 0 1 0 sync soft
+param 22 a20 Float 0 1 0 sync soft
+param 23 a21 Float 0 1 0 sync soft
+param 24 a22 Float 0 1 0 sync soft
+param 25 a23 Float 0 1 0 sync soft
+param 26 b01 Float 0 1 0 sync soft
+param 27 b02 Float 0 1 0 sync soft
+param 28 b03 Float 0 1 0 sync soft
+param 29 b04 Float 0 1 0 sync soft
+param 30 b05 Float 0 1 0 sync soft
+param 31 b06 Float 0 1 0 sync soft
+param 32 b07 Float 0 1 0 sync soft
+param 33 b08 Float 0 1 0 sync soft
+param 34 b09 Float 0 1 0 sync soft
+param 35 b10 Float 0 1 0 sync soft
+param 36 b11 Float 0 1 0 sync soft
+param 37 b12 Float 0 1 0 sync soft
+param 38 b13 Float 0 1 0 sync soft
+param 39 b14 Float 0 1 0 sync soft
+param 40 b15 Float 0 1 0 sync soft
+param 41 b16 Float 0 1 0 sync soft
+param 42 b17 Float 0 1 0 sync soft
+param 43 b18 Float 0 1 0 sync soft
+param 44 b19 Float 0 1 0 sync soft
+param 45 b20 Float 0 1 0 sync soft
+param 46 b21 Float 0 1 0 sync soft
+param 47 b22 Float 0 1 0 sync soft
+param 48 b23 Float 0 1 0 sync soft
 param 49 input1 Float -60 24.612453 0
 param 50 input2 Float -60 24.612453 0
 param 51 output Float -60 8.248811 0
@@ -64,8 +64,8 @@ param 52 aMode Choice 0 1 0
 param 53 bMode Choice 0 1 0
   choice 0 bypass (dry)
   choice 1 kill (silent)
-param 54 a24 Float 0 1 0 soft
-param 55 b24 Float 0 1 0 soft
+param 54 a24 Float 0 1 0 sync soft
+param 55 b24 Float 0 1 0 sync soft
 param 56 presetA Int -1 199 -1
 param 57 presetB Int -1 199 -1
 param 58 config Int -1 199 -1
