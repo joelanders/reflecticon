@@ -804,7 +804,8 @@ kit::Info make_info() {
     kit::tempo_sync(i.params, {"stRoomPredelay", "gatedPredelay"}, 40 * kSample);
     kit::tempo_sync(i.params, {"genericPredelay"}, 80 * kSample);
     kit::tempo_sync(i.params, {"multiTapPredelay1", "multiTapPredelay2"}, 195 * kSample);
-    kit::tempo_sync_code(i.params, {"multiTapLastTap"}, [](double steps, float) { return float(std::round(steps)) - 2; }, nullptr, 195 * kSample);
+    kit::tempo_sync_code(i.params, {"multiTapLastTap"}, [](double steps, float) { return float(std::round(steps)) - 2; },
+                         [](float v, float) { return double(v) + 2; }, nullptr, 195 * kSample);
     for (auto& p : i.params) {   // where the display's ms is not a true one
         if (p.id == "stRoomPredelay" || p.id == "gatedPredelay")
             p.help += " A step is 40 samples (1.024 ms), shown as 1 ms plus one, so a time synced to a note reads a little off: "

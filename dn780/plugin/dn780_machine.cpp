@@ -50,6 +50,9 @@ float predelay_code(double ms, float prog) {
         if (std::abs(predelay_samples(pr, a) / 30.0 - ms) < std::abs(predelay_samples(pr, best) / 30.0 - ms)) best = a;
     return float(best);
 }
+double predelay_ms(float code, float prog) {   // and back
+    return predelay_samples(kFirstProgram + std::clamp(int(std::lround(prog)), 0, kNumPrograms - 1), std::clamp(int(std::lround(code)), 0, 255)) / 30.0;
+}
 
 class Dn780Machine final : public kit::Machine {
 public:
@@ -408,7 +411,7 @@ kit::Info make_info() {
         {"inputLevel", "Input", K::Float, 0, 10, 5, {}, ""},
     };
     // the unit's ms is 30 samples at 29,296.875 Hz (1.024 real ms): a synced predelay lasts the note's true length
-    kit::tempo_sync_code(i.params, {"predelay"}, predelay_code, "program", 30000.0 / dn780::kFs);
+    kit::tempo_sync_code(i.params, {"predelay"}, predelay_code, predelay_ms, "program", 30000.0 / dn780::kFs);
     // the boxes follow the panel's own brackets (REFLECTIONS, REVERBERATION)
     kit::group(i.params, "Program", {{"program", "Program"}, {"predelay", "Predelay"}});
     kit::group(i.params, "Reflections", {{"pattern", "Pattern"}, {"level", "Level"}});

@@ -217,7 +217,7 @@ void Processor::boot(const std::string& state) {
 }
 
 const juce::StringArray& Processor::syncChoices() {
-    static const juce::StringArray c{"Off",  "1/32", "1/16T", "1/16", "1/16D", "1/8T", "1/8", "1/8D",
+    static const juce::StringArray c{"Free", "1/32", "1/16T", "1/16", "1/16D", "1/8T", "1/8", "1/8D",
                                      "1/4T", "1/4",  "1/4D",  "1/2T", "1/2",   "1/2D", "1/1",
                                      "2/1",  "4/1"};   // append only: sessions save the index
     return c;
@@ -235,12 +235,19 @@ int Processor::syncChoice(size_t i) const {
     return 0;
 }
 
+bool Processor::syncFits(size_t i) const {
+    for (auto& s : synced_)
+        if (s->index == i) return s->fits.load();
+    return true;
+}
+
 void Processor::updateSynced() {
     const double bpm = bpm_.load();
     for (auto& s : synced_) {
         const double beats = syncBeats(int(std::lround(s->choice->load())));
         const float by = s->by ? s->by->load() : 0.0f;
         const double unit = s->unit.load();
+        if (!(beats > 0 && bpm > 0)) s->fits.store(true);
         if (s->listed) {   // the timer's value for the note (refreshSyncLimits()), while its list stands; else it waits as it is
             const float lv = s->listedValue.load();
             if (!(beats > 0 && bpm > 0)) s->value.store(s->knob->load());
@@ -258,6 +265,7 @@ void Processor::updateSynced() {
         }
         s->value.store(beats > 0 && bpm > 0 ? synced_value(type_.info.params[s->index], bpm, beats, by, unit, s->top.load())
                                             : s->knob->load());
+        if (beats > 0 && bpm > 0) s->fits.store(synced_fits(type_.info.params[s->index], bpm, beats, by, unit, s->top.load()));
         s->held.store(true);
     }
 }
@@ -291,6 +299,7 @@ void Processor::refreshSyncLimits() {
         s->listedValue.store(timed && beats > 0 && bpm > 0
                                  ? listed_value(type_.info.params[s->index], c->sync_values, c->sync_times, bpm, beats)
                                  : std::nanf(""));
+        s->fits.store(!(timed && beats > 0 && bpm > 0) || listed_fits(type_.info.params[s->index], c->sync_times, bpm, beats));
         s->listedChoice.store(ch);
         s->state.store(st);
         s->wasTime.store(timed);

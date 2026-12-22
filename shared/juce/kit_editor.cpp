@@ -5,7 +5,7 @@ namespace kit {
 
 namespace {
 const juce::Colour kBg{0xff1d1f22}, kBox{0xff25282c}, kText{0xffe6e6e6}, kDim{0xff7a7d82},
-    kAccent{0xffd9a441};
+    kAccent{0xffd9a441}, kRed{0xfff0604d};   // kRed: a readout out of the machine's reach
 constexpr int kW = 560, kRowH = 30, kPad = 16, kNameW = 150, kReadW = 130;
 // grouped controls: boxes kBoxW wide, kGap apart; the shared controls in columns as wide below
 constexpr int kBoxW = 520, kGap = 16, kBoxHead = 28, kBoxFoot = 8, kBoxNameW = 104, kBoxInset = 10, kSubH = 18;
@@ -601,9 +601,9 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
             r->syncA = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(proc_.params, Processor::syncId(prm), *r->sync);
             r->sync->setTooltip(prm.unit == "Hz"
                                     ? "Follow the host tempo: one cycle per this note value (T triplet, D dotted), within "
-                                      "the control's range. Off: the control sets it."
+                                      "the control's range; a note out of its reach shows red. Free: the control sets it."
                                     : "Follow the host tempo: the time is this note value (T triplet, D dotted), as near as "
-                                      "the control's steps and range allow. Off: the control sets it.");
+                                      "the control's steps and range allow; a note out of its reach shows red. Free: the control sets it.");
             addAndMakeVisible(*r->sync);
         }
         r->name.setTooltip(prm.help);
@@ -1508,6 +1508,8 @@ void Editor::timerCallback() {
         if (sc > 0 && used) text = Processor::syncChoices()[sc] + juce::String(juce::CharPointer_UTF8(" \xc2\xb7 ")) + text;
         else if (used && list && list->getText().isNotEmpty() && text.endsWith(list->getText())) text = {};
         row.readout.setText(used ? text : juce::String(juce::CharPointer_UTF8("\xe2\x80\x94")), juce::dontSendNotification);
+        const bool red = sc > 0 && used && !proc_.syncFits(i);
+        if (red != row.readoutRed) row.readoutRed = red, row.readout.setColour(juce::Label::textColourId, red ? kRed : kAccent);
         if (row.prev) {   // a list's arrows go in the readout's column while it says nothing (it seldom does)
             const bool right = !row.sync && row.readout.getText().isEmpty();
             if (right != row.arrowsRight) row.arrowsRight = right, relayout = relayout || row.steps;
