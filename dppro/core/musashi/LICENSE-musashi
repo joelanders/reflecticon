@@ -1,6 +1,7 @@
 Musashi, the Motorola 68000-family CPU emulator by Karl Stenerud (https://github.com/kstenerud/Musashi),
 upstream master at fc7a6fc (2021-08-16). Changed here: the CPU state is per thread (M68K_TLS in
-m68kcpu.h and m68kcpu.c, set in ../m68kconf_dppro.h). The licence, from readme.txt:
+m68kcpu.h and m68kcpu.c, set in ../m68kconf_dppro.h), and the FPU and PMMU files (m68kfpu.c,
+softfloat/, m68kmmu.h) are left out, with stubs in m68kcpu.c. The licence, from readme.txt:
 
 Copyright © 1998-2001 Karl Stenerud
 
