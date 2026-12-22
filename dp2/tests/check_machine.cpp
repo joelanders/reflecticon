@@ -54,6 +54,7 @@
 #include "../plugin/dp2_machine.hpp"
 #include "../plugin/dp2_panel.hpp"
 #include "../core/catalog.h"
+#include "../core/dp2.hpp"
 #include "../../shared/tests/host_checks.hpp"
 #include <algorithm>
 #include <cmath>
@@ -947,7 +948,16 @@ int main(int argc, char** argv) {
             std::string first_list_odd, longest_names;
             std::set<std::pair<int, int>> list_entries;
             std::vector<std::vector<std::string>> last_names;
+            std::vector<std::vector<float>> last_times;
             const void* last_lists = nullptr;
+            // the times: a slot whose entry the catalog has as a time lists each value it takes and what it lasts
+            // (the display's ms on an even step lasting 35.5 samples at the unit's fs), none other; and each
+            // program's own value, with the program as it is, printed as the catalog's time for it (a coarse time
+            // with its fine entry's hundredths: the whole ms)
+            const double display_ms = 35.5 / (dp2::kFs / 1000.0);
+            int time_slots = 0, time_odd = 0, time_values = 0, curved = 0;
+            std::set<std::pair<int, int>> time_entries;
+            std::string first_time_odd;
             const size_t np = t.info.params.size();
             const int cf = param("config");
             int config_odd = 0;
@@ -965,11 +975,43 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 std::vector<std::vector<std::string>> now;
-                for (auto& c : *r.choices) now.push_back(c.names), now.back().push_back(c.meter ? "(meter)" : "");
+                std::vector<std::vector<float>> now_times;
+                for (auto& c : *r.choices) now.push_back(c.names), now.back().push_back(c.meter ? "(meter)" : ""), now_times.push_back(c.sync_times);
                 const void* lists = r.choices.get();
-                if (n > 0 && (now == last_names) != (lists == last_lists)) pointer_odd++;
+                if (n > 0 && (now == last_names && now_times == last_times) != (lists == last_lists)) pointer_odd++;
                 pointers += n == 0 || lists != last_lists;
-                last_names = now, last_lists = lists;
+                last_names = now, last_times = now_times, last_lists = lists;
+                for (int u = 0; u < 2; u++)
+                    for (int k = 0; k < kS; k++) {
+                        const size_t i = size_t(S(u, k));
+                        const dp2::CatalogEntry* c = ref.entry(n, u, k);
+                        const kit::Readouts::Choice& ch = (*r.choices)[i];
+                        const std::string at = std::to_string(n) + " " + t.info.params[i].id + " [" + r.label[i] + " " + r.param[i] + "]";
+                        if (!c || !c->timed) {
+                            if ((!ch.sync_times.empty() || !ch.sync_values.empty()) && !time_odd++) first_time_odd = at + ": times where the catalog has none";
+                            continue;
+                        }
+                        time_slots++, curved += c->step == 0;
+                        time_entries.insert({ref.algorithm(n, u), k + 1});
+                        const dp2::CatalogAlgorithm* A = ref.catalog.algorithm(ref.algorithm(n, u));
+                        const int nv = c->max - c->min + 1;
+                        bool ok = int(ch.sync_times.size()) == nv && int(ch.sync_values.size()) == nv;
+                        for (int j = 0; ok && j < nv; j++)
+                            ok = ch.sync_values[size_t(j)] == float(j) / float(c->max - c->min) &&
+                                 std::fabs(ch.sync_times[size_t(j)] - A->time(k + 1, c->min + j) * (c->step > 0 ? display_ms : 1.0)) <
+                                     1e-4 * std::max(1.0, double(ch.sync_times[size_t(j)]));
+                        if (!ok && !time_odd++) first_time_odd = at + ": its list of times is not the catalog's";
+                        const bool coarse = k + 1 < A->last && k + 1 < kS && A->entry[size_t(k + 2)].label == c->label + " Fine";
+                        for (int q = 0; q <= 4; q++) {   // five values across its range, drawn with the program as it is
+                            const int v = c->min + (c->max - c->min) * q / 4;
+                            const std::string x = ref.texts(n, u, k, v, v)[0];
+                            double p = dp2::Catalog::printed_ms(*c, x);
+                            if (coarse) p = std::floor(p + 1e-6);
+                            time_values++;
+                            if (std::fabs(p - A->time(k + 1, v)) > 1e-3 * std::max(1.0, p) && !time_odd++)
+                                first_time_odd = at + ": " + std::to_string(v) + " prints [" + x + "], the catalog " + std::to_string(A->time(k + 1, v));
+                        }
+                    }
                 {   // the 2-Unit Preset list: -1 "the configuration's", then the 200 names the unit holds; the readout
                     // the program's own
                     const kit::Readouts::Choice& ch = (*r.choices)[0];
@@ -1077,13 +1119,19 @@ int main(int argc, char** argv) {
                       " entries) list their values' names as the OS draws them, with the rest of the program as it is; the longest " +
                       std::to_string(longest_list) + " names (program " + std::to_string(longest_prog) + ", " +
                       (longest_slot >= 0 ? t.info.params[size_t(longest_slot)].id : std::string("-")) + "):" + longest_names +
-                      "; " + std::to_string(pointers) + " lists made, the same pointer exactly while the names stay" +
+                      "; " + std::to_string(pointers) + " lists made, the same pointer exactly while the names and times stay" +
                       (pointer_odd ? " (" + std::to_string(pointer_odd) + " not)" : "") +
                       "; the 2-Unit Preset, the Configuration, A's bypass and mode, the inputs and output never blank, the 1-Unit "
                       "Presets hidden, B's bypass hidden on the " + std::to_string(joined) +
                       " with one 2U algorithm on both units" + (fixed_blank ? " (" + std::to_string(fixed_blank) + " odd)" : "") +
                       (list_odd ? " (" + std::to_string(list_odd) + " odd, first " + first_list_odd + ")" : ""));
             list_program = longest_prog;
+            check(time_odd == 0 && time_slots > 0,
+                  "times: " + std::to_string(time_slots) + " slots in the 200 2-Unit Presets (" + std::to_string(time_entries.size()) +
+                      " entries, " + std::to_string(curved) + " slots on a curve) list each value and what it lasts as the catalog has them; " +
+                      std::to_string(time_values) + " values drawn with the rest of the program as it is, each printed as the catalog's "
+                      "time for it; no other slot lists times" +
+                      (time_odd ? " (" + std::to_string(time_odd) + " not, first " + first_time_odd + ")" : ""));
             check(program_odd == 0, "the 2-Unit Preset list: \"the configuration's\" (-1), then the preset menu's 200 names; the readout "
                                     "the loaded preset's" + (program_odd ? " (" + std::to_string(program_odd) + " not)" : std::string()));
             check(config_odd == 0, "the Configuration list: \"the program's\" (-1, the readout while a 2-Unit Preset runs), then the 200 "
