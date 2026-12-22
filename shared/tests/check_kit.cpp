@@ -397,6 +397,8 @@ int main(int argc, char** argv) {
         check(kit::grouped({"Hall", "Plate", "Hall", "Delay", "Plate", ""}) == std::vector<size_t>{0, 2, 1, 4, 3, 5},
               "headings scattered (effect types): gathered, in the order each first comes, the items in list order");
         check(kit::grouped({}).empty(), "no headings: nothing");
+        check(kit::grouped({"Hall", "Plate", "Hall", "Delay", "Plate", ""}, {"Delay", "Plate"}) == std::vector<size_t>{3, 1, 4, 0, 2, 5},
+              "headings named first, in that order; the rest as they come");
     }
 
     {
