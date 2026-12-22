@@ -20,7 +20,7 @@ Checked after the copy (2026-11-12, `sg323_check_machine`):
 - the 128-byte 0803 and the 4K 0806 reads give the same output;
 - readouts: all 16 predelay knob labels match the PROMs, the EQ corners;
 - an impulse through the host at 48 kHz: predelay knob 8 moves the first reflection by 100.0 ms,
-  decay 0 leaves no tail, direct only peaks at the latency (36 samples);
+  decay 0 leaves no tail, direct only peaks at the latency (56 samples);
 - the kit's host checks at 44.1, 48 and 96 kHz; pluginval strictness 10 on the VST3; the editor
   shot's state round trip gives the same panel;
 - a live room or HF EQ change shows at once and takes no allocation on the audio thread;

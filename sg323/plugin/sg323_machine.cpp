@@ -282,7 +282,9 @@ private:
 
     sg323::Proms proms_;
     std::unique_ptr<sg323::Machine> m_;
-    kit::RateBridgeT<32> bridge_;
+    // 64 taps per phase: at 192 kHz inside, 32 left the down stage's transition band wide (44.1 kHz host:
+    // -1.78 dB at 15 kHz, 29.1 kHz folding to 15 kHz only 28 dB down); 64 measure -0.27 dB and -84 dB.
+    kit::RateBridgeT<64> bridge_;
     kit::Mailbox<sg323::Coefs> coefs_;
     kit::Mailbox<sg323::Taps> taps_;
     kit::Mailbox<sg323::Controls> levels_;

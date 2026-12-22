@@ -79,6 +79,12 @@ public:
     // The machine's step and limit for each synced parameter, from its readouts (message thread; the
     // timer calls it before updateSynced()).
     void refreshSyncLimits();
+    // A listed time (Param::sync_listed) the sync is set on whose list changed, or that is no time now: its
+    // sync goes off, the control set to the value it holds, so the machine is sent nothing. The timer's.
+    void dropStaleSyncs();
+    // Whether parameter i's Sync menu is offered now: a listed time only while it is one (or synced), and as it
+    // was while a load makes its list unknown.
+    bool syncOffered(size_t i) const;
 
 private:
     void timerCallback() override;
@@ -112,7 +118,19 @@ private:
         std::atomic<float> top{-1.0f};
         std::atomic<float> value{0.0f};
         std::atomic<bool> held{false};            // value is one to wait at while the step is not known (a session's, or the last sent)
+        // Param::sync_listed: its times from the machine's list (Readouts::Choice::sync_times), worked out by the
+        // timer (refreshSyncLimits())
+        bool listed = false;
+        std::atomic<int> state{0};                // 0 its list not known now, 1 no time now, 2 a time
+        std::atomic<bool> wasTime{false};         // a time when its list was last known (the editor's Sync menu, kept through a load)
+        std::atomic<bool> stale{false};           // its list changed while synced: the sync goes off (dropStaleSyncs())
+        std::atomic<float> listedValue{0.0f};     // its value for the note, NaN for none
+        std::atomic<int> listedChoice{-1};        // ... the note value it was worked out for
+        int seenState = 0;                        // the timer's, under listedM_: the list it was last known with,
+        std::vector<float> seenTimes;             // and the machine's lists it was compared against (the same
+        std::shared_ptr<const std::vector<Readouts::Choice>> seenLists;   // pointer until they change)
     };
+    std::mutex listedM_;
     std::vector<std::unique_ptr<Synced>> synced_;
     std::atomic<double> bpm_{0.0};   // the host's tempo, 0 until a block has told us
 

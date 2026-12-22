@@ -1537,6 +1537,56 @@ int main(int argc, char** argv) {
               "the catalog: the most fields an algorithm has " + std::to_string(most) + ", the most before the modulation pages " +
                   std::to_string(most_before) + " (" + std::to_string(with_mod) + " algorithms have them) = the slots per unit, " +
                   std::to_string(dp4::kSlots));
+        // the times (the host's tempo sync): what every configuration's units and every 1U, 2U and 4U preset load
+        // shows on each time field, against the catalog's time for that value; no time's text depends on the
+        // other fields' values
+        {
+            int times = 0, curved = 0, shown = 0, wrong = 0, outside = 0;
+            std::string first_wrong;
+            for (int a = 0; built && a < dp4::PageReader::kAlgorithms; a++)
+                if (const auto* al = cat->algorithm(a))
+                    for (int f = 1; f <= al->before_modulation(); f++) times += al->field[f].timed, curved += al->field[f].timed && al->field[f].step == 0;
+            std::vector<uint8_t> im;
+            auto against = [&](const char* what) {
+                pr.load(im.data());
+                for (int u = 0; u < 4; u++) {   // each unit set up for the algorithm its area holds now, as the OS's load would
+                    const int a = dp4::Catalog::area_algorithm(im.data(), u);
+                    if (!pr.set_algorithm(u, a, false)) continue;
+                    const auto un = pr.unit(u);
+                    const auto* al = un.ok ? cat->algorithm(a) : nullptr;
+                    for (int f = 1; al && f <= al->before_modulation() && f <= un.last; f++) {
+                        dp4::PageReader::Field x;
+                        if (!al->field[f].timed || !pr.field(u, f, &x)) continue;
+                        shown++;
+                        const double t = dp4::Catalog::printed_ms(al->field[f], x.reading), want = al->time(f, x.value);
+                        if (x.value < al->field[f].min || x.value > al->field[f].max) {   // stored past its range (a few of the ROM's)
+                            outside++;
+                            continue;
+                        }
+                        if (std::fabs(t - want) <= 1e-3 * std::max(1.0, want)) continue;
+                        if (!wrong++)
+                            first_wrong = std::string(what) + " unit " + char('A' + u) + " " + al->field[f].label + ": '" + x.reading +
+                                          "', the catalog " + std::to_string(want);
+                    }
+                }
+            };
+            for (int c = 0; built && c < 52; c++) {
+                im.assign(st0.begin(), st0.begin() + 32768);
+                if (dp4::Catalog::predict_config(im.data(), data.data(), c)) against(("config " + std::to_string(c)).c_str());
+            }
+            const struct { int config; dp4::PresetKind k; } kk[3] = {{43, dp4::PresetKind::U1}, {51, dp4::PresetKind::U2}, {50, dp4::PresetKind::U4}};
+            for (const auto& k : kk)
+                for (int n = 0; built && n < 100; n++) {
+                    im.assign(st0.begin(), st0.begin() + 32768);
+                    if (dp4::Catalog::predict_config(im.data(), data.data(), k.config) && dp4::Catalog::predict_preset(im.data(), data.data(), 0, k.k, n))
+                        against(("preset " + std::to_string(n) + " of config " + std::to_string(k.config)).c_str());
+                }
+            check(built && times > 0 && shown > 0 && wrong == 0,
+                  "the times: " + std::to_string(times) + " fields (" + std::to_string(curved) + " on a curve), " + std::to_string(shown) +
+                      " shown by the 52 configurations and 300 presets, each the catalog's time for its value (" + std::to_string(outside) +
+                      " stored past their fields' ranges, as the OS prints them, left out: the sync never sets one)" +
+                      (wrong ? "; " + std::to_string(wrong) + " not, first " + first_wrong : std::string()));
+        }
         // what loads each algorithm: every configuration's units, then the presets on unit A (1U on config 43,
         // 2U on 51, 4U on 50), as the records say (catalog.h predict_*); the first found
         struct Way {

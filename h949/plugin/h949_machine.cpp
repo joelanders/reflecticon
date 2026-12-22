@@ -329,7 +329,9 @@ private:
 
     std::array<h949::Step, h949::kSteps> steps_{};
     h949::Unit unit_;
-    kit::RateBridge bridge_;
+    // 64 taps per phase: at 164 kHz inside, 32 measured -1.38 dB at 15 kHz and 36 dB alias rejection at a
+    // 44.1 kHz host; 64 measure -0.11 dB and 86 dB.
+    kit::RateBridgeT<64> bridge_;
     kit::Mailbox<Pending> mail_;
     Pending pend_;                 // audio thread's copy
     std::vector<float> host_;      // control thread

@@ -21,12 +21,21 @@
 // A list's names can depend on more than its algorithm (3.6 sec DDL 2U's DelaySet names the controllers
 // as the system pages assign them), so a user of them draws them again as the unit stands.
 //
+// A number whose values print as times ("917ms", "0.70 sec", "10.0s", "50us", "0 ms") is a time, and what
+// each value lasts is kept: an even step (checked at nine values) or, on a curve (decays, attacks, releases),
+// every value drawn. Also the reverbs' "Predelay Time", printed as a bare number (ms, as the DP/4+ manual has
+// it), and the Dual Delay's whole ms, printed with the hundredths its fine entry adds ("420.00 ms"): its time
+// is the whole ms, the fine entry none. For the host's tempo sync (plugin, Readouts::Choice::sync_times).
+//
 // Control thread (allocates).
 #pragma once
 #include "pagereader.h"
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <map>
 #include <set>
 #include <string>
@@ -43,6 +52,10 @@ struct CatalogEntry {
     int type = 0;                // its record's type byte
     std::vector<std::string> names;   // a list's: the OS's text for each value from min ("Out-of-Phase", "In-Phase")
     bool numbered = false;       // its label ends in its entry number: the OS's words alone left it like another
+    bool timed = false;          // a time: value v lasts ms0 + step * (v - min) ms, or with step 0, times[v - min]
+    float ms0 = 0, step = 0;
+    std::vector<float> times;
+    std::string bare_unit;       // a time printed as a bare number ("225"): its unit ("ms")
 };
 struct CatalogAlgorithm {
     bool ok = false;
@@ -51,15 +64,23 @@ struct CatalogAlgorithm {
     int used = 0;                // its entries before the eight modulator entries a longer list ends with
                                  // (two modulators' source, destination and range: types 11 14 2 2 11 14 2 2)
     std::vector<CatalogEntry> entry;   // by entry number (0 = the algorithm)
+    // entry e's value v in ms, or -1 where it is no time
+    float time(int e, int v) const {
+        if (e < 1 || e > last) return -1;
+        const CatalogEntry& c = entry[size_t(e)];
+        if (!c.timed || v < c.min || v > c.max) return -1;
+        return c.step > 0 ? c.ms0 + c.step * float(v - c.min) : c.times[size_t(v - c.min)];
+    }
 };
 
 class Catalog {
 public:
     // Draw every algorithm's pages over a copy of `ram` (a 32 KB battery image, as Engine::battery() gives it).
-    // Returns the entries drawn (about 1700 for 1.02).
+    // Returns the pages drawn (about 9100 for 1.02: about 130 ms).
     int build(PageReader& r, const uint8_t* ram) {
         algs_.assign(PageReader::kAlgorithms, CatalogAlgorithm());
         int drawn = 0;
+        Seen timed;   // times() by record
         for (int a = 0; a < PageReader::kAlgorithms; a++) {
             r.load(ram);
             if (!r.use_algorithm(0, a)) continue;
@@ -101,6 +122,7 @@ public:
                 c.kind = x.read_only ? CatalogEntry::Meter : CatalogEntry::Number;
             }
             drawn += lists(r, ram, a, A, f, most);
+            drawn += times(r, ram, a, A, f, timed);
         }
         return drawn;
     }
@@ -144,8 +166,87 @@ public:
         return i == n;
     }
 
+    // A value's text as a time in ms: "917ms", "0.70 sec", "10.0s", "50us", "420.00 ms"; a bare number ("225") in
+    // `unit` where one is given; -1 for anything else (a sign, "1/8 note", "Off").
+    static double ms_of(const std::string& s, const char* unit) {
+        const char* t = s.c_str();
+        while (*t == ' ') t++;
+        if (!std::isdigit(static_cast<unsigned char>(*t))) return -1;
+        char* end = nullptr;
+        const double v = std::strtod(t, &end);
+        while (*end == ' ') end++;
+        const char* w = *end ? end : unit;
+        if (!w) return -1;
+        if (!std::strcmp(w, "ms")) return v;
+        if (!std::strcmp(w, "s") || !std::strcmp(w, "sec")) return v * 1000;
+        if (!std::strcmp(w, "us")) return v / 1000;
+        return -1;
+    }
+    // A time entry's value as its text says (PageReader::Field::value), in ms; -1 when the text is no time.
+    static double printed_ms(const CatalogEntry& c, const std::string& value) {
+        return ms_of(value, c.bare_unit.empty() ? nullptr : c.bare_unit.c_str());
+    }
+
 private:
     static int at(const CatalogEntry& c, double q) { return c.min + int(std::lround(q * double(c.max - c.min))); }
+    // Algorithm a's times (see the top of the file); the draws it made. An entry whose record (the OS's for its
+    // range and text) an earlier algorithm's entry has takes what was found for that one: about a fifth of the
+    // draws. A coarse time's text has its fine entry's hundredths, so it is drawn each time.
+    using Seen = std::map<std::pair<uint16_t, bool>, CatalogEntry>;
+    static int times(PageReader& r, const uint8_t* ram, int a, CatalogAlgorithm& A, const std::vector<PageReader::Field>& f, Seen& seen) {
+        int drawn = 0;
+        for (int e = 1; e <= A.used; e++) {
+            CatalogEntry& c = A.entry[size_t(e)];
+            if (!c.settable || c.kind != CatalogEntry::Number || f[size_t(e)].joined || c.max <= c.min) continue;
+            const std::string own = f[size_t(e)].own;
+            const char* unit = own.size() >= 4 && own.compare(own.size() - 4, 4, "Time") == 0 ? "ms" : nullptr;   // Predelay Time
+            const bool coarse = e < A.last && f[size_t(e + 1)].joined;
+            const auto key = std::make_pair(f[size_t(e)].record, unit != nullptr);
+            const auto it = coarse ? seen.end() : seen.find(key);
+            if (it != seen.end() && it->second.min == c.min && it->second.max == c.max) {
+                const CatalogEntry& s = it->second;
+                c.timed = s.timed, c.ms0 = s.ms0, c.step = s.step, c.times = s.times, c.bare_unit = s.bare_unit;
+                continue;
+            }
+            drawn += time(r, ram, a, e, unit, c);
+            if (!coarse) seen[key] = c;
+        }
+        return drawn;
+    }
+    // Entry e of algorithm a a time? Drawn with the others at their least (a coarse time's fine entry at 0); the
+    // draws it made.
+    static int time(PageReader& r, const uint8_t* ram, int a, int e, const char* unit, CatalogEntry& c) {
+        int drawn = 0;
+        const int n = c.max - c.min + 1;
+        r.load(ram);
+        r.use_algorithm(0, a);
+        auto ms = [&](int v) {
+            PageReader::Field m;
+            drawn++;
+            return r.use_value(0, e, v) && r.field(0, e, &m) ? ms_of(m.value, unit) : -1.0;
+        };
+        const double t0 = ms(c.min), t1 = t0 < 0 ? -1 : ms(c.min + 1), step = t1 - t0;
+        if (t0 < 0 || t1 <= t0) return drawn;
+        bool even = true;
+        for (int k = 1; k <= 8 && even; k++) {
+            const int v = c.min + int(int64_t(n - 1) * k / 8);
+            const double t = ms(v);
+            even = t >= 0 && std::fabs(t - (t0 + step * (v - c.min))) < 1e-3 * step;
+        }
+        if (even) {
+            c.timed = true, c.ms0 = float(t0), c.step = float(step), c.bare_unit = unit ? unit : "";
+            return drawn;
+        }
+        std::vector<float> t;   // a curve: every value, rising
+        double last = -1;
+        for (int k = 0; k < n; k++) {
+            const double x = ms(c.min + k);
+            if (x < 0 || x < last) break;
+            t.push_back(float(x)), last = x;
+        }
+        if (int(t.size()) == n) c.timed = true, c.step = 0, c.times = std::move(t), c.bare_unit = unit ? unit : "";
+        return drawn;
+    }
     // Algorithm a's lists (see the top of the file); the draws it made.
     static int lists(PageReader& r, const uint8_t* ram, int a, CatalogAlgorithm& A, const std::vector<PageReader::Field>& f,
                      const std::vector<std::string>& most) {

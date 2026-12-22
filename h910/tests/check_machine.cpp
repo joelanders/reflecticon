@@ -420,7 +420,11 @@ int main(int argc, char** argv) {
             const size_t total = size_t(0.4 * kRate);
             std::vector<float> x(total);
             const float amp = k == 0 ? 0.1f : 2.0f;
-            for (size_t i = 0; i < total; i++) x[i] = amp * float(std::sin(2 * M_PI * 1000.0 * double(i) / kRate));
+            // faded in over 10 ms: a tone that starts at full level reaches the compressor while its detector
+            // is still at rest, and with the bridge's 64 taps passing its onset's top octave, that clips the
+            // converter for a moment at -20 dB too; the check is about the steady level
+            for (size_t i = 0; i < total; i++)
+                x[i] = std::min(1.0f, float(i) / 480.0f) * amp * float(std::sin(2 * M_PI * 1000.0 * double(i) / kRate));
             kit_test::Params p(t.info);
             p.v[DelayOnly].store(1);
             auto o = run(t, roms, p, x);
