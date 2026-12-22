@@ -12,6 +12,12 @@ constexpr int kBoxW = 520, kGap = 16, kBoxHead = 28, kBoxFoot = 8, kBoxNameW = 1
 constexpr int kSoftNameW = 170;   // the name column of a box with soft rows: the machine's names are longer
 constexpr float kPanelPxPerMm = 2.4f;   // the hardware panel's scale (a 19" face is ~1160 px)
 float panelScale(const kit::PanelLayout& L) { return L.px_per_mm > 0 ? L.px_per_mm : kPanelPxPerMm; }   // a 1U panel asks for more
+// The hardware view: the panel runs to the window's top and sides, a rule under it, then the bar (the
+// plugin's name, Mix, the presets, the ROMs button, the mode button) kBarTop below it and kBarH tall,
+// the status line under that. The name in the bar is kBarTitle points; the easy view's heading kTitle.
+constexpr int kBarTop = 10, kBarH = 28, kModeW = 140, kPresetsW = 320;
+constexpr float kTitle = 22.0f, kBarTitle = 17.0f;
+const juce::Colour kRule{0xff3a3e43};   // the boxes' outline
 constexpr int kPagesH = 30, kPageW = 120;   // the page buttons (Info::pages)
 // The tallest an easy-controls window may be, in points: a 14-inch MacBook Pro's screen (1512 x
 // 982) shows 947 below the menu bar, and a plugin window's title bar takes about 28 of that; 900
@@ -519,7 +525,7 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
     lf.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2a2d31));
 
     title_.setText(info.name, juce::dontSendNotification);
-    title_.setFont(juce::FontOptions(22.0f, juce::Font::bold));
+    title_.setFont(juce::FontOptions(kTitle, juce::Font::bold));
     title_.setColour(juce::Label::textColourId, kText);
     addAndMakeVisible(title_);
 
@@ -596,8 +602,8 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
             r->sync->setTooltip(prm.unit == "Hz"
                                     ? "Follow the host tempo: one cycle per this note value (T triplet, D dotted), within "
                                       "the control's range. Off: the control sets it."
-                                    : "Follow the host tempo: the time is this note value (T triplet, D dotted), within the "
-                                      "control's range. Off: the control sets it.");
+                                    : "Follow the host tempo: the time is this note value (T triplet, D dotted), as near as "
+                                      "the control's steps and range allow. Off: the control sets it.");
             addAndMakeVisible(*r->sync);
         }
         r->name.setTooltip(prm.help);
@@ -788,8 +794,8 @@ void Editor::layoutSize() {
     if (proc_.hardwareMode()) {
         const auto& L = proc_.info().panel;
         const int w = int(std::lround(L.width * panelScale(L))), h = int(std::lround(L.height * panelScale(L)));
-        nativeW_ = w + 2 * kPad;
-        nativeH_ = kPad + 30 + 8 + h + 12 + 28 + 8 + 20 + kPad;
+        nativeW_ = w;
+        nativeH_ = h + kBarTop + (hardwareTwoRows() ? kBarH + 8 : 0) + kBarH + 4 + 20 + 8;
     } else {
         const int g = int(groups_.size());
         nativeW_ = g ? 2 * kPad + columns() * boxW() + (columns() - 1) * kGap : kW;
@@ -800,6 +806,21 @@ void Editor::layoutSize() {
     if (auto* c = getConstrainer()) c->setFixedAspectRatio(double(nativeW_) / double(nativeH_));
     setSize(int(std::lround(nativeW_ * scale)), int(std::lround(nativeH_ * scale)));
     resized();
+}
+
+// The hardware view's bar in one row: the name, Mix with room for a short slider, the presets, the mode
+// button. Under a panel too narrow for that (the DRE-2000's remote, 170 mm) the name and the mode button
+// take a row of their own above the rest.
+bool Editor::hardwareTwoRows() const {
+    const auto& L = proc_.info().panel;
+    const int bar = int(std::lround(L.width * panelScale(L))) - 2 * kPad;
+    const int need = titleW(kBarTitle) + 20 + (mixRow() ? 48 + 160 + 10 + 96 + 12 : 0) + kPresetsW + 12 + kModeW;
+    return bar < need;
+}
+
+int Editor::titleW(float size) const {   // the name's width in the title label, its border included
+    const juce::Font f(juce::FontOptions(size, juce::Font::bold));
+    return juce::GlyphArrangement::getStringWidthInt(f, title_.getText()) + title_.getBorderSize().getLeftAndRight() + 4;
 }
 
 int Editor::chromeH() const {
@@ -1140,7 +1161,15 @@ Editor::~Editor() {
 
 void Editor::paint(juce::Graphics& g) {
     g.fillAll(kBg);
-    if (proc_.hardwareMode() || (boxes_.empty() && stripBox_.isEmpty()) || nativeW_ <= 0) return;
+    if (nativeW_ <= 0) return;
+    if (proc_.hardwareMode()) {   // a rule where the panel meets the bar, whatever the panel's colour
+        if (!panelView_) return;
+        g.addTransform(juce::AffineTransform::scale(float(getWidth()) / float(nativeW_)));
+        g.setColour(kRule);
+        g.fillRect(juce::Rectangle<float>(0.0f, float(panelView_->getBottom()), float(nativeW_), 1.0f));
+        return;
+    }
+    if (boxes_.empty() && stripBox_.isEmpty()) return;
     g.addTransform(juce::AffineTransform::scale(float(getWidth()) / float(nativeW_)));   // as the children
     if (!stripBox_.isEmpty()) {   // the strip: a box with no heading
         g.setColour(kBox);
@@ -1179,30 +1208,34 @@ void Editor::resized() {
         if (c != &tooltips_ && c != resizableCorner.get()) c->setTransform(juce::AffineTransform::scale(scale));
 }
 
-void Editor::layoutNative() {
-    stripBox_ = {};
-    auto b = juce::Rectangle<int>(nativeW_, nativeH_).reduced(kPad);
-    auto top = b.removeFromTop(30);
-    if (panelView_) modeButton_.setBounds(top.removeFromRight(140).reduced(0, 2));
-    title_.setBounds(top);
-    if (proc_.hardwareMode() && panelView_) {
+// The hardware view: the panel at the window's top and sides, so its own edges are the window's (in a
+// frame of the window's colour the black faces most units have lost theirs); under it the bar, then
+// the status line.
+void Editor::layoutHardware() {
+    const auto& L = proc_.info().panel;
+    const int h = int(std::lround(L.height * panelScale(L)));
+    panelView_->setBounds(0, 0, int(std::lround(L.width * panelScale(L))), h);
+    auto b = juce::Rectangle<int>(0, h, nativeW_, nativeH_ - h).reduced(kPad, 0);
+    b.removeFromTop(kBarTop);
+    title_.setFont(juce::FontOptions(kBarTitle, juce::Font::bold));
+    auto* m = mixRow();
+    if (hardwareTwoRows()) {
+        auto top = b.removeFromTop(kBarH);
+        modeButton_.setBounds(top.removeFromRight(kModeW));
+        title_.setBounds(top);
         b.removeFromTop(8);
-        const auto& L = proc_.info().panel;
-        panelView_->setBounds(b.removeFromTop(int(std::lround(L.height * panelScale(L)))).withWidth(int(std::lround(L.width * panelScale(L)))));
-        b.removeFromTop(12);
-        auto bar = b.removeFromTop(28);
+        auto bar = b.removeFromTop(kBarH);
         if (romsShown_) {
             romsButton_.setBounds(bar.removeFromRight(140));
             bar.removeFromRight(8);
         }
-        // The presets menu at the panel's right end, the kit's wet/dry under its left. Under a panel
-        // too narrow for both at full width (the DRE-2000's is 170 mm) the menu keeps only room for
-        // its word and arrow (the list it opens is as wide as its names), or gives way to the ROMs
-        // button, which does its job until the ROMs load; the readout room for "100 % wet"; and
-        // the slider takes what is left.
-        auto* m = mixRow();
-        const bool narrow = m && bar.getWidth() < 48 + 280 + 10 + 96 + 12 + 320;
-        placePresets(bar.removeFromRight(!narrow ? 320 : romsShown_ ? 0 : 120));
+        // The presets menu at the right end, the kit's wet/dry at the left. Too narrow for both at
+        // full width (the DRE-2000's remote is 170 mm) the menu keeps only room for its word and
+        // arrow (the list it opens is as wide as its names), or gives way to the ROMs button, which
+        // does its job until the ROMs load; the readout room for "100 % wet"; and the slider takes
+        // what is left.
+        const bool narrow = m && bar.getWidth() < 48 + 280 + 10 + 96 + 12 + kPresetsW;
+        placePresets(bar.removeFromRight(!narrow ? kPresetsW : romsShown_ ? 0 : 120));
         if (m) {
             const int readW = narrow ? 80 : 96;
             m->name.setBounds(bar.removeFromLeft(48));
@@ -1210,10 +1243,43 @@ void Editor::layoutNative() {
             bar.removeFromLeft(10);
             m->readout.setBounds(bar.removeFromLeft(readW));
         }
-        b.removeFromTop(8);
-        status_.setBounds(b.removeFromTop(20));
+    } else {
+        // One row: the name, Mix, the presets, the ROMs button while it is wanted, the mode button.
+        // The presets keep their width while the slider has 100 points; past that (the ROMs button
+        // in the bar) they give way first.
+        auto bar = b.removeFromTop(kBarH);
+        modeButton_.setBounds(bar.removeFromRight(kModeW));
+        bar.removeFromRight(12);
+        if (romsShown_) {
+            romsButton_.setBounds(bar.removeFromRight(140));
+            bar.removeFromRight(8);
+        }
+        title_.setBounds(bar.removeFromLeft(titleW(kBarTitle)));
+        bar.removeFromLeft(20);
+        const int mixW = m ? 48 + 100 + 10 + 96 + 12 : 0;
+        placePresets(bar.removeFromRight(std::clamp(bar.getWidth() - mixW, 120, kPresetsW)));
+        if (m) {
+            m->name.setBounds(bar.removeFromLeft(48));
+            m->control()->setBounds(bar.removeFromLeft(std::clamp(bar.getWidth() - 10 - 96 - 12, 0, 280)));
+            bar.removeFromLeft(10);
+            m->readout.setBounds(bar.removeFromLeft(96));
+        }
+    }
+    b.removeFromTop(4);
+    status_.setBounds(b.removeFromTop(20));
+}
+
+void Editor::layoutNative() {
+    stripBox_ = {};
+    if (proc_.hardwareMode() && panelView_) {
+        layoutHardware();
         return;
     }
+    title_.setFont(juce::FontOptions(kTitle, juce::Font::bold));
+    auto b = juce::Rectangle<int>(nativeW_, nativeH_).reduced(kPad);
+    auto top = b.removeFromTop(30);
+    if (panelView_) modeButton_.setBounds(top.removeFromRight(140).reduced(0, 2));
+    title_.setBounds(top);
     b.removeFromTop(12);
     if (stripShown()) {
         layoutStrip(b.removeFromTop(stripH()));
@@ -1432,10 +1498,11 @@ void Editor::timerCallback() {
             }
         }
         const int sc = row.sync ? proc_.syncChoice(i) : 0;
-        if (sc > 0 && used) text = Processor::syncChoices()[sc] + juce::String(juce::CharPointer_UTF8(" \xc2\xb7 ")) + text;
-        // a dropdown's readout that only says what the dropdown says ("Room 3", "1 AMBIENCE") is left blank
+        // a dropdown's readout that only says what the dropdown says ("Room 3", "1 AMBIENCE") is left blank;
+        // not while synced: the dropdown shows its own setting, the readout the tempo's ("1/8 · 240 ms")
         auto* list = row.useNamed ? row.named.get() : row.combo.get();
-        if (used && list && list->getText().isNotEmpty() && text.endsWith(list->getText())) text = {};
+        if (sc > 0 && used) text = Processor::syncChoices()[sc] + juce::String(juce::CharPointer_UTF8(" \xc2\xb7 ")) + text;
+        else if (used && list && list->getText().isNotEmpty() && text.endsWith(list->getText())) text = {};
         row.readout.setText(used ? text : juce::String(juce::CharPointer_UTF8("\xe2\x80\x94")), juce::dontSendNotification);
         if (row.prev) {   // a list's arrows go in the readout's column while it says nothing (it seldom does)
             const bool right = !row.sync && row.readout.getText().isEmpty();

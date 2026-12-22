@@ -1,0 +1,37 @@
+# dre2000's parameter table as saved sessions, presets and host automation see it.
+# Written by dre2000_params --update (shared/tests/param_snapshot.cpp, which says what may change).
+# param INDEX ID KIND MIN MAX DEFAULT [sync] [soft]; a Choice's names follow it, one a line.
+state_tag DRE2000KIT
+settings_name ReflecticonDRE2000
+inputs 1
+own_mix no
+midi_input no
+param 0 program Choice 0 7 0
+  choice 0 A REVERB
+  choice 1 B REVERB
+  choice 2 C REVERB
+  choice 3 D REVERB
+  choice 4 ECHO-1
+  choice 5 ECHO-2
+  choice 6 DELAY-1
+  choice 7 DELAY-2
+param 1 reverbTime Int 0 99 30
+param 2 erflLevel Int 0 9 5
+param 3 subRevLevel Int 0 9 0
+param 4 k1 Int 0 9 7
+param 5 k2 Int 0 9 5
+param 6 erflDelay Int 0 255 45 sync
+param 7 preDelay Int 0 255 67 sync
+param 8 subRevDelay Int 0 255 0 sync
+param 9 t1 Int 0 999 150 sync
+param 10 t2 Int 0 499 218 sync
+param 11 rtLow Choice 0 3 2
+  choice 0 x0.5
+  choice 1 x1.0
+  choice 2 x1.5
+  choice 3 x2.0
+param 12 rtHigh Choice 0 3 1
+  choice 0 x0.25
+  choice 1 x0.33
+  choice 2 x0.5
+  choice 3 x1.0

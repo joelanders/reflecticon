@@ -48,8 +48,12 @@ extern void m68ki_build_opcode_table(void);
 #include "m68kops.h"
 #include "m68kcpu.h"
 
-#include "m68kfpu.c"
-#include "m68kmmu.h" // uses some functions from m68kfpu.c which are static !
+/* DP Pro change (Reflecticon): Musashi's m68kfpu.c, its softfloat/ and its m68kmmu.h are left out. The
+   opcode table names these three, but calls them only on a 68030 or later (the FPU) or with a PMMU, and
+   the DP Pro's CPU32 runs as a 68020, which takes the line-F exception before it gets here, as these do. */
+void m68040_fpu_op0(void) { m68ki_exception_1111(); }
+void m68040_fpu_op1(void) { m68ki_exception_1111(); }
+void m68881_mmu_ops(void) { m68ki_exception_1111(); }
 
 /* ======================================================================== */
 /* ================================= DATA ================================= */

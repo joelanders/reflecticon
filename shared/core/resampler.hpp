@@ -73,7 +73,7 @@ public:
     // Output k is centred on input time k*down/up; phase 0's peak sits at
     // history index taps/2 - 1 and input sample n at history index
     // n + taps - 1, so the output lags by (taps - 1) - (taps/2 - 1) = taps/2
-    // input samples (checked by tests/resampler/resampler_quality.cpp).
+    // input samples (checked by shared/tests/resampler_check.cpp).
     double latency() const {
         return double(taps / 2) * double(up_) / double(down_);
     }

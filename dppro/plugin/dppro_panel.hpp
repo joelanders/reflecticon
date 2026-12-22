@@ -297,12 +297,14 @@ inline kit::PanelLayout dppro_layout() {
     }
     text(422.8f, 41.9f, "MIDI", kLavender, 2.0f);
 
-    // the power switch (item 27): a black rocker in its bezel; artwork, not driven
+    // the power switch (item 27): a black rocker in its bezel; artwork, not driven. The switch is symmetrical: the
+    // photograph sees into the bezel from the left and above (the rocker 4.5 mm from its left edge, 1.5 from its right),
+    // so the rocker is centred in it at its measured size
     path(434.5f, 8.5f, 453.0f, 31.5f, round_rect(434.5f, 8.5f, 453.0f, 31.5f, 0.6f), 0xff38363a);
     path(435.0f, 9.0f, 452.5f, 31.0f, round_rect(435.0f, 9.0f, 452.5f, 31.0f, 0.5f), 0xff0b0b0c);
-    path(439.5f, 12.8f, 451.0f, 25.5f, rect(439.5f, 12.8f, 451.0f, 25.5f), 0xff272629);
-    path(439.5f, 12.8f, 451.0f, 13.4f, rect(439.5f, 12.8f, 451.0f, 13.4f), 0xff4c4a4e);
-    path(439.5f, 25.5f, 451.0f, 29.0f, rect(439.5f, 25.5f, 451.0f, 29.0f), 0xff131214);
+    path(438.0f, 11.9f, 449.5f, 24.6f, rect(438.0f, 11.9f, 449.5f, 24.6f), 0xff272629);
+    path(438.0f, 11.9f, 449.5f, 12.5f, rect(438.0f, 11.9f, 449.5f, 12.5f), 0xff4c4a4e);
+    path(438.0f, 24.6f, 449.5f, 28.1f, rect(438.0f, 24.6f, 449.5f, 28.1f), 0xff131214);
     text(443.6f, 42.4f, "Power", kGrey, 2.0f);
     return L;
 }

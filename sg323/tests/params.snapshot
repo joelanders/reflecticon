@@ -1,0 +1,56 @@
+# sg323's parameter table as saved sessions, presets and host automation see it.
+# Written by sg323_params --update (shared/tests/param_snapshot.cpp, which says what may change).
+# param INDEX ID KIND MIN MAX DEFAULT [sync] [soft]; a Choice's names follow it, one a line.
+state_tag SG323KIT
+settings_name ReflecticonSG323
+inputs 2
+own_mix yes
+midi_input no
+param 0 inputLevel Float 0 10 2.5
+param 1 lfEq Float 0 1 1
+param 2 hfDecay Float 0 1 1
+param 3 directMix Float 0 1 0
+param 4 reverbMix Float 0 1 1
+param 5 room Choice 0 7 2
+  choice 0 Room 1
+  choice 1 Room 2
+  choice 2 Room 3
+  choice 3 Room 4
+  choice 4 Room 5
+  choice 5 Room 6
+  choice 6 Room 7
+  choice 7 Room 8
+param 6 predelay Choice 0 15 0 sync
+  choice 0 0 ms
+  choice 1 10 ms
+  choice 2 20 ms
+  choice 3 30 ms
+  choice 4 40 ms
+  choice 5 50 ms
+  choice 6 60 ms
+  choice 7 80 ms
+  choice 8 100 ms
+  choice 9 120 ms
+  choice 10 140 ms
+  choice 11 170 ms
+  choice 12 200 ms
+  choice 13 240 ms
+  choice 14 280 ms
+  choice 15 320 ms
+param 7 decay Choice 0 7 5
+  choice 0 0 (no reverb)
+  choice 1 1
+  choice 2 2
+  choice 3 3
+  choice 4 4
+  choice 5 5
+  choice 6 6
+  choice 7 7
+param 8 inputMute Bool 0 1 0
+param 9 dryOnly Bool 0 1 0
+param 10 reverbClear Bool 0 1 0
+param 11 modulation Bool 0 1 1
+param 12 hiss Bool 0 1 1
+param 13 unit Choice 0 1 0
+  choice 0 design values
+  choice 1 ravettel's unit

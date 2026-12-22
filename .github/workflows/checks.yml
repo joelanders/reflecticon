@@ -11,7 +11,11 @@
 #   - every machine's web module builds, and the test machine runs in Node set up as the page's
 #     AudioWorklet is (web/tests/node_check.mjs);
 #   - no ROM or firmware bytes in any machine's folder, shared/ or web/ (shared/tests/no_rom_bytes.py);
-#   - the macOS installer (install-macos.sh) parses as POSIX sh (the runner's sh is dash).
+#   - the macOS installer (install-macos.sh) parses as POSIX sh (the runner's sh is dash);
+#   - the kit's JUCE side compiles on macOS, Windows and Linux with plugin.yml's toolchains: one
+#     machine's plugin (the H910's, which needs no ROMs, so it boots) and its <machine>_editor_shot,
+#     whose `fit` then measures the editor; auval on macOS, pluginval on Windows and Linux. The full
+#     build of every machine (50-57 min) stays on tags (plugin.yml).
 name: Checks
 
 on:
@@ -22,6 +26,12 @@ on:
 
 permissions:
   contents: read
+
+env:
+  JUCE_VERSION: "8.0.14"   # as plugin.yml
+  # the machine whose plugin the plugin-* jobs build: its folder (the CMake target prefix). The H910's
+  # needs no ROMs, so the plugin boots and the editor and validators see a running machine.
+  KIT_PR_MACHINE: h910
 
 concurrency:
   group: checks-${{ github.ref }}
@@ -103,3 +113,144 @@ jobs:
           # the test machine's 16-byte delay table (shared/tests/stub: 10, 20, 40, 80 ms, then zeros)
           printf '\012\024\050\120\000\000\000\000\000\000\000\000\000\000\000\000' > stubrom/stub.bin
           node web/tests/node_check.mjs stub stubrom 2
+
+  # The kit's JUCE side (shared/juce: processor, editor, panel, editor_shot) and one machine's
+  # _plugin.cpp, built as plugin.yml builds them (same generators, compilers, JUCE tag and cache), so
+  # a compile error on any of the three shows on the pull request rather than at release. One
+  # machine and one format each (macOS also the AU, for auval): a few minutes, not plugin.yml's hour.
+  # The machine's row in machines.tsv (shared/machines.cmake) gives its product name and AU codes.
+  plugin-macos:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      JUCE_DIR: ${{ github.workspace }}/../JUCE
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Cache JUCE
+        id: juce
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.JUCE_DIR }}
+          key: juce-${{ env.JUCE_VERSION }}
+
+      - name: Fetch JUCE
+        if: steps.juce.outputs.cache-hit != 'true'
+        run: git clone --depth 1 --branch "$JUCE_VERSION" https://github.com/juce-framework/JUCE.git "$JUCE_DIR"
+
+      # arm64 alone, not plugin.yml's universal build: the same code, half the compiling
+      - name: Build the plugin (AU, VST3) and its editor_shot
+        run: |
+          cmake -S . -B build-plugin -G "Unix Makefiles" \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DFETCHCONTENT_SOURCE_DIR_JUCE="$JUCE_DIR"
+          awk -F'\t' -v m="$KIT_PR_MACHINE" '$1 == m { print "PRODUCT=" $2; print "AU=" $10 " " $5 " " $4 }' \
+            build-plugin/machines.tsv >> "$GITHUB_ENV"
+          cmake --build build-plugin -j "$(sysctl -n hw.ncpu)" \
+            --target "${KIT_PR_MACHINE}_AU" "${KIT_PR_MACHINE}_VST3" "${KIT_PR_MACHINE}_editor_shot"
+
+      - name: Every editor page fits 1512 x 900 points
+        run: build-plugin/$KIT_PR_MACHINE/${KIT_PR_MACHINE}_editor_shot_artefacts/Release/${KIT_PR_MACHINE}_editor_shot fit
+
+      - name: Validate the AU
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build-plugin/$KIT_PR_MACHINE/${KIT_PR_MACHINE}_artefacts/Release/AU/$PRODUCT.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -v $AU
+
+  plugin-windows:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      JUCE_DIR: ${{ github.workspace }}\..\JUCE
+      PLUGINVAL_VERSION: "v1.0.4"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Cache JUCE
+        id: juce
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.JUCE_DIR }}
+          key: juce-windows-${{ env.JUCE_VERSION }}
+
+      - name: Fetch JUCE
+        if: steps.juce.outputs.cache-hit != 'true'
+        run: git clone --depth 1 --branch "$JUCE_VERSION" https://github.com/juce-framework/JUCE.git "$(cygpath -u "$JUCE_DIR")"
+
+      - name: Build the plugin (VST3) and its editor_shot
+        run: |
+          cmake -S . -B build-plugin -G "Visual Studio 17 2022" -A x64 \
+            -DFETCHCONTENT_SOURCE_DIR_JUCE="$(cygpath -m "$JUCE_DIR")"
+          awk -F'\t' -v m="$KIT_PR_MACHINE" '$1 == m { print "PRODUCT=" $2 }' build-plugin/machines.tsv >> "$GITHUB_ENV"
+          cmake --build build-plugin --config Release --parallel 4 \
+            --target "${KIT_PR_MACHINE}_VST3" "${KIT_PR_MACHINE}_editor_shot"
+
+      - name: Every editor page fits 1512 x 900 points
+        run: build-plugin/$KIT_PR_MACHINE/${KIT_PR_MACHINE}_editor_shot_artefacts/Release/${KIT_PR_MACHINE}_editor_shot.exe fit
+
+      - name: Validate the VST3
+        run: |
+          curl -fsSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/$PLUGINVAL_VERSION/pluginval_Windows.zip"
+          echo "c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab  pluginval.zip" | sha256sum -c
+          7z x -y -opluginval pluginval.zip > /dev/null   # the runner image has no unzip
+          ./pluginval/pluginval.exe --strictness-level 5 --skip-gui-tests --timeout-ms 300000 \
+            --validate "build-plugin/$KIT_PR_MACHINE/${KIT_PR_MACHINE}_artefacts/Release/VST3/$PRODUCT.vst3"
+
+  plugin-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      JUCE_DIR: ${{ github.workspace }}/../JUCE
+      PLUGINVAL_VERSION: "v1.0.4"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build unzip xvfb \
+            clang \
+            libasound2-dev libfreetype-dev libfontconfig1-dev \
+            libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev \
+            libgl1-mesa-dev
+
+      - name: Cache JUCE
+        id: juce
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.JUCE_DIR }}
+          key: juce-linux-${{ env.JUCE_VERSION }}
+
+      - name: Fetch JUCE
+        if: steps.juce.outputs.cache-hit != 'true'
+        run: git clone --depth 1 --branch "$JUCE_VERSION" https://github.com/juce-framework/JUCE.git "$JUCE_DIR"
+
+      - name: Build the plugin (VST3) and its editor_shot
+        run: |
+          cmake -S . -B build-plugin -G Ninja \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DFETCHCONTENT_SOURCE_DIR_JUCE="$JUCE_DIR"
+          awk -F'\t' -v m="$KIT_PR_MACHINE" '$1 == m { print "PRODUCT=" $2 }' build-plugin/machines.tsv >> "$GITHUB_ENV"
+          cmake --build build-plugin --parallel "$(nproc)" \
+            --target "${KIT_PR_MACHINE}_VST3" "${KIT_PR_MACHINE}_editor_shot"
+
+      # under a virtual display, as pluginval is: JUCE's GUI side may open one
+      - name: Every editor page fits 1512 x 900 points
+        run: xvfb-run --auto-servernum build-plugin/$KIT_PR_MACHINE/${KIT_PR_MACHINE}_editor_shot_artefacts/Release/${KIT_PR_MACHINE}_editor_shot fit
+
+      - name: Validate the VST3
+        run: |
+          curl -fsSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/$PLUGINVAL_VERSION/pluginval_Linux.zip"
+          echo "c01c49d8063965c4c2dea8324468336768f5c9139e0b1caebde14c2400b55352  pluginval.zip" | sha256sum -c
+          unzip -q pluginval.zip -d pluginval
+          xvfb-run --auto-servernum ./pluginval/pluginval --strictness-level 5 --skip-gui-tests --timeout-ms 300000 \
+            --validate "build-plugin/$KIT_PR_MACHINE/${KIT_PR_MACHINE}_artefacts/Release/VST3/$PRODUCT.vst3"

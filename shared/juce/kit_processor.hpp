@@ -76,6 +76,9 @@ public:
     int syncChoice(size_t i) const;
     // Work out the values the machine gets (any thread); the host's next poll applies them.
     void updateSynced();
+    // The machine's step and limit for each synced parameter, from its readouts (message thread; the
+    // timer calls it before updateSynced()).
+    void refreshSyncLimits();
 
 private:
     void timerCallback() override;
@@ -104,7 +107,11 @@ private:
         size_t index = 0;
         const std::atomic<float>* knob = nullptr;
         const std::atomic<float>* choice = nullptr;
+        const std::atomic<float>* by = nullptr;   // Param::sync_by's value: the table a coded time's note is looked up in
+        std::atomic<double> unit{0.0};            // the machine's step and limit for it now (Host::sync_limits)
+        std::atomic<float> top{-1.0f};
         std::atomic<float> value{0.0f};
+        std::atomic<bool> held{false};            // value is one to wait at while the step is not known (a session's, or the last sent)
     };
     std::vector<std::unique_ptr<Synced>> synced_;
     std::atomic<double> bpm_{0.0};   // the host's tempo, 0 until a block has told us

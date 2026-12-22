@@ -12,6 +12,8 @@
 #pragma once
 #include "panel.hpp"
 #include "roms.hpp"
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -34,6 +36,9 @@ struct Param {
     bool momentary = false;             // Bool: a push button, on while held (momentary())
     std::string button;                 // its label
     bool tempo_sync = false;            // a time (ms) or rate (Hz) the host tempo may set (tempo_sync())
+    double sync_unit = 1;               // tempo_sync: real ms (or Hz) in one ms (or Hz) of the unit's own count
+    float (*sync_code)(double ms, float by) = nullptr;   // tempo_sync on a coded time (tempo_sync_code())
+    std::string sync_by;                // ... the parameter whose value picks the code's table (the program)
     bool soft = false;                  // a slot the machine's setting gives its meaning (soft()): named by
                                         // Readouts::label
     bool hidden = false;                // a host parameter the editor never shows (one that does nothing on this computer)
@@ -63,11 +68,47 @@ inline void momentary(std::vector<Param>& params, std::initializer_list<std::pai
 }
 
 // Times in ms, or rates in Hz (one cycle per note), that may follow the host tempo: each gets a
-// Sync menu (off or a note value).
-inline void tempo_sync(std::vector<Param>& params, std::initializer_list<const char*> ids) {
+// Sync menu (off or a note value). `unit`: how many real ms (or Hz) one of the unit's own is, where
+// its count is not a true millisecond: the DRE-2000's ms is 32 frames at 31,468.75 Hz, so
+// unit = 32000 / 31468.75 (1.0169), and a quarter note at 120 BPM sets it to 492, which lasts 500 ms.
+inline void tempo_sync(std::vector<Param>& params, std::initializer_list<const char*> ids, double unit = 1.0) {
     for (auto* id : ids)
         for (auto& p : params)
-            if (p.id == id) p.tempo_sync = true;
+            if (p.id == id) p.tempo_sync = true, p.sync_unit = unit;
+}
+
+// Times the unit keeps as codes, not ms (a predelay knob's 16 steps, a firmware byte): `code(ms, by)`
+// gives the code whose time comes nearest `ms`, in the unit's own ms (`unit` as tempo_sync's), where
+// `by` is the value of the parameter `by_id` when the code's table depends on it (the program), 0 when
+// none is named.
+inline void tempo_sync_code(std::vector<Param>& params, std::initializer_list<const char*> ids,
+                            float (*code)(double ms, float by), const char* by_id = nullptr, double unit = 1.0) {
+    tempo_sync(params, ids, unit);
+    for (auto* id : ids)
+        for (auto& p : params)
+            if (p.id == id) p.sync_code = code, p.sync_by = by_id ? by_id : "";
+}
+
+// The value a tempo-synced parameter takes for a note `beats` quarter notes long at `bpm`: a time
+// (ms) is the note's length, a rate (Hz) one cycle per note, in the unit's own count (sync_unit, or
+// `unit` where the machine's setting gives it: Readouts::sync_unit), or the code nearest that time
+// (sync_code, given `by`, the value of sync_by); within the parameter's range and below `top` where
+// the machine's setting sets a lower limit (Readouts::Choice::top), whole for an Int or a Choice.
+inline float synced_value(const Param& p, double bpm, double beats, float by = 0, double unit = 0, float top = -1) {
+    const double x = (p.unit == "Hz" ? bpm / 60.0 / beats : 60000.0 / bpm * beats) / (unit > 0 ? unit : p.sync_unit);
+    const double hi = top >= p.min && top < p.max ? double(top) : double(p.max);
+    float v = float(std::clamp(p.sync_code ? double(p.sync_code(x, by)) : x, double(p.min), hi));
+    if (p.kind == Param::Int || p.kind == Param::Choice) v = std::round(v);
+    return v;
+}
+
+// The code nearest `ms` in a table of the unit's own times, in code order (a helper for sync_code).
+template <size_t N>
+inline float nearest_code(const double (&ms_of)[N], double ms) {
+    size_t best = 0;
+    for (size_t i = 1; i < N; i++)
+        if (std::abs(ms_of[i] - ms) < std::abs(ms_of[best] - ms)) best = i;
+    return float(best);
 }
 
 // Soft parameters: slots whose meaning the machine's current setting gives (an algorithm's parameter
@@ -164,6 +205,12 @@ struct Readouts {
         Columns columns;      // its menu's columns: a heading per name, or empty
     };
     std::shared_ptr<const std::vector<Choice>> choices;
+    // Optional, per parameter in table order: for a tempo-synced parameter whose step the machine's
+    // setting decides (an algorithm whose delay counts 2 ms a step, another's 1), the real ms (or Hz)
+    // in one step now; 0 or missing: Param::sync_unit; NaN: not known now (a memory is loading, which
+    // may change it): the synced value waits as it is. A synced value also stays at or below its
+    // Choice::top, so the unit is never asked for more than it takes.
+    std::vector<double> sync_unit;
     // Info::units: how the processors are joined now, as shared/core/routing.hpp reads it ("In:A>B:Out"), or "" (no
     // drawing); per Units::Unit, what its card says where its program's list is not shown ("joined to C"), or "".
     std::string routing;
