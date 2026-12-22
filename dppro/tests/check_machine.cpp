@@ -780,6 +780,73 @@ int main(int argc, char** argv) {
         check(lit(*m1, dpproplug::LedBypassA) && more.empty(), "and it stands (its LED lit), nothing else offered" + more);
     }
 
+    std::printf("9. the I/O page: Input Level, Output Level, make-up\n");
+    if (want(9)) {
+        std::string err;
+        const int input = param("input"), output = param("output"), makeUp = param("makeUp");
+        auto m = t.boot(roms, "", &err);
+        m->prepare(48000, 512);
+        auto v = defaults();
+        m->set_params(v);
+        adopt(*m, v);
+        auto set = [&](int i, float x) {
+            v[size_t(i)] = x;
+            m->set_params(v);
+            run(*m, 0.3);
+            adopt(*m, v);
+        };
+        // the louder output's peak for an impulse on both inputs, through the 3000 Serial Template (No Effect on both
+        // chips: unity)
+        auto peak = [&](float impulse) {
+            const auto out = run(*m, 0.5, impulse);
+            float pk = 0;
+            for (float x : out) pk = std::max(pk, std::fabs(x));
+            run(*m, 0.3);
+            return pk;
+        };
+        auto near = [](float a, float b) { return std::fabs(a - b) < 0.02f * std::max(0.05f, std::fabs(b)); };
+        set(kEffect, 128);
+        const auto r0 = m->readouts();
+        const float base = peak(0.25f);
+        set(input, -6.0206f);
+        const float in6 = peak(0.25f);
+        set(output, 6.0206f);
+        const float both = peak(0.25f);
+        set(output, 0.0f);
+        set(makeUp, 1.0f);
+        const float made = peak(0.25f);
+        char b[200];
+        std::snprintf(b, sizeof b, "an impulse of 0.25: %.3f; Input -6 dB %.3f; with Output +6 dB %.3f; Input -6 dB, make-up on %.3f",
+                      double(base), double(in6), double(both), double(made));
+        check(base > 0.2f && near(in6, base / 2) && near(both, base) && near(made, base), b);
+        check(r0.param[size_t(input)] == "+0.0 dB" && m->readouts().param[size_t(input)] == "-6.0 dB" &&
+                  m->readouts().param[size_t(output)] == "+0.0 dB",
+              "readouts: [" + r0.param[size_t(input)] + "], then [" + m->readouts().param[size_t(input)] + "]");
+        // before the converters: +12 dB on an impulse of 0.5 clips at their full scale (unclipped it would come out
+        // near 1.73, as the 0.25 impulse comes out at 0.217: the rate bridge's filters spread it; they overshoot a
+        // clipped one a little), and make-up brings the clipped level down again, not the impulse's own
+        set(input, 12.0f);
+        const float hot = peak(0.5f);
+        set(makeUp, 0.0f);
+        const float hot_raw = peak(0.5f);
+        std::snprintf(b, sizeof b, "Input +12 dB on an impulse of 0.5: %.3f (clipped at the converters); with make-up %.3f", double(hot_raw), double(hot));
+        check(hot_raw < 1.1f && hot_raw > 0.9f && near(hot, hot_raw / 3.981f), b);
+        // the Headroom meter's Analog Input reading is past the knob: a sine at -4.4 dBFS lights the 6 dB LED, not the
+        // 3; with Input +6 dB the 0 dB LED too
+        set(input, 0.0f);
+        auto leds = [&]() {
+            run_sine(*m, 0.4, 0.6f);
+            const auto s = m->panel();
+            std::string on;
+            for (int k = 0; k < 6; k++) on += s.leds[size_t(dpproplug::LedHeadroomL + k)] ? '*' : '.';
+            return on;
+        };
+        const std::string at0 = leds();
+        set(input, 6.0f);
+        const std::string at6 = leds();
+        check(at0 == "..****" && at6 == "******", "Headroom L for a sine at -4.4 dBFS (0 dB first): Input 0 dB [" + at0 + "], +6 dB [" + at6 + "]");
+    }
+
     std::printf("%s (%d failed)\n", fails ? "FAIL" : "ok", fails);
     return fails ? 1 : 0;
 }

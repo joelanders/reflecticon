@@ -26,6 +26,9 @@
 // standing in for the analog output stage's coupling, which no document gives (core/SOURCE.md, "Output
 // coupling"). Without it the effects' truncation DC (over 1 LSB on 77 of the 134 ROM effects) reached the host.
 //
+// Input Level (set_input_gain): the front panel's knob, a plain gain on both inputs before the converters, which
+// clip at full scale (core/SOURCE.md, "Input Level"). It glides to a new setting over about 10 ms.
+//
 // The panel (Machine::panel_key): a key or a Value knob detent goes to the unit as the panel's serial line
 // sends it. A key moves both chips' load generations (the panel may load or edit anything), and the driver
 // sends nothing of the host's until the keys have been quiet for kQuiet; the host then adopts what the OS holds
@@ -45,8 +48,10 @@
 #include "../../shared/core/seqlock.hpp"
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -227,6 +232,8 @@ public:
     }
     // The output coupling's corner: a stand-in (core/SOURCE.md, "Output coupling").
     static constexpr double kCouplingHz = 1.0;
+    // The Input Level knob, as a gain (1 = unity: the host's full scale meets the converters' full scale).
+    void set_input_gain(float g) { gain_in_.store(g, std::memory_order_relaxed); }
     // The host's latency: the rate bridge and the converters' path through the machine (kDryPath frames at the
     // machine's rate: an input sample reaches the output that many frames later on a dry setting).
     long latency() const { return bridge_.latency() + std::lround(kDryPath * double(bridge_rate_) / double(kRate)); }
@@ -270,13 +277,18 @@ public:
             return;
         }
         const float* ins[2] = {in[0], in[1] ? in[1] : in[0]};
-        bridge_.process(ins, out_l, out_r, n, [this](const float* const* x, float* l, float* r, int count) {
+        const float gain = gain_in_.load(std::memory_order_relaxed);
+        if (std::isnan(gain_now_)) gain_now_ = gain;   // the first block: no glide from unity
+        bridge_.process(ins, out_l, out_r, n, [this, gain](const float* const* x, float* l, float* r, int count) {
             int i = 0;
             while (i < count) {
                 const int to_tick = int(kTick - u_->frames() % kTick);
                 const int k = std::min(count - i, to_tick);
                 float iv[2 * kTick], ov[2 * kTick];
-                for (int j = 0; j < k; j++) iv[2 * j] = x[0][i + j], iv[2 * j + 1] = x[1][i + j];
+                for (int j = 0; j < k; j++) {
+                    gain_now_ += (gain - gain_now_) * kGainGlide;
+                    iv[2 * j] = x[0][i + j] * gain_now_, iv[2 * j + 1] = x[1][i + j] * gain_now_;
+                }
                 u_->run(size_t(k), iv, ov);
                 for (int j = 0; j < k; j++)
                     l[i + j] = float(coupling_.run(0, ov[2 * j])), r[i + j] = float(coupling_.run(1, ov[2 * j + 1]));
@@ -567,6 +579,9 @@ private:
     std::vector<uint8_t> loaded_;   // the RAM image the unit booted from (state), or empty
     kit::RateBridgeT<32> bridge_;
     kit::Coupling<2> coupling_;   // the output coupling, L and R (kCouplingHz)
+    std::atomic<float> gain_in_{1.0f};               // Input Level (set_input_gain)
+    float gain_now_ = std::numeric_limits<float>::quiet_NaN();   // audio thread: where its glide stands
+    static constexpr float kGainGlide = 1.0f / 480.0f;  // a one-pole step a frame: a 10 ms time constant at 48 kHz
     int bridge_rate_ = int(kRate);
     kit::PanelKeyQueue<64> keyq_;
     kit::Mailbox<Wants> mailbox_;

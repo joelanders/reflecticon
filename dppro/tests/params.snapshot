@@ -218,3 +218,6 @@ param 208 bypassA Bool 0 1 0
 param 209 soloA Bool 0 1 0
 param 210 bypassB Bool 0 1 0
 param 211 soloB Bool 0 1 0
+param 212 input Float -20 20 0
+param 213 output Float -20 20 0
+param 214 makeUp Bool 0 1 0

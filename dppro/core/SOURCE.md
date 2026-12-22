@@ -83,9 +83,25 @@ documented output coupling, the DP/4+ board's 0.78 Hz (`dp4/core/analog.h`; a di
 carries over), and far enough below the band to leave it alone (-0.01 dB at 20 Hz), while a held DC dies in about
 a second.
 
+## Input Level
+
+**(2026-12-19, `core/engine.hpp`, `set_input_gain`; `plugin/dppro_machine.cpp`.)** The front panel's Input Level knob
+(one knob for both channels) is a plain gain on both inputs before the converters, which clip at full scale. With it
+straight up, where the Reference Manual advises leaving it ("best signal-to-noise performance"), the gain is unity and
+the host's 0 dBFS meets the converters' full scale, as before the knob was modelled. No DP Pro schematic is to hand,
+so the knob's real range and law are not known: the plugin's runs -20 to +20 dB, 0 dB at the middle of its travel.
+The plugin adds an Output Level after the converters (the unit has none) and a make-up switch that raises the output
+by as much as Input Level lowers the input. Both glide to a new setting over about 10 ms.
+
+Why it matters: the effects' arithmetic saturates (the ESP2's adds, shifts and MAC outputs), and a hot input clips
+inside the effects before the converters do. In a sweep of the 134 ROM effects with a drum-like test signal, 130 ran
+clean at -12 dBFS peaks and 34 at 0 dBFS; the parallel routings add up to 6 dB of their own. The manual's advice,
+peaks just under the red Headroom LEDs with the knob straight up, is the same: the Headroom meter's Analog Input
+reading is past the knob.
+
 ## Not modelled
 
-The analog stages (input and output, the -10/+4 switch, the Input Level knob; but see Output coupling), the digital I/O option, MIDI (in,
-out, program changes, controllers), the foot switches, the converters' own delay. The plugin's input meets the
-converters at full scale. The Headroom meter is the plugin's own (`dppro_machine.cpp`), metering what the converters
-get and send.
+The analog stages (input and output, the -10/+4 switch; but see Output coupling and Input Level), the digital I/O
+option, MIDI (in, out, program changes, controllers), the foot switches, the converters' own delay. The Headroom meter
+is the plugin's own (`dppro_machine.cpp`), metering what the converters get (past Input Level) and send (before
+Output Level).
