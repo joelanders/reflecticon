@@ -365,7 +365,7 @@ inline kit::PanelLayout h3000_layout() {
             add(e);
         }
     }
-    label(231.5f, 265.8f, "CLIP", 1.9f, 4.0f);
+    label(233.5f, 265.8f, "CLIP", 1.9f, 4.0f);   // midway between the columns (the photograph leans: its columns' tops sit to the left)
     label(235.0f, 364.5f, "INPUT LEVELS", 1.9f, 15.4f);
     key(238.5f, 430.5f, 17.3f, 17.3f, Key::KLevels, E::DarkPad, "l");   // callout 9
     label(238.0f, 472.5f, "LEVELS", 2.55f, 10.1f);
