@@ -1,0 +1,49 @@
+# h949's parameter table as saved sessions, presets and host automation see it.
+# Written by h949_params --update (shared/tests/param_snapshot.cpp, which says what may change).
+# param INDEX ID KIND MIN MAX DEFAULT [sync] [soft]; a Choice's names follow it, one a line.
+state_tag H949KIT
+settings_name ReflecticonH949
+inputs 1
+own_mix no
+midi_input yes
+param 0 function Choice 0 7 0
+  choice 0 NORM
+  choice 1 EXTEND
+  choice 2 µPC SHARP
+  choice 3 µPC FLAT
+  choice 4 DELAY
+  choice 5 RANDOM
+  choice 6 FLANGE
+  choice 7 REVERSE
+param 1 algorithm Choice 0 1 1
+  choice 0 1
+  choice 1 2
+param 2 manual Float 0 10 4.285714
+param 3 controlMode Choice 0 2 0
+  choice 0 MANUAL
+  choice 1 KEYBOARD
+  choice 2 CV+MAN
+param 4 cvIn Float 0 10 0
+param 5 main625 Bool 0 1 0
+param 6 main125 Bool 0 1 0
+param 7 main25 Bool 0 1 0
+param 8 main50 Bool 0 1 0
+param 9 main100 Bool 0 1 0
+param 10 main200 Bool 0 1 0
+param 11 dly625 Bool 0 1 0
+param 12 dly125 Bool 0 1 0
+param 13 dly25 Bool 0 1 0
+param 14 dly50 Bool 0 1 0
+param 15 dly100 Bool 0 1 0
+param 16 dly200 Bool 0 1 0
+param 17 repeat Bool 0 1 0
+param 18 fbMain Float 0 10 0
+param 19 fbDelayOnly Float 0 10 0
+param 20 eqLow Float -5 5 0
+param 21 eqHigh Float -5 5 0
+param 22 inputLevel Float 0 10 10
+param 23 line Bool 0 1 1
+param 24 outputs Choice 0 2 0
+  choice 0 MAIN left, DELAY ONLY right
+  choice 1 MAIN on both
+  choice 2 DELAY ONLY on both

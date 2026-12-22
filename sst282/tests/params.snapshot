@@ -1,0 +1,44 @@
+# sst282's parameter table as saved sessions, presets and host automation see it.
+# Written by sst282_params --update (shared/tests/param_snapshot.cpp, which says what may change).
+# param INDEX ID KIND MIN MAX DEFAULT [sync] [soft]; a Choice's names follow it, one a line.
+state_tag SST282KIT
+settings_name ReflecticonSST282
+inputs 1
+own_mix yes
+midi_input no
+param 0 inputLevel Float 0 1 1
+param 1 lfCut Float 0 1 0
+param 2 hfCut Float 0 1 0
+param 3 direct Float 0 1 0
+param 4 taps12 Float 0 1 1
+param 5 taps34 Float 0 1 1
+param 6 taps56 Float 0 1 1
+param 7 taps78 Float 0 1 1
+param 8 feedback Float 0 1 0.75
+param 9 mixed Bool 0 1 1
+param 10 mode Choice 0 1 0
+  choice 0 Reverb
+  choice 1 Echo
+param 11 program Choice 0 15 0
+  choice 0 Room 1
+  choice 1 Room 2
+  choice 2 Room 3
+  choice 3 Room 4
+  choice 4 Comb 6
+  choice 5 Comb 10
+  choice 6 Comb 22
+  choice 7 Comb 38
+  choice 8 Fatty
+  choice 9 Cloud
+  choice 10 Slap 1
+  choice 11 Slap 2
+  choice 12 Echo
+  choice 13 Space repeats 2
+  choice 14 Space repeats 3
+  choice 15 Space repeats 4
+param 12 decay Choice 0 1 0
+  choice 0 Medium
+  choice 1 Long
+param 13 echoMs Float 1 255 100 sync
+param 14 modulation Bool 0 1 1
+param 15 refSag Bool 0 1 0

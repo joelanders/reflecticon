@@ -23,7 +23,6 @@ ALLOW = {
     "shared/chips/z80/z80.h": "the vendored Z80 core's flag lookup table (floooh, zlib licence)",
     "ensoniq/cpu6303/hd6303.hpp": "the 6303 core's cycles per opcode, from MAME's m6801 core (BSD-3)",
     "dppro/core/musashi/m68kcpu.c": "Musashi's shift and rotate masks (Karl Stenerud, MIT licence)",
-    "dppro/core/musashi/softfloat/softfloat-macros": "SoftFloat's leading-zero count table (John R. Hauser, its own licence)",
 }
 
 # The panel fonts (shared/fonts) are binary: one passes when its SHA1 is in shared/fonts/README.md's table, next to

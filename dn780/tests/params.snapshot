@@ -1,0 +1,28 @@
+# dn780's parameter table as saved sessions, presets and host automation see it.
+# Written by dn780_params --update (shared/tests/param_snapshot.cpp, which says what may change).
+# param INDEX ID KIND MIN MAX DEFAULT [sync] [soft]; a Choice's names follow it, one a line.
+state_tag DN780KIT
+settings_name ReflecticonDN780
+inputs 1
+own_mix no
+midi_input no
+param 0 program Choice 0 9 0
+  choice 0 Hall
+  choice 1 Plate
+  choice 2 Chamber
+  choice 3 Room
+  choice 4 Alive
+  choice 5 Non-Linear
+  choice 6 Reverse
+  choice 7 Delay
+  choice 8 ADT
+  choice 9 Multitap Echo
+param 1 predelay Int 0 255 22 sync
+param 2 pattern Int 0 9 9
+param 3 level Int 0 9 5
+param 4 lf Int 0 14 7
+param 5 hf Int 0 14 7
+param 6 decay Int 0 26 11
+param 7 size Int 0 11 1
+param 8 calibrated Bool 0 1 0
+param 9 inputLevel Float 0 10 5

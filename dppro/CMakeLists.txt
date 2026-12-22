@@ -15,14 +15,13 @@ add_custom_command(
     COMMENT "Musashi: generating the 680x0 opcode tables")
 set(DPPRO_C_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/core/musashi/m68kcpu.c
-    ${DPPRO_GEN}/m68kops.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/core/musashi/softfloat/softfloat.c)
+    ${DPPRO_GEN}/m68kops.c)
 add_library(dppro_core STATIC ${DPPRO_C_SOURCES}
     ${CMAKE_CURRENT_SOURCE_DIR}/core/unit.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/core/esp2/esp2.cpp)
 target_include_directories(dppro_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core ${CMAKE_CURRENT_SOURCE_DIR}/core/musashi ${DPPRO_GEN})
 target_compile_definitions(dppro_core PUBLIC MUSASHI_CNF="m68kconf_dppro.h")
-# Musashi and SoftFloat as their authors wrote them (their warnings are theirs)
+# Musashi as its author wrote it (its warnings are its own)
 # -fno-common: Musashi's large tentative definitions (the opcode table) go to .bss, not the common section, whose
 # size-derived alignment the macOS linker warns about
 set_source_files_properties(${DPPRO_C_SOURCES} PROPERTIES COMPILE_OPTIONS "$<IF:$<C_COMPILER_ID:MSVC>,/w,-w;-fno-common>")
