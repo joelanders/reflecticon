@@ -65,7 +65,7 @@ footer { max-width: 760px; margin: 0 auto; padding: 8px 16px 32px; }
 .hwpanel .led .glow { fill: var(--c); opacity: 0; }
 .hwpanel .led.on .glow { opacity: calc(var(--lv) * 0.35); filter: blur(0.6px); }
 .hwpanel .led .hi { fill: #fff; opacity: 0.18; }
-.hwpanel .digit path, .hwpanel .alpha line { fill: var(--c); stroke: var(--c); opacity: 0.05; }
+.hwpanel .digit path, .hwpanel .alpha line { fill: var(--c); stroke: var(--c); opacity: 0; }   /* dead-front: unlit segments don't show */
 .hwpanel .digit path { stroke: none; }
 .hwpanel .alpha line { fill: none; }
 .hwpanel .digit path.on, .hwpanel .alpha line.on { opacity: 1; filter: drop-shadow(0 0 0.5px var(--c)); }
@@ -92,6 +92,9 @@ footer { max-width: 760px; margin: 0 auto; padding: 8px 16px 32px; }
 .hwpanel .key.k-SquareDisc .disc-shadow { fill: rgba(0, 0, 0, 0.3); }
 .hwpanel .key.k-SquareDisc .disc-top { fill: var(--cap); }
 .hwpanel .key.k-SquareDisc .legend { fill: var(--ink); }
+.hwpanel .key.k-SlopedFront .cap, .hwpanel .key.k-StadiumDish .cap { fill: var(--cap); stroke: #000; stroke-opacity: 0.6; stroke-width: 0.2; }
+.hwpanel .key.k-SlopedFront .front { fill: rgba(0, 0, 0, 0.22); }
+.hwpanel .key.k-SlopedFront .legend, .hwpanel .key.k-StadiumDish .legend { fill: var(--ink); }
 .hwpanel .key.down .cap, .hwpanel .key.latched .cap, .hwpanel .key.locked .cap { filter: brightness(0.82); }
 .hwpanel .key.driver .cap { stroke: var(--accent); stroke-width: 0.45; }
 .hwpanel .knob, .hwpanel .encoder, .hwpanel .switch.live { cursor: ns-resize; }

@@ -175,10 +175,7 @@ void paintSeg7(Graphics &g, Rectangle<float> cell, uint8_t segs, Colour on) {
             g.fillPath(p);
             g.setColour(on.withAlpha(0.6f));
             g.strokePath(p, juce::PathStrokeType(0.35f * uy));
-        } else {
-            g.setColour(on.withAlpha(0.06f));
-            g.fillPath(p);
-        }
+        }   // dead-front: an unlit segment does not show through the filter
     }
 }
 

@@ -114,10 +114,10 @@ inline kit::PanelLayout dre2000_layout() {
         e.x = x, e.y = y, e.w = w, e.h = h, e.id = id, e.style = E::Printed, e.hotkey = hotkey;
         add(e);
     };
-    auto digit = [&](float x, float y, int id) {
+    auto digit = [&](float x, float y, int id, float w = 9.3f, float h = 14.0f) {
         E e;
         e.kind = E::Digit;
-        e.x = x, e.y = y, e.w = 9.3f, e.h = 14.0f, e.id = id, e.size = 1.3f;
+        e.x = x, e.y = y, e.w = w, e.h = h, e.id = id, e.size = 1.3f;
         add(e);
     };
     // a caption over a group: a printed bracket (a rule with its ends turned down) broken by the caption
@@ -141,12 +141,16 @@ inline kit::PanelLayout dre2000_layout() {
                    white = 0xfff2f2f0, darkInk = 0xff2a2a2a;
 
     // ---- the case: the logo strip (the maker's name left off), the recessed key field, DIGITAL ----
-    plate(9.0f, 30.0f, 152.0f, 266.0f, 0xffbcbdb9, 3.0f, 2);   // the membrane, set into the case
-    text(14.0f, 21.0f, "DIGITAL REVERBERATOR", 2.3f, E::Left, 0xff303030);
+    // the membrane, set into the case: its cut-out's corners ~1.8 mm (2000A, PCM and sn1184 close up)
+    plate(9.0f, 30.0f, 152.0f, 266.0f, 0xffbcbdb9, 1.8f, 2);
+    // DIGITAL REVERBERATOR: small letter-spaced capitals, ~1.9 mm, ending ~1.9 mm left of the badge, about
+    // 41 mm long, no rule (sn1184, PCM, foleytronics; the maker's name further left is left off)
     {
-        std::string d;
-        rect(d, 52.0f, 20.85f, 100.4f, 21.15f);
-        path(d, 52.0f, 20.85f, 100.4f, 21.15f, 0xff303030);
+        E t;
+        t.kind = E::Text;
+        t.x = 99.9f, t.y = 20.95f, t.text = "DIGITAL REVERBERATOR", t.size = 1.85f, t.style = E::Right, t.colour = 0xff303030;
+        t.tracking = 0.18f;
+        add(t);
     }
     plate(101.4f, 17.3f, 53.0f, 7.3f, 0xff3a66c8, 0.2f);
     {
@@ -218,7 +222,7 @@ inline kit::PanelLayout dre2000_layout() {
         text(19.6f + 17.1f * k, 57.0f, hr[k], 2.3f, E::Centre, white);
     }
     text(135.95f, 57.0f, "BUZZER", 2.2f, E::Right);
-    plate(137.45f, 45.0f, 15.2f, 14.5f, dark);
+    plate(137.45f, 45.0f, 15.2f, 14.5f, grey);   // the keypad's grey (all four remotes)
     text(145.05f, 57.0f, "ON/OFF", 2.0f, E::Centre, white);
     key(137.45f, 45.0f, 15.2f, 14.5f, 0x01);
     led(140.45f, 48.2f, LedBuzzer);
@@ -249,17 +253,25 @@ inline kit::PanelLayout dre2000_layout() {
     bracket(91.6f, 152.9f, 118.5f, "DELAY TIME");
     auto window = [&](float x0, float x1) {
         E e;
-        e.kind = E::Window;
+        e.kind = E::Window, e.style = E::WindowGlassPrint;   // the LED modules show through it; SEC and m SEC are printed on it
         e.x = x0, e.y = wy, e.w = x1 - x0, e.h = wh, e.colour = 0xff2a2a2a;
         add(e);
     };
     window(14.0f, 46.1f);
     window(48.8f, 89.1f);
     window(91.6f, 152.9f);
+    // each digit its own LED module: a slanted face a little lighter than the window, 13.4 mm across and 15 mm
+    // high, its top 2 mm to the right of its foot, gaps between them; the digit about 0.77 of its height
+    // (2000A and sn1184 unlit, foleytronics lit)
     const float mods[7] = {15.6f, 30.4f, 51.0f, 65.8f, 98.8f, 113.6f, 128.4f};
+    const float my0 = wy + 2.6f, mh = 15.0f, mw = 13.4f, lean = 2.0f, dh = 11.6f, dw = 9.3f * dh / 14.0f;
     for (int k = 0; k < 7; k++) {
-        plate(mods[k], wy + 1.5f, 14.8f, 17.4f, 0xff1c1616, 0.3f);
-        digit(mods[k] + 2.4f, wy + 3.2f, k);
+        const float cx = mods[k] + 7.4f, x0 = cx - mw / 2 - lean / 2;
+        char b[160];
+        std::snprintf(b, sizeof b, "M%.2f %.2f L%.2f %.2f L%.2f %.2f L%.2f %.2f Z", x0 + lean, my0, x0 + lean + mw, my0, x0 + mw,
+                      my0 + mh, x0, my0 + mh);
+        path(b, x0, my0, x0 + lean + mw, my0 + mh, 0xff36362f);
+        digit(cx - dw / 2, my0 + (mh - dh) / 2, k, dw, dh);
     }
     text(45.3f, wy + wh - 1.9f, "SEC", 1.9f, E::Right, white);
     text(152.1f, wy + wh - 1.9f, "m SEC", 1.9f, E::Right, white);

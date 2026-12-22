@@ -9,3 +9,7 @@ The port replaces MAME's device framework with `emu.h` (types, `PAIR`, callbacks
 "Lemus" in the code; the script's FIXES list gives each one's reason (for example: the serial
 transmit interrupt means "transmit buffer empty", NEC 87AD manual ch. 7; the interrupt
 acknowledge takes 16 states).
+
+Licences: MAME's code is BSD-3-Clause (`LICENSE-mame-upd7810`). `emu.h` and the corrections marked
+"Lemus" are the Lemus project's own work (github.com/lemus-dev/lemus), AGPL-3.0, the licence of this
+repository.

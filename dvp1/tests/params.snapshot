@@ -1,0 +1,407 @@
+# dvp1's parameter table as saved sessions, presets and host automation see it.
+# Written by dvp1_params --update (shared/tests/param_snapshot.cpp, which says what may change).
+# param INDEX ID KIND MIN MAX DEFAULT [sync] [soft]; a Choice's names follow it, one a line.
+state_tag DVP1KIT
+settings_name ReflecticonDVP1
+inputs 1
+own_mix yes
+midi_input yes
+param 0 program Int 0 63 4
+param 1 mode Choice 0 3 1
+  choice 0 Vocoder
+  choice 1 Harmonize
+  choice 2 Internal Wave
+  choice 3 Pitch Shift
+param 2 chorus Choice 0 1 0
+  choice 0 off
+  choice 1 on
+param 3 unison Choice 0 1 0
+  choice 0 off
+  choice 1 on
+param 4 formant_shift Int -15 15 0
+param 5 kbd_track Choice 0 2 0
+  choice 0 off
+  choice 1 half
+  choice 2 full
+param 6 window_length Int 1 8 8
+param 7 breath_bypass Int 0 7 7
+param 8 level_threshold Int 1 2 1
+param 9 pitch_threshold Int 1 2 2
+param 10 waveform Choice 0 7 4
+  choice 0 Female "a" 1
+  choice 1 Female "a" 2
+  choice 2 Male "a" 1
+  choice 3 Male "a" 2
+  choice 4 Male "a" 3
+  choice 5 Female "la"
+  choice 6 Female "lu"
+  choice 7 Male "wo"
+param 11 peg_attack Int 0 15 0
+param 12 peg_decay Int 0 15 4
+param 13 peg_polarity Int 1 2 1
+param 14 peg_intensity Int 0 15 10
+param 15 dca_attack Int 0 15 2
+param 16 dca_release Int 0 15 2
+param 17 mg_frequency Int 0 15 8
+param 18 mg_delay Int 0 15 7
+param 19 mg_pitch Int 0 15 8
+param 20 mg_dca Int 0 15 0
+param 21 bend_pitch Int 0 12 2
+param 22 bend_formant Choice 0 1 0
+  choice 0 off
+  choice 1 on
+param 23 portamento Int 0 15 0
+param 24 hold Choice 0 1 0
+  choice 0 off
+  choice 1 on
+param 25 key_note Choice 0 60 36
+  choice 0 C1
+  choice 1 C#1
+  choice 2 D1
+  choice 3 D#1
+  choice 4 E1
+  choice 5 F1
+  choice 6 F#1
+  choice 7 G1
+  choice 8 G#1
+  choice 9 A1
+  choice 10 A#1
+  choice 11 B1
+  choice 12 C2
+  choice 13 C#2
+  choice 14 D2
+  choice 15 D#2
+  choice 16 E2
+  choice 17 F2
+  choice 18 F#2
+  choice 19 G2
+  choice 20 G#2
+  choice 21 A2
+  choice 22 A#2
+  choice 23 B2
+  choice 24 C3
+  choice 25 C#3
+  choice 26 D3
+  choice 27 D#3
+  choice 28 E3
+  choice 29 F3
+  choice 30 F#3
+  choice 31 G3
+  choice 32 G#3
+  choice 33 A3
+  choice 34 A#3
+  choice 35 B3
+  choice 36 C4
+  choice 37 C#4
+  choice 38 D4
+  choice 39 D#4
+  choice 40 E4
+  choice 41 F4
+  choice 42 F#4
+  choice 43 G4
+  choice 44 G#4
+  choice 45 A4
+  choice 46 A#4
+  choice 47 B4
+  choice 48 C5
+  choice 49 C#5
+  choice 50 D5
+  choice 51 D#5
+  choice 52 E5
+  choice 53 F5
+  choice 54 F#5
+  choice 55 G5
+  choice 56 G#5
+  choice 57 A5
+  choice 58 A#5
+  choice 59 B5
+  choice 60 C6
+param 26 key_change Choice 0 1 0
+  choice 0 disable
+  choice 1 enable
+param 27 chord_memory Choice 0 1 1
+  choice 0 disable
+  choice 1 enable
+param 28 note1 Choice 0 25 13
+  choice 0 off
+  choice 1 -12
+  choice 2 -11
+  choice 3 -10
+  choice 4 -9
+  choice 5 -8
+  choice 6 -7
+  choice 7 -6
+  choice 8 -5
+  choice 9 -4
+  choice 10 -3
+  choice 11 -2
+  choice 12 -1
+  choice 13 0
+  choice 14 +1
+  choice 15 +2
+  choice 16 +3
+  choice 17 +4
+  choice 18 +5
+  choice 19 +6
+  choice 20 +7
+  choice 21 +8
+  choice 22 +9
+  choice 23 +10
+  choice 24 +11
+  choice 25 +12
+param 29 note2 Choice 0 25 17
+  choice 0 off
+  choice 1 -12
+  choice 2 -11
+  choice 3 -10
+  choice 4 -9
+  choice 5 -8
+  choice 6 -7
+  choice 7 -6
+  choice 8 -5
+  choice 9 -4
+  choice 10 -3
+  choice 11 -2
+  choice 12 -1
+  choice 13 0
+  choice 14 +1
+  choice 15 +2
+  choice 16 +3
+  choice 17 +4
+  choice 18 +5
+  choice 19 +6
+  choice 20 +7
+  choice 21 +8
+  choice 22 +9
+  choice 23 +10
+  choice 24 +11
+  choice 25 +12
+param 30 note3 Choice 0 25 20
+  choice 0 off
+  choice 1 -12
+  choice 2 -11
+  choice 3 -10
+  choice 4 -9
+  choice 5 -8
+  choice 6 -7
+  choice 7 -6
+  choice 8 -5
+  choice 9 -4
+  choice 10 -3
+  choice 11 -2
+  choice 12 -1
+  choice 13 0
+  choice 14 +1
+  choice 15 +2
+  choice 16 +3
+  choice 17 +4
+  choice 18 +5
+  choice 19 +6
+  choice 20 +7
+  choice 21 +8
+  choice 22 +9
+  choice 23 +10
+  choice 24 +11
+  choice 25 +12
+param 31 note4 Choice 0 25 0
+  choice 0 off
+  choice 1 -12
+  choice 2 -11
+  choice 3 -10
+  choice 4 -9
+  choice 5 -8
+  choice 6 -7
+  choice 7 -6
+  choice 8 -5
+  choice 9 -4
+  choice 10 -3
+  choice 11 -2
+  choice 12 -1
+  choice 13 0
+  choice 14 +1
+  choice 15 +2
+  choice 16 +3
+  choice 17 +4
+  choice 18 +5
+  choice 19 +6
+  choice 20 +7
+  choice 21 +8
+  choice 22 +9
+  choice 23 +10
+  choice 24 +11
+  choice 25 +12
+param 32 note5 Choice 0 25 0
+  choice 0 off
+  choice 1 -12
+  choice 2 -11
+  choice 3 -10
+  choice 4 -9
+  choice 5 -8
+  choice 6 -7
+  choice 7 -6
+  choice 8 -5
+  choice 9 -4
+  choice 10 -3
+  choice 11 -2
+  choice 12 -1
+  choice 13 0
+  choice 14 +1
+  choice 15 +2
+  choice 16 +3
+  choice 17 +4
+  choice 18 +5
+  choice 19 +6
+  choice 20 +7
+  choice 21 +8
+  choice 22 +9
+  choice 23 +10
+  choice 24 +11
+  choice 25 +12
+param 33 coarse Int -12 12 0
+param 34 fine Int 0 99 29
+param 35 chorus_speed Int 1 4 3
+param 36 chorus_intensity Int 1 4 3
+param 37 chorus_effect Int 1 3 2
+param 38 unison_detune Int 0 3 3
+param 39 gate_threshold Int 0 7 1
+param 40 gate_decay Int 0 7 3
+param 41 midi_channel Int 1 16 1
+param 42 midi_enable Choice 0 1 1
+  choice 0 note data
+  choice 1 all
+param 43 omni Choice 0 1 1
+  choice 0 off
+  choice 1 on
+param 44 key_window_bottom Choice 0 60 0
+  choice 0 C1
+  choice 1 C#1
+  choice 2 D1
+  choice 3 D#1
+  choice 4 E1
+  choice 5 F1
+  choice 6 F#1
+  choice 7 G1
+  choice 8 G#1
+  choice 9 A1
+  choice 10 A#1
+  choice 11 B1
+  choice 12 C2
+  choice 13 C#2
+  choice 14 D2
+  choice 15 D#2
+  choice 16 E2
+  choice 17 F2
+  choice 18 F#2
+  choice 19 G2
+  choice 20 G#2
+  choice 21 A2
+  choice 22 A#2
+  choice 23 B2
+  choice 24 C3
+  choice 25 C#3
+  choice 26 D3
+  choice 27 D#3
+  choice 28 E3
+  choice 29 F3
+  choice 30 F#3
+  choice 31 G3
+  choice 32 G#3
+  choice 33 A3
+  choice 34 A#3
+  choice 35 B3
+  choice 36 C4
+  choice 37 C#4
+  choice 38 D4
+  choice 39 D#4
+  choice 40 E4
+  choice 41 F4
+  choice 42 F#4
+  choice 43 G4
+  choice 44 G#4
+  choice 45 A4
+  choice 46 A#4
+  choice 47 B4
+  choice 48 C5
+  choice 49 C#5
+  choice 50 D5
+  choice 51 D#5
+  choice 52 E5
+  choice 53 F5
+  choice 54 F#5
+  choice 55 G5
+  choice 56 G#5
+  choice 57 A5
+  choice 58 A#5
+  choice 59 B5
+  choice 60 C6
+param 45 key_window_top Choice 0 60 60
+  choice 0 C1
+  choice 1 C#1
+  choice 2 D1
+  choice 3 D#1
+  choice 4 E1
+  choice 5 F1
+  choice 6 F#1
+  choice 7 G1
+  choice 8 G#1
+  choice 9 A1
+  choice 10 A#1
+  choice 11 B1
+  choice 12 C2
+  choice 13 C#2
+  choice 14 D2
+  choice 15 D#2
+  choice 16 E2
+  choice 17 F2
+  choice 18 F#2
+  choice 19 G2
+  choice 20 G#2
+  choice 21 A2
+  choice 22 A#2
+  choice 23 B2
+  choice 24 C3
+  choice 25 C#3
+  choice 26 D3
+  choice 27 D#3
+  choice 28 E3
+  choice 29 F3
+  choice 30 F#3
+  choice 31 G3
+  choice 32 G#3
+  choice 33 A3
+  choice 34 A#3
+  choice 35 B3
+  choice 36 C4
+  choice 37 C#4
+  choice 38 D4
+  choice 39 D#4
+  choice 40 E4
+  choice 41 F4
+  choice 42 F#4
+  choice 43 G4
+  choice 44 G#4
+  choice 45 A4
+  choice 46 A#4
+  choice 47 B4
+  choice 48 C5
+  choice 49 C#5
+  choice 50 D5
+  choice 51 D#5
+  choice 52 E5
+  choice 53 F5
+  choice 54 F#5
+  choice 55 G5
+  choice 56 G#5
+  choice 57 A5
+  choice 58 A#5
+  choice 59 B5
+  choice 60 C6
+param 46 foot_switch Choice 0 2 1
+  choice 0 disable
+  choice 1 mode 1
+  choice 2 mode 2
+param 47 tune Float -5 5 0
+param 48 input Float -24 24 0
+param 49 direct Float 0 10 0
+param 50 effect Float 0 10 10
+param 51 output Float -30 6 0

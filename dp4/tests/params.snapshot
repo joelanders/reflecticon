@@ -1,0 +1,144 @@
+# dp4's parameter table as saved sessions, presets and host automation see it.
+# Written by dp4_params --update (shared/tests/param_snapshot.cpp, which says what may change).
+# param INDEX ID KIND MIN MAX DEFAULT [sync] [soft]; a Choice's names follow it, one a line.
+state_tag DP4KIT
+settings_name ReflecticonDP4
+inputs 2
+own_mix no
+midi_input no
+param 0 config Int 0 51 14
+param 1 presetA Int -1 99 -1
+param 2 presetB Int -1 99 -1
+param 3 presetC Int -1 99 -1
+param 4 presetD Int -1 99 -1
+param 5 inputs34 Choice 0 1 1
+  choice 0 silent
+  choice 1 inputs 1/2
+param 6 outputs Choice 0 2 2
+  choice 0 1/2
+  choice 1 3/4
+  choice 2 1/2 and 3/4
+param 7 input1 Float -60 24.612453 0
+param 8 input2 Float -60 24.612453 0
+param 9 input3 Float -60 24.612453 0
+param 10 input4 Float -60 24.612453 0
+param 11 output1 Float -60 8.248811 0
+param 12 output2 Float -60 8.248811 0
+param 13 output3 Float -60 8.248811 0
+param 14 output4 Float -60 8.248811 0
+param 15 bypassA Bool 0 1 0
+param 16 bypassB Bool 0 1 0
+param 17 bypassC Bool 0 1 0
+param 18 bypassD Bool 0 1 0
+param 19 modeA Choice 0 1 0
+  choice 0 bypass (dry)
+  choice 1 kill (silent)
+param 20 modeB Choice 0 1 0
+  choice 0 bypass (dry)
+  choice 1 kill (silent)
+param 21 modeC Choice 0 1 0
+  choice 0 bypass (dry)
+  choice 1 kill (silent)
+param 22 modeD Choice 0 1 0
+  choice 0 bypass (dry)
+  choice 1 kill (silent)
+param 23 slotA01 Float 0 1 0 soft
+param 24 slotA02 Float 0 1 0 soft
+param 25 slotA03 Float 0 1 0 soft
+param 26 slotA04 Float 0 1 0 soft
+param 27 slotA05 Float 0 1 0 soft
+param 28 slotA06 Float 0 1 0 soft
+param 29 slotA07 Float 0 1 0 soft
+param 30 slotA08 Float 0 1 0 soft
+param 31 slotA09 Float 0 1 0 soft
+param 32 slotA10 Float 0 1 0 soft
+param 33 slotA11 Float 0 1 0 soft
+param 34 slotA12 Float 0 1 0 soft
+param 35 slotA13 Float 0 1 0 soft
+param 36 slotA14 Float 0 1 0 soft
+param 37 slotA15 Float 0 1 0 soft
+param 38 slotA16 Float 0 1 0 soft
+param 39 slotA17 Float 0 1 0 soft
+param 40 slotA18 Float 0 1 0 soft
+param 41 slotA19 Float 0 1 0 soft
+param 42 slotA20 Float 0 1 0 soft
+param 43 slotA21 Float 0 1 0 soft
+param 44 slotA22 Float 0 1 0 soft
+param 45 slotA23 Float 0 1 0 soft
+param 46 slotB01 Float 0 1 0 soft
+param 47 slotB02 Float 0 1 0 soft
+param 48 slotB03 Float 0 1 0 soft
+param 49 slotB04 Float 0 1 0 soft
+param 50 slotB05 Float 0 1 0 soft
+param 51 slotB06 Float 0 1 0 soft
+param 52 slotB07 Float 0 1 0 soft
+param 53 slotB08 Float 0 1 0 soft
+param 54 slotB09 Float 0 1 0 soft
+param 55 slotB10 Float 0 1 0 soft
+param 56 slotB11 Float 0 1 0 soft
+param 57 slotB12 Float 0 1 0 soft
+param 58 slotB13 Float 0 1 0 soft
+param 59 slotB14 Float 0 1 0 soft
+param 60 slotB15 Float 0 1 0 soft
+param 61 slotB16 Float 0 1 0 soft
+param 62 slotB17 Float 0 1 0 soft
+param 63 slotB18 Float 0 1 0 soft
+param 64 slotB19 Float 0 1 0 soft
+param 65 slotB20 Float 0 1 0 soft
+param 66 slotB21 Float 0 1 0 soft
+param 67 slotB22 Float 0 1 0 soft
+param 68 slotB23 Float 0 1 0 soft
+param 69 slotC01 Float 0 1 0 soft
+param 70 slotC02 Float 0 1 0 soft
+param 71 slotC03 Float 0 1 0 soft
+param 72 slotC04 Float 0 1 0 soft
+param 73 slotC05 Float 0 1 0 soft
+param 74 slotC06 Float 0 1 0 soft
+param 75 slotC07 Float 0 1 0 soft
+param 76 slotC08 Float 0 1 0 soft
+param 77 slotC09 Float 0 1 0 soft
+param 78 slotC10 Float 0 1 0 soft
+param 79 slotC11 Float 0 1 0 soft
+param 80 slotC12 Float 0 1 0 soft
+param 81 slotC13 Float 0 1 0 soft
+param 82 slotC14 Float 0 1 0 soft
+param 83 slotC15 Float 0 1 0 soft
+param 84 slotC16 Float 0 1 0 soft
+param 85 slotC17 Float 0 1 0 soft
+param 86 slotC18 Float 0 1 0 soft
+param 87 slotC19 Float 0 1 0 soft
+param 88 slotC20 Float 0 1 0 soft
+param 89 slotC21 Float 0 1 0 soft
+param 90 slotC22 Float 0 1 0 soft
+param 91 slotC23 Float 0 1 0 soft
+param 92 slotD01 Float 0 1 0 soft
+param 93 slotD02 Float 0 1 0 soft
+param 94 slotD03 Float 0 1 0 soft
+param 95 slotD04 Float 0 1 0 soft
+param 96 slotD05 Float 0 1 0 soft
+param 97 slotD06 Float 0 1 0 soft
+param 98 slotD07 Float 0 1 0 soft
+param 99 slotD08 Float 0 1 0 soft
+param 100 slotD09 Float 0 1 0 soft
+param 101 slotD10 Float 0 1 0 soft
+param 102 slotD11 Float 0 1 0 soft
+param 103 slotD12 Float 0 1 0 soft
+param 104 slotD13 Float 0 1 0 soft
+param 105 slotD14 Float 0 1 0 soft
+param 106 slotD15 Float 0 1 0 soft
+param 107 slotD16 Float 0 1 0 soft
+param 108 slotD17 Float 0 1 0 soft
+param 109 slotD18 Float 0 1 0 soft
+param 110 slotD19 Float 0 1 0 soft
+param 111 slotD20 Float 0 1 0 soft
+param 112 slotD21 Float 0 1 0 soft
+param 113 slotD22 Float 0 1 0 soft
+param 114 slotD23 Float 0 1 0 soft
+param 115 analog Bool 0 1 1
+param 116 routeABCD Int 0 1 0
+param 117 routeAB Int 0 3 0
+param 118 routeCD Int 0 3 0
+param 119 soloA Bool 0 1 0
+param 120 soloB Bool 0 1 0
+param 121 soloC Bool 0 1 0
+param 122 soloD Bool 0 1 0

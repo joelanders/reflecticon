@@ -147,6 +147,8 @@ const char* name(E::KeyStyle v) {
     case E::AmsFunction: return "AmsFunction";
     case E::KeyboardCap: return "KeyboardCap";
     case E::SquareDisc: return "SquareDisc";
+    case E::SlopedFront: return "SlopedFront";
+    case E::StadiumDish: return "StadiumDish";
     }
     return nullptr;
 }
@@ -157,6 +159,9 @@ const char* name(E::LedStyle v) {
     case E::LedClear: return "LedClear";
     case E::LedHidden: return "LedHidden";
     case E::LedHiddenBar: return "LedHiddenBar";
+    case E::LedClearBar: return "LedClearBar";
+    case E::LedTriangle: return "LedTriangle";
+    case E::LedLegend: return "LedLegend";
     }
     return nullptr;
 }
@@ -186,6 +191,7 @@ const char* name(E::PotStyle v) {
     case E::PotSpun: return "PotSpun";
     case E::PotWideCap: return "PotWideCap";
     case E::PotSkirted: return "PotSkirted";
+    case E::PotNoPointer: return "PotNoPointer";
     }
     return nullptr;
 }
@@ -204,6 +210,14 @@ const char* name(E::HoleStyle v) {
     switch (v) {
     case E::HoleSlot: return "HoleSlot";
     case E::HoleScrew: return "HoleScrew";
+    case E::HolePhillips: return "HolePhillips";
+    }
+    return nullptr;
+}
+const char* name(E::FaderStyle v) {
+    switch (v) {
+    case E::FaderRidged: return "FaderRidged";
+    case E::FaderWedge: return "FaderWedge";
     }
     return nullptr;
 }
@@ -214,14 +228,15 @@ const char* name(E::EncoderStyle v) {
     case E::EncoderSpun: return "EncoderSpun";
     case E::EncoderFlat: return "EncoderFlat";
     case E::EncoderKnurled: return "EncoderKnurled";
+    case E::EncoderSmooth: return "EncoderSmooth";
     }
     return nullptr;
 }
 // The values below 256 an enum names, {"name": value, ...}. (The enums' values are small; panel.mjs's check
 // sees a style above them as unknown.)
 constexpr int kNamed = 256;
-static_assert(E::Encoder < 32 && E::SquareDisc < kNamed && E::EncoderKnurled < kNamed && E::PotSkirted < kNamed &&
-                  E::LedHiddenBar < kNamed && E::ThrowLeftOn < kNamed,
+static_assert(E::Encoder < 32 && E::StadiumDish < kNamed && E::EncoderSmooth < kNamed && E::PotNoPointer < kNamed &&
+                  E::LedLegend < kNamed && E::ThrowLeftOn < kNamed,
               "a panel enum outgrew the range kit_web.cpp names");
 template <class T>
 std::string names() {
@@ -245,8 +260,8 @@ std::string style_of(E::Kind k) {
         return "{\"values\":" + names<E::DialStyle>() + ",\"mask\":" + std::to_string(int(E::DialMask)) + ",\"bits\":" + names<E::PotStyle>() + "}";
     case E::Switch: return "{\"values\":" + names<E::SwitchStyle>() + "}";
     case E::Hole: return "{\"values\":" + names<E::HoleStyle>() + "}";
-    case E::Path:
-    case E::Fader: return "{}";
+    case E::Path: return "{}";
+    case E::Fader: return "{\"values\":" + names<E::FaderStyle>() + "}";
     case E::Pixels: return "{\"colour\":true}";
     case E::Encoder: return "{\"bits\":" + names<E::EncoderStyle>() + "}";
     }

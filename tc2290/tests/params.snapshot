@@ -1,0 +1,159 @@
+# tc2290's parameter table as saved sessions, presets and host automation see it.
+# Written by tc2290_params --update (shared/tests/param_snapshot.cpp, which says what may change).
+# param INDEX ID KIND MIN MAX DEFAULT [sync] [soft]; a Choice's names follow it, one a line.
+state_tag TC2290KIT
+settings_name Reflecticon2290
+inputs 1
+own_mix yes
+midi_input no
+param 0 preset Choice 0 99 80
+  choice 0 00 (autostore)
+  choice 1 01
+  choice 2 02
+  choice 3 03
+  choice 4 04
+  choice 5 05
+  choice 6 06
+  choice 7 07
+  choice 8 08
+  choice 9 09
+  choice 10 10
+  choice 11 11
+  choice 12 12
+  choice 13 13
+  choice 14 14
+  choice 15 15
+  choice 16 16
+  choice 17 17
+  choice 18 18
+  choice 19 19
+  choice 20 20
+  choice 21 21
+  choice 22 22
+  choice 23 23
+  choice 24 24
+  choice 25 25
+  choice 26 26
+  choice 27 27
+  choice 28 28
+  choice 29 29
+  choice 30 30
+  choice 31 31
+  choice 32 32
+  choice 33 33
+  choice 34 34
+  choice 35 35
+  choice 36 36
+  choice 37 37
+  choice 38 38
+  choice 39 39
+  choice 40 40
+  choice 41 41
+  choice 42 42
+  choice 43 43
+  choice 44 44
+  choice 45 45
+  choice 46 46
+  choice 47 47
+  choice 48 48
+  choice 49 49
+  choice 50 50
+  choice 51 51
+  choice 52 52
+  choice 53 53
+  choice 54 54
+  choice 55 55
+  choice 56 56
+  choice 57 57
+  choice 58 58
+  choice 59 59
+  choice 60 60
+  choice 61 61
+  choice 62 62
+  choice 63 63
+  choice 64 64
+  choice 65 65
+  choice 66 66
+  choice 67 67
+  choice 68 68
+  choice 69 69
+  choice 70 70
+  choice 71 71
+  choice 72 72
+  choice 73 73
+  choice 74 74
+  choice 75 75
+  choice 76 76
+  choice 77 77
+  choice 78 78
+  choice 79 79
+  choice 80 80 Long Delay
+  choice 81 81 Chorus + Pan
+  choice 82 82 Dyn Delay Trig
+  choice 83 83 Preset 82 + Pan
+  choice 84 84 Delayed Dyn Chorus
+  choice 85 85 Chorus
+  choice 86 86 Flanger I
+  choice 87 87 Delay Dyn Reversed
+  choice 88 88 Dyn Delay+Pan Env
+  choice 89 89 Dyn Delay+Pan Env
+  choice 90 90 Dyn Delay+Pan Env
+  choice 91 91 Flanger II
+  choice 92 92 AutoPan Direct
+  choice 93 93 Tremolo Direct
+  choice 94 94 AutoPan+Tremolo Dir
+  choice 95 95 Doubler I
+  choice 96 96 Delay short + Dir Pan
+  choice 97 97 Doubler II
+  choice 98 98 Chorus+Pan+Tremolo
+  choice 99 99 Flanger III
+param 1 delay Float 0 1023 1023 sync
+param 2 feedback Int 0 99 0
+param 3 hicut Choice 0 3 3
+  choice 0 2 kHz
+  choice 1 4 kHz
+  choice 2 8 kHz
+  choice 3 33 kHz
+param 4 locut Choice 0 3 0
+  choice 0 0 kHz
+  choice 1 0.1 kHz
+  choice 2 0.2 kHz
+  choice 3 0.4 kHz
+param 5 fbinv Bool 0 1 0
+param 6 delayvol Int 0 99 99
+param 7 directvol Int 0 99 99
+param 8 totalvol Int 0 99 85
+param 9 pan Int 0 99 99
+param 10 delayinv Bool 0 1 0
+param 11 panroute Choice 0 3 0
+  choice 0 none
+  choice 1 DELAY
+  choice 2 DIRECT
+  choice 3 DELAY + DIRECT
+param 12 dlyspeed Float 0.1 10 0.4 sync
+param 13 dlydepth Int 0 99 35
+param 14 dlywave Choice 0 3 0
+  choice 0 SINE
+  choice 1 RAND
+  choice 2 ENV
+  choice 3 TRIG
+param 15 panspeed Float 0.1 10 0.5 sync
+param 16 pandepth Int 0 99 99
+param 17 panwave Choice 0 3 0
+  choice 0 SINE
+  choice 1 RAND
+  choice 2 ENV
+  choice 3 TRIG
+param 18 dynspeed Float 0.1 10 2 sync
+param 19 dyndepth Int 0 99 35
+param 20 dynwave Choice 0 3 3
+  choice 0 SINE
+  choice 1 RAND
+  choice 2 ENV
+  choice 3 TRIG
+param 21 dlymod Bool 0 1 0
+param 22 panmod Bool 0 1 0
+param 23 dynmod Bool 0 1 0
+param 24 reverse Bool 0 1 0
+param 25 delayon Bool 0 1 1
+param 26 input Float -30 12 0

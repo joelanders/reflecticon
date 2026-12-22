@@ -74,7 +74,10 @@ inline kit::PanelLayout dp4_layout() {
     L.height = 88.9f;
     L.face = kFace;
     L.ink = kWhite;
-    L.legend_face = kit::Grotesque, L.legend_weight = 400;   // Helvetica, lower case
+    // the photographs' lettering is a geometric face (round o and e, a single-storey a), not heavy: the model's line
+    // and the legends a medium weight (stems ~0.4 mm at 2.4 mm caps), the keys' second functions lighter still, which
+    // the face's lightest bundled cut (Jost 500) stands in for
+    L.legend_face = kit::Geometric, L.legend_weight = 500;
     L.leds = kLeds;
     L.digits = kDigits;
     L.alpha = kLcd;
@@ -91,10 +94,10 @@ inline kit::PanelLayout dp4_layout() {
         e.kind = E::Text, e.x = x, e.y = y, e.text = s, e.colour = colour, e.size = size, e.style = just;
         add(e);
     };
-    // a rectangular LED lens w x h centred on (cx, cy)
+    // a rectangular LED lens w x h centred on (cx, cy): clear (grey) when unlit, as in the photographs
     auto led = [&](float cx, float cy, int id, uint32_t colour, float w = 3.0f, float h = 2.2f) {
         E e;
-        e.kind = E::Led, e.x = cx - w / 2, e.y = cy - h / 2, e.w = w, e.h = h, e.id = id, e.colour = colour, e.style = E::LedBar;
+        e.kind = E::Led, e.x = cx - w / 2, e.y = cy - h / 2, e.w = w, e.h = h, e.id = id, e.colour = colour, e.style = E::LedClearBar;
         add(e);
     };
     auto path = [&](float x0, float y0, float x1, float y1, const std::string& d, uint32_t colour) {
@@ -152,17 +155,17 @@ inline kit::PanelLayout dp4_layout() {
             add(h);
         }
     // the features, printed in grey under where the logo is
-    text(27.8f, 28.7f, "24 bit dynamic effects", kGrey, 2.6f, E::Left);
-    text(27.8f, 34.4f, "16 bit A/D - D/A", kGrey, 2.6f, E::Left);
-    text(27.8f, 40.1f, "4 channel processing", kGrey, 2.6f, E::Left);
-    text(27.8f, 45.8f, "modular architecture", kGrey, 2.6f, E::Left);
+    text(27.8f, 28.7f, "24 bit dynamic effects", kGrey, 2.3f, E::Left);
+    text(27.8f, 34.4f, "16 bit A/D - D/A", kGrey, 2.3f, E::Left);
+    text(27.8f, 40.1f, "4 channel processing", kGrey, 2.3f, E::Left);
+    text(27.8f, 45.8f, "modular architecture", kGrey, 2.3f, E::Left);
 
     // the front input 1 jack: its nut and socket (artwork)
     path(37.8f, 63.3f, 46.2f, 71.7f, circle(42.0f, 67.5f, 4.2f), 0xff0a0a0a);
     path(37.8f, 63.3f, 46.2f, 71.7f, circle(42.0f, 67.5f, 3.9f), 0xff3a3a3c);
     path(37.8f, 63.3f, 46.2f, 71.7f, circle(42.0f, 67.5f, 3.2f), 0xff1a1a1b);
     path(37.8f, 63.3f, 46.2f, 71.7f, circle(42.0f, 67.5f, 1.9f), 0xff020202);
-    text(42.3f, 76.2f, "input 1", kWhite, 2.4f);
+    text(42.3f, 75.9f, "input 1", kWhite, 2.25f);
 
     // the level knobs: inputs over outputs, channels 1-4; spun caps on knurled skirts, 11 ticks round each,
     // the signal and peak LEDs over each input
@@ -182,11 +185,11 @@ inline kit::PanelLayout dp4_layout() {
             e.style = int(E::Dial300) | int(E::PotSpun);   // the usual pot: full level at 5 o'clock (the 1993 guide's level settings)
             add(e);
         }
-        text(x, 44.6f, "input", kWhite, 2.5f);
-        text(x, 69.2f, "output", kWhite, 2.5f);
-        text(x, 77.3f, kNum[k], kWhite, 4.0f);
-        text(x - 5.7f, 14.2f, "peak", kWhite, 2.3f, E::Left);
-        text(x - 5.7f, 20.2f, "signal", kWhite, 2.3f, E::Left);
+        text(x, 44.3f, "input", kWhite, 2.15f);
+        text(x, 68.85f, "output", kWhite, 2.15f);
+        text(x, 77.3f, kNum[k], kWhite, 4.2f);
+        text(x - 5.7f, 13.4f, "peak", kWhite, 2.15f, E::Left);
+        text(x - 5.7f, 19.7f, "signal", kWhite, 2.15f, E::Left);
         led(x + 5.8f, 14.5f, LedLevel + 3 * k + 2, kRed, 4.0f, 2.4f);
         led(x + 5.8f, 20.5f, LedLevel + 3 * k + 0, kGreen, 4.0f, 2.4f);
     }
@@ -202,10 +205,10 @@ inline kit::PanelLayout dp4_layout() {
                  dot(213.5f + h, 12.35f, h) + bar(213.5f + h, 12.35f, 221.1f, 12.35f, t),
              kWhite);
     }
-    text(229.1f, 11.4f, "parallel effects processor", kWhite, 4.4f, E::Left), L.elements.back().font = kit::lettering(kit::Grotesque, 700);   // bold on the unit
+    text(229.1f, 11.5f, "parallel effects processor", kWhite, 3.9f, E::Left), L.elements.back().tracking = 0.08f;   // wide-set
 
     // the display window: the two red digits (the configuration or preset number; the right one's point is MIDI)
-    // and the 2 x 16 LCD, a negative one: yellow-green characters lit through dark olive glass
+    // and the 2 x 16 LCD, a negative one: pale characters on bright yellow-green glass
     path(193.6f, 19.0f, 305.5f, 44.9f, round_rect(193.6f, 19.0f, 305.5f, 44.9f, 0.5f), 0xff0a0a0b);
     path(193.8f, 19.0f, 305.3f, 19.45f, rect(193.8f, 19.0f, 305.3f, 19.45f), 0xff6c6c6e);   // its top edge catches the light
     {
@@ -221,20 +224,21 @@ inline kit::PanelLayout dp4_layout() {
     }
     {
         E w;
-        // the colours sampled from photographs of five powered units (the glass #353c03 in the best-lit one, the
-        // characters #59d234 to #e5db85 with the cameras' white balance)
-        constexpr uint32_t kGlass = 0xff3d4612, kLit = 0xffe6ec64;
+        // the colours sampled from photographs of powered units: lit, the glass glows a bright yellow-green
+        // (#869000 to #98a002 between the characters in the two straightest), the characters pale on it
+        // (#c1f014 to #e4f243), their dots run together into strokes
+        constexpr uint32_t kGlass = 0xff8c9a08, kLit = 0xffe6ec64;
         w.kind = E::Window, w.x = 242.3f, w.y = 25.8f, w.w = 58.2f, w.h = 13.2f, w.colour = kGlass;
         add(w);
         E p;
-        p.kind = E::Pixels, p.x = w.x, p.y = w.y, p.w = w.w, p.h = w.h, p.colour = kLit, p.style = int(kGlass);
+        p.kind = E::Pixels, p.x = w.x, p.y = w.y, p.w = w.w, p.h = w.h, p.colour = kLit, p.style = int(kGlass), p.size = 0.96f;
         add(p);
     }
     path(222.1f, 46.5f, 227.7f, 48.7f, rect(222.1f, 46.5f, 222.45f, 48.7f) + rect(222.1f, 48.35f, 227.7f, 48.7f), kWhite);
     text(228.6f, 48.5f, "MIDI", kWhite, 1.8f, E::Left);
 
     // the keys: black caps 15 x 10, their legends printed under them, second functions in grey
-    constexpr float kKeyTop = 64.3f, kKeyW = 15.0f, kKeyH = 10.0f, kLegend = 77.2f, kSecond = 81.3f;
+    constexpr float kKeyTop = 64.3f, kKeyW = 15.0f, kKeyH = 10.0f, kLegend = 76.7f, kSecond = 80.65f, kKeyCap = 2.45f;
     auto key = [&](float x0, int id, const char* hotkey) {
         E e;
         e.kind = E::Key, e.x = x0, e.y = kKeyTop, e.w = kKeyW, e.h = kKeyH, e.id = id, e.style = E::DarkSquare, e.hotkey = hotkey;
@@ -243,19 +247,19 @@ inline kit::PanelLayout dp4_layout() {
     };
     {
         float c = key(193.6f, KeyWrite, "w");
-        text(c, kLegend, "Write", kWhite, 2.8f), text(c, kSecond, "Copy", kGrey, 2.8f);
+        text(c, kLegend, "Write", kWhite, kKeyCap), text(c, kSecond, "Copy", kGrey, kKeyCap);
         c = key(209.7f, KeyCancel, "x");
-        text(c, kLegend, "Cancel", kWhite, 2.8f), text(c, kSecond, "Undo", kGrey, 2.8f);
+        text(c, kLegend, "Cancel", kWhite, kKeyCap), text(c, kSecond, "Undo", kGrey, kKeyCap);
         c = key(231.3f, KeyLeft, "[");
         path(c - 3.4f, 75.5f, c + 3.4f, 78.5f, fmt("M %.3f %.3f L %.3f %.3f V %.3f Z", c - 3.4f, 77.0f, c + 3.4f, 75.5f, 78.5f), kWhite);
         c = key(247.3f, KeyRight, "]");
         path(c - 3.4f, 75.5f, c + 3.4f, 78.5f, fmt("M %.3f %.3f L %.3f %.3f V %.3f Z", c + 3.4f, 77.0f, c - 3.4f, 75.5f, 78.5f), kWhite);
         c = key(268.3f, KeySelect, "\r");
-        text(c, kLegend, "Select", kWhite, 2.8f), led(c, 57.5f, LedSelect, kYellow);
+        text(c, kLegend, "Select", kWhite, kKeyCap), led(c, 57.5f, LedSelect, kYellow);
         c = key(284.3f, KeyEdit, "e");
-        text(c, kLegend, "Edit", kWhite, 2.8f), text(c, kSecond, "Compare", kGrey, 2.8f), led(c, 57.5f, LedEdit, kYellow);
+        text(c, kLegend, "Edit", kWhite, kKeyCap), text(c, kSecond, "Compare", kGrey, kKeyCap), led(c, 57.5f, LedEdit, kYellow);
         c = key(300.3f, KeySystem, "m");
-        text(c, kLegend, "System", kWhite, 2.8f), text(c, kSecond, "MIDI", kGrey, 2.8f), led(c, 57.5f, LedSystem, kYellow);
+        text(c, kLegend, "System", kWhite, kKeyCap), text(c, kSecond, "MIDI", kGrey, kKeyCap), led(c, 57.5f, LedSystem, kYellow);
     }
     // the units: each key's active LED (yellow: the unit the keys and knob act on) over it, its bypassed LED
     // (red) to the left; a second press bypasses. Config's LED, and a second press bypasses all four
@@ -269,19 +273,19 @@ inline kit::PanelLayout dp4_layout() {
         std::string brackets = rect(323.6f, 53.1f - kLine / 2, 406.75f, 53.1f + kLine / 2) + rect(329.7f, 61.6f - kLine / 2, 406.75f, 61.6f + kLine / 2);
         for (const auto& u : units) {
             const float c = key(u.x0, u.key, u.hotkey);
-            text(c, 77.5f, u.legend, kWhite, 4.2f);
+            text(c, 77.9f, u.legend, kWhite, 4.2f);
             led(c, 57.5f, u.on, kYellow);
             led(c - 6.1f, 57.5f, u.byp, kRed);
             brackets += rect(c - 6.1f - kLine / 2, 53.1f, c - 6.1f + kLine / 2, 54.6f) + rect(c - kLine / 2, 59.6f, c + kLine / 2, 61.6f);
         }
         const float c = key(386.4f, KeyConfig, "g");
-        text(c, 77.0f, "Config", kWhite, 2.8f);
+        text(c, 77.0f, "Config", kWhite, kKeyCap);
         led(c, 57.5f, LedConfig, kYellow);
         brackets += rect(c - kLine / 2, 59.6f, c + kLine / 2, 61.6f) + rect(403.4f, 68.7f - kLine / 2, 406.75f, 68.7f + kLine / 2);
         path(323.4f, 52.9f, 406.8f, 68.9f, brackets, kWhite);
-        text(408.0f, 53.3f, "bypassed", kWhite, 2.4f, E::Left);
-        text(408.0f, 61.5f, "active", kWhite, 2.4f, E::Left);
-        text(408.0f, 68.7f, "bypass all", kWhite, 2.4f, E::Left);
+        text(408.0f, 53.3f, "bypassed", kWhite, 2.15f, E::Left);
+        text(408.0f, 61.5f, "active", kWhite, 2.15f, E::Left);
+        text(408.0f, 68.7f, "bypass all", kWhite, 2.15f, E::Left);
     }
 
     // the data entry knob: a large spun cap, no pointer; one detent a key press, counter-clockwise down
@@ -299,14 +303,14 @@ inline kit::PanelLayout dp4_layout() {
         auto box = [&](float x0, float y0, float x1, float y1) { art += outline(x0, y0, x1, y1, kLine); };
         auto in = [&](float x, float y, const char* n) {   // "n>" ending at the box's edge x
             art += bar(x - 2.0f, y - 0.9f, x - 0.4f, y, kLine) + bar(x - 0.4f, y, x - 2.0f, y + 0.9f, kLine);
-            text(x - 2.3f, y, n, kWhite, 2.0f, E::Right);
+            text(x - 2.3f, y, n, kWhite, 1.8f, E::Right);
         };
         auto out = [&](float x, float y, const char* n) {   // "-n" from the box's edge x
             art += rect(x, y - kLine / 2, x + 1.8f, y + kLine / 2);
-            text(x + 2.2f, y, n, kWhite, 2.0f, E::Left);
+            text(x + 2.2f, y, n, kWhite, 1.8f, E::Left);
         };
-        auto letter = [&](float x, float y, const char* s) { text(x, y, s, kWhite, 2.0f); };
-        text(407.3f, 8.0f, "input configurations", kWhite, 2.4f);
+        auto letter = [&](float x, float y, const char* s) { text(x, y, s, kWhite, 1.8f); };
+        text(407.3f, 8.0f, "input configurations", kWhite, 2.15f);
         // 1 source: A-D in one box, input 1, outputs 1 and 2
         box(371.0f, 11.8f, 380.8f, 33.6f);
         letter(375.9f, 16.8f, "A"), letter(375.9f, 20.8f, "B"), letter(375.9f, 24.8f, "C"), letter(375.9f, 28.8f, "D");
@@ -330,29 +334,31 @@ inline kit::PanelLayout dp4_layout() {
             in(434.2f, yc, kNum[u]), out(443.8f, yc, kNum[u]);
         }
         path(366.0f, 11.6f, 448.5f, 33.8f, art, kWhite);
-        text(376.3f, 36.5f, "1 source", kWhite, 2.3f), text(397.0f, 36.5f, "2 source", kWhite, 2.3f);
-        text(418.0f, 36.5f, "3 source", kWhite, 2.3f), text(439.2f, 36.5f, "4 source", kWhite, 2.3f);
+        text(376.3f, 36.5f, "1 source", kWhite, 2.0f), text(397.0f, 36.5f, "2 source", kWhite, 2.0f);
+        text(418.0f, 36.5f, "3 source", kWhite, 2.0f), text(439.2f, 36.5f, "4 source", kWhite, 2.0f);
     }
 
     // the power switch (artwork), measured off the daylight photograph: a black bezel lit along its top and left
     // edges, the rocker in its dark opening, pressed in at the bottom ("on" is the top): its upper end tilts out
-    // to the light as a lit facet with a bright lower edge, the face below it nearly black
+    // to the light as a lit facet with a bright lower edge, the face below it nearly black. The switch is symmetrical:
+    // the photograph sees into the bezel from the left and above (its opening 2.9 mm from the left edge, 1.3 from the
+    // right, 3.1 from the top, 2.3 from the bottom), so the rocker's parts are centred in it at their measured sizes
     path(427.0f, 53.1f, 442.2f, 75.6f, round_rect(427.0f, 53.1f, 442.2f, 75.6f, 0.8f), 0xff080809);          // the bezel's shadow
     path(427.3f, 53.4f, 441.9f, 75.3f, round_rect(427.3f, 53.4f, 441.9f, 75.3f, 0.6f), 0xff161618);          // its face
     path(427.7f, 53.5f, 441.5f, 53.9f, round_rect(427.7f, 53.5f, 441.5f, 53.9f, 0.2f), 0x70ffffff);          // its lit top edge
     path(427.4f, 53.8f, 427.75f, 75.0f, rect(427.4f, 53.8f, 427.75f, 75.0f), 0x26ffffff);                    // and left edge
-    path(430.2f, 56.5f, 440.6f, 73.0f, round_rect(430.2f, 56.5f, 440.6f, 73.0f, 0.9f), 0xff030304);          // the opening
-    path(430.8f, 57.3f, 440.0f, 72.4f, round_rect(430.8f, 57.3f, 440.0f, 72.4f, 1.0f), 0xff141416);          // the rocker
-    path(430.85f, 60.6f, 431.15f, 71.6f, rect(430.85f, 60.6f, 431.15f, 71.6f), 0x16ffffff);                  // its left side
-    path(431.4f, 71.95f, 439.4f, 72.3f, round_rect(431.4f, 71.95f, 439.4f, 72.3f, 0.15f), 0x14ffffff);       // its bottom edge
-    path(431.0f, 57.5f, 439.8f, 60.4f,
-         "M 431.900 57.500 H 438.900 Q 439.300 57.500 439.400 57.900 L 439.800 60.400 H 431.000 L 431.400 57.900 Q 431.500 57.500 "
-         "431.900 57.500 Z",
+    path(429.4f, 56.1f, 439.8f, 72.6f, round_rect(429.4f, 56.1f, 439.8f, 72.6f, 0.9f), 0xff030304);          // the opening
+    path(430.0f, 56.9f, 439.2f, 72.0f, round_rect(430.0f, 56.9f, 439.2f, 72.0f, 1.0f), 0xff141416);          // the rocker
+    path(430.05f, 60.2f, 430.35f, 71.2f, rect(430.05f, 60.2f, 430.35f, 71.2f), 0x16ffffff);                  // its left side
+    path(430.6f, 71.55f, 438.6f, 71.9f, round_rect(430.6f, 71.55f, 438.6f, 71.9f, 0.15f), 0x14ffffff);       // its bottom edge
+    path(430.2f, 57.1f, 439.0f, 60.0f,
+         "M 431.100 57.100 H 438.100 Q 438.500 57.100 438.600 57.500 L 439.000 60.000 H 430.200 L 430.600 57.500 Q 430.700 57.100 "
+         "431.100 57.100 Z",
          0xff38383b);                                                                                       // the lit facet
-    path(431.0f, 60.05f, 439.8f, 60.4f, rect(431.0f, 60.05f, 439.8f, 60.4f), 0x60ffffff);                    // its lower edge
-    path(431.1f, 57.6f, 431.45f, 60.3f, "M 431.450 57.900 L 431.100 60.300 H 431.400 L 431.700 57.700 Z", 0x30ffffff);   // its left edge
-    text(434.5f, 50.2f, "on", kWhite, 2.4f);
-    text(434.5f, 81.2f, "power", kWhite, 2.4f);
+    path(430.2f, 59.65f, 439.0f, 60.0f, rect(430.2f, 59.65f, 439.0f, 60.0f), 0x60ffffff);                    // its lower edge
+    path(430.3f, 57.2f, 430.65f, 59.9f, "M 430.650 57.500 L 430.300 59.900 H 430.600 L 430.900 57.300 Z", 0x30ffffff);   // its left edge
+    text(434.5f, 50.0f, "on", kWhite, 2.1f);
+    text(434.5f, 81.05f, "power", kWhite, 2.1f);
     return L;
 }
 

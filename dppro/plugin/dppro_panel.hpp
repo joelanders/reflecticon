@@ -89,9 +89,9 @@ inline kit::PanelLayout dppro_layout() {
         e.kind = E::Text, e.x = x, e.y = y, e.text = s, e.colour = colour, e.size = size, e.style = just;
         add(e);
     };
-    auto led = [&](float cx, float cy, int id, uint32_t colour, float d = 2.5f) {
+    auto led = [&](float cx, float cy, int id, uint32_t colour, float d = 2.5f, int style = E::LedRound) {
         E e;
-        e.kind = E::Led, e.x = cx - d / 2, e.y = cy - d / 2, e.w = d, e.h = d, e.id = id, e.colour = colour;
+        e.kind = E::Led, e.x = cx - d / 2, e.y = cy - d / 2, e.w = d, e.h = d, e.id = id, e.colour = colour, e.style = style;
         add(e);
     };
     auto path = [&](float x0, float y0, float x1, float y1, const std::string& d, uint32_t colour) {
@@ -118,12 +118,13 @@ inline kit::PanelLayout dppro_layout() {
         const float l = std::hypot(x1 - x0, y1 - y0), nx = -(y1 - y0) / l * t / 2, ny = (x1 - x0) / l * t / 2;
         return fmt("M %.3f %.3f L %.3f %.3f L %.3f %.3f L %.3f %.3f Z ", x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny);
     };
-    // a key x0..x1, y0..y1; its LED (when the cap has one) left of centre, as the caps' lenses are
+    // a key x0..x1, y0..y1; its LED (when the cap has one) left of centre, as the caps' lenses are, clear (a faint grey
+    // dimple when off)
     auto key = [&](float x0, float x1, float y0, float y1, int id, bool lens, int led_id, const char* hotkey) {
         E e;
         e.kind = E::Key, e.x = x0, e.y = y0, e.w = x1 - x0, e.h = y1 - y0, e.id = id, e.style = E::DarkRound, e.hotkey = hotkey;
         add(e);
-        if (lens) led((x0 + x1) / 2 - 2.7f, (y0 + y1) / 2, led_id, kKeyLed, 1.6f);
+        if (lens) led((x0 + x1) / 2 - 2.7f, (y0 + y1) / 2, led_id, kKeyLed, 1.6f, E::LedClear);
     };
 
     // the rack ears' slots
@@ -211,8 +212,16 @@ inline kit::PanelLayout dppro_layout() {
     led(109.5f, 10.7f, Led44k, kRed, 2.6f);
     led(121.2f, 10.7f, -1, kRed, 2.6f);
     path(101.3f, 10.5f, 118.4f, 10.9f, rect(101.3f, 10.5f, 106.8f, 10.9f) + rect(112.8f, 10.5f, 118.4f, 10.9f), kGrey);
-    path(87.4f, 14.0f, 133.1f, 30.4f, round_rect(87.4f, 14.0f, 133.1f, 30.4f, 4.0f), 0xff0d0809);
-    path(88.0f, 14.6f, 132.5f, 29.8f, round_rect(88.0f, 14.6f, 132.5f, 29.8f, 3.5f), 0xff2a080d);
+    {   // the digits' window: its frame's ends are D-shaped, arcs bulging 3.9 mm past their corners (finn, 2961007)
+        constexpr float x0 = 87.4f, x1 = 133.1f, y0 = 14.0f, y1 = 30.4f, s = 3.9f, h = (y1 - y0) / 2, R = (h * h + s * s) / (2 * s);
+        auto d_shape = [&](float in) {   // the outline, or a line `in` inside it (the same arcs' centres)
+            const float r = R - in, t = y0 + in, b = y1 - in, xa = x0 + R - std::sqrt(r * r - (h - in) * (h - in));
+            const float xb = x1 - R + std::sqrt(r * r - (h - in) * (h - in));
+            return fmt("M %.3f %.3f H %.3f A %.3f %.3f 0 0 1 %.3f %.3f H %.3f A %.3f %.3f 0 0 1 %.3f %.3f Z", xa, t, xb, r, r, xb, b, xa, r, r, xa, t);
+        };
+        path(x0, y0, x1, y1, d_shape(0.0f), 0xff0d0809);
+        path(x0 + 0.6f, y0 + 0.6f, x1 - 0.6f, y1 - 0.6f, d_shape(0.6f), 0xff2a080d);
+    }
     for (int d = 0; d < kDigits; d++) {
         E g;
         g.kind = E::Digit, g.x = 99.4f + 7.2f * float(d), g.y = 16.7f, g.w = 6.36f, g.h = 9.22f, g.id = d, g.colour = 0xffff3a50;
@@ -221,14 +230,15 @@ inline kit::PanelLayout dppro_layout() {
     led(99.6f, 34.3f, -1, kRed), text(101.9f, 34.3f, "MIDI In", kOrange, 2.4f, E::Left);
     led(122.3f, 34.1f, -1, kRed), text(124.6f, 34.1f, "Digital In", kOrange, 2.4f, E::Left);
 
-    // the main display (item 9): the 2 x 24 LCD, a negative one: yellow dots lit through olive glass, in a black bezel
-    // (the colours sampled from a photograph: the glass #657029 to #6e7a2a, the characters #ebeb69)
+    // the main display (item 9): the 2 x 24 LCD, a negative one: yellow dots lit through lime glass, in a black bezel
+    // (the colours sampled from photographs: the glass #457501 to #58910d in 2961007, #64ad00 to #88d303 in 3135182;
+    // the characters #ebeb69)
     path(149.5f, 9.5f, 261.5f, 37.5f, round_rect(149.5f, 9.5f, 261.5f, 37.5f, 1.2f), 0xff38363a);
     path(150.0f, 10.0f, 261.0f, 37.0f, round_rect(150.0f, 10.0f, 261.0f, 37.0f, 1.0f), 0xff0c0b0d);
     {
         E p;
         p.kind = E::Pixels, p.x = 159.5f, p.y = 15.0f, p.w = kLcdPitchX * float(kLcdDotsW), p.h = kLcdPitchY * float(kLcdDotsH);
-        p.colour = 0xffefed6a, p.style = int(0xff66712a);
+        p.colour = 0xffefed6a, p.style = int(0xff5a940a);
         add(p);
     }
     text(210.3f, 41.2f, "professional 24 bit effects processor", kGrey, 2.8f);
@@ -301,12 +311,14 @@ inline kit::PanelLayout dppro_layout() {
     }
     text(422.8f, 41.9f, "MIDI", kLavender, 2.0f);
 
-    // the power switch (item 27): a black rocker in its bezel; artwork, not driven
+    // the power switch (item 27): a black rocker in its bezel; artwork, not driven. The switch is symmetrical: the
+    // photograph sees into the bezel from the left and above (the rocker 4.5 mm from its left edge, 1.5 from its right),
+    // so the rocker is centred in it at its measured size
     path(434.5f, 8.5f, 453.0f, 31.5f, round_rect(434.5f, 8.5f, 453.0f, 31.5f, 0.6f), 0xff38363a);
     path(435.0f, 9.0f, 452.5f, 31.0f, round_rect(435.0f, 9.0f, 452.5f, 31.0f, 0.5f), 0xff0b0b0c);
-    path(439.5f, 12.8f, 451.0f, 25.5f, rect(439.5f, 12.8f, 451.0f, 25.5f), 0xff272629);
-    path(439.5f, 12.8f, 451.0f, 13.4f, rect(439.5f, 12.8f, 451.0f, 13.4f), 0xff4c4a4e);
-    path(439.5f, 25.5f, 451.0f, 29.0f, rect(439.5f, 25.5f, 451.0f, 29.0f), 0xff131214);
+    path(438.0f, 11.9f, 449.5f, 24.6f, rect(438.0f, 11.9f, 449.5f, 24.6f), 0xff272629);
+    path(438.0f, 11.9f, 449.5f, 12.5f, rect(438.0f, 11.9f, 449.5f, 12.5f), 0xff4c4a4e);
+    path(438.0f, 24.6f, 449.5f, 28.1f, rect(438.0f, 24.6f, 449.5f, 28.1f), 0xff131214);
     text(443.6f, 42.4f, "Power", kGrey, 2.0f);
     return L;
 }

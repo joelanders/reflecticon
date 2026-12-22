@@ -18,15 +18,15 @@ export const DRAWN = {
   frame: ['FrameOutline', 'FramePlate', 'FrameInset', 'FrameBlock'],
   window: ['WindowRound', 'WindowGlassPrint'],
   text: ['Centre', 'Left', 'Right'],
-  key: ['DarkSquare', 'KeypadCream', 'LightSquare', 'ColourSquare', 'Printed', 'DarkRound', 'AmsFunction', 'KeyboardCap', 'SquareDisc'],
-  led: ['LedRound', 'LedBar', 'LedClear', 'LedHidden', 'LedHiddenBar'],
+  key: ['DarkSquare', 'KeypadCream', 'LightSquare', 'ColourSquare', 'Printed', 'DarkRound', 'AmsFunction', 'KeyboardCap', 'SquareDisc', 'SlopedFront', 'StadiumDish'],
+  led: ['LedRound', 'LedBar', 'LedClear', 'LedHidden', 'LedHiddenBar', 'LedClearBar', 'LedTriangle', 'LedLegend'],
   digit: ['Seven', 'Sign'],
   alpha: ['AlphaDots'],
-  pot: ['DialTop', 'Dial300', 'PotSpun', 'PotWideCap', 'PotSkirted'],
+  pot: ['DialTop', 'Dial300', 'PotSpun', 'PotWideCap', 'PotSkirted', 'PotNoPointer'],
   switch: ['SwitchDownOn', 'SwitchUpOn', 'SlideLeftOn', 'SlideRightOn', 'ThrowRightOn', 'ThrowLeftOn'],
-  hole: ['HoleSlot', 'HoleScrew'],
-  path: [], fader: [], pixels: [],
-  encoder: ['EncoderPush', 'EncoderDimple', 'EncoderSpun', 'EncoderFlat', 'EncoderKnurled'],
+  hole: ['HoleSlot', 'HoleScrew', 'HolePhillips'],
+  path: [], fader: ['FaderRidged', 'FaderWedge'], pixels: [],
+  encoder: ['EncoderPush', 'EncoderDimple', 'EncoderSpun', 'EncoderFlat', 'EncoderKnurled', 'EncoderSmooth'],
 };
 // what the export (layout.enums) and DRAWN disagree on, as messages; [] = none
 export function driftFrom(enums) {
@@ -260,8 +260,12 @@ export class Panel {
       if (!this.S[e.k] || !styleKnown(L.enums, e)) this.problems.push(`element ${e.k} style ${e.style} is not in panel.hpp's enums`);
       switch (e.k) {
         case 'hole':
-          if (e.style === S.hole.HoleSlot) el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: e.h / 2, fill: '#050505', stroke: '#3a3a3a', 'stroke-width': 0.2 }, s);
-          else el('circle', { cx: e.x + e.w / 2, cy: e.y + e.h / 2, r: e.w / 2, fill: '#2a2a2a', stroke: '#111', 'stroke-width': 0.3 }, s);
+          if (e.style === S.hole.HoleSlot) el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: e.size > 0 ? Math.min(e.size, e.h / 2) : e.h / 2, fill: '#050505', stroke: '#3a3a3a', 'stroke-width': 0.2 }, s);
+          else {   // a screw: HolePhillips has a cross, its colour the head's
+            const cx = e.x + e.w / 2, cy = e.y + e.h / 2, r = e.w / 2;
+            el('circle', { cx, cy, r, fill: e.colour ? hex(e.colour) : '#2a2a2a', stroke: '#111', 'stroke-width': 0.3 }, s);
+            if (e.style === S.hole.HolePhillips) el('path', { d: `M${cx - 0.6 * r},${cy}H${cx + 0.6 * r}M${cx},${cy - 0.6 * r}V${cy + 0.6 * r}`, stroke: '#060606', 'stroke-width': Math.max(0.25, 0.22 * r) }, s);
+          }
           break;
         case 'frame':
           if (e.style === S.frame.FrameInset) {   // a plate set into the face: its shadowed rim, then the plate
@@ -312,15 +316,29 @@ export class Panel {
 
   led(parent, e) {
     const S = this.S.led;
+    if (e.style === S.LedLegend) {   // a legend lit from behind: unseen until it lights
+      const g = el('g', { class: 'led hidden', style: `--c:${hex(e.colour, 0xff2a1a)}` }, parent);
+      const t = el('text', { x: e.x + e.w / 2, y: e.y + e.h / 2, 'text-anchor': 'middle', 'dominant-baseline': 'central', class: 'lens', ...this.font(e.size || 2.1, e.font, false, e.tracking || 0) }, g);
+      t.textContent = e.text;
+      return g;
+    }
+    if (e.style === S.LedTriangle) {   // a triangular lens, its tip toward e.size degrees clockwise from up
+      const a = (e.size || 0) * Math.PI / 180, sa = Math.sin(a), ca = Math.cos(a), cx = e.x + e.w / 2, cy = e.y + e.h / 2;
+      const along = Math.abs(ca) * e.h / 2 + Math.abs(sa) * e.w / 2, across = Math.abs(ca) * e.w / 2 + Math.abs(sa) * e.h / 2;
+      const at = (u, v) => `${(cx + u * ca + v * sa).toFixed(3)},${(cy + u * sa - v * ca).toFixed(3)}`;
+      const g = el('g', { class: 'led', style: `--c:${hex(e.colour, 0xff2a1a)}` }, parent);
+      el('polygon', { points: `${at(0, along)} ${at(-across, -along)} ${at(across, -along)}`, class: 'lens' }, g);
+      return g;
+    }
     if (e.style === S.LedHiddenBar) {   // a bar behind a window: unseen until it lights (the QRS meters)
       const g = el('g', { class: 'led hidden', style: `--c:${hex(e.colour, 0xff2a1a)}` }, parent);
       el('rect', { x: e.x - e.h * 0.6, y: e.y - e.h * 0.6, width: e.w + e.h * 1.2, height: e.h * 2.2, rx: e.h * 0.6, class: 'glow' }, g);
       el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 0.25, class: 'lens' }, g);
       return g;
     }
-    if (e.style === S.LedBar) {   // a bar: its lens fills the rectangle
+    if (e.style === S.LedBar || e.style === S.LedClearBar) {   // a bar: its lens fills the rectangle
       el('rect', { x: e.x - 0.25, y: e.y - 0.25, width: e.w + 0.5, height: e.h + 0.5, rx: 0.25, fill: '#080808' }, parent);
-      const g = el('g', { class: 'led', style: `--c:${hex(e.colour, 0xff2a1a)}` }, parent);
+      const g = el('g', { class: e.style === S.LedClearBar ? 'led clear' : 'led', style: `--c:${hex(e.colour, 0xff2a1a)}` }, parent);
       el('rect', { x: e.x - e.h * 0.6, y: e.y - e.h * 0.6, width: e.w + e.h * 1.2, height: e.h * 2.2, rx: e.h * 0.6, class: 'glow' }, g);
       el('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 0.25, class: 'lens' }, g);
       return g;
@@ -377,6 +395,7 @@ export class Panel {
     if (e.style === S.ColourSquare) g.style.setProperty('--cap', hex(e.colour, 0xdcdcd8));
     if (e.style === S.SquareDisc) g.style.setProperty('--cap', hex(e.colour2, 0x5c5e64)), g.style.setProperty('--ink', hex(e.colour, 0xe9e3c9));
     if (e.style === S.DarkRound && e.colour) g.style.setProperty('--ink', hex(e.colour));
+    if (e.style === S.SlopedFront || e.style === S.StadiumDish) g.style.setProperty('--cap', hex(e.colour2, e.style === S.SlopedFront ? 0x9c9a92 : 0x3b3c40)), g.style.setProperty('--ink', hex(e.colour, 0x151515));
     const printed = e.style === S.Printed;   // a flat membrane key: the layout's artwork under it is its face
     const rx = e.style === S.DarkRound ? (e.h - 0.5) * 0.45 : 0.5;   // DarkRound: round ends (the DP Pro)
     if (!printed) el('rect', { x: e.x + 0.25, y: e.y + 0.65, width: e.w - 0.5, height: e.h - 0.5, rx, class: 'shadow' }, g);
@@ -392,6 +411,12 @@ export class Panel {
       const x0 = e.x + 0.25, x1 = e.x + e.w - 0.25, y0 = e.y + 0.25, yc = y0 + (e.h - 0.5) * 0.42, y1 = e.y + e.h - 0.25;
       el('path', { d: `M${x0},${y0}H${x1}L${x1 - 0.9},${yc}H${x0 + 0.9}Z`, class: 'slope' }, body);
       el('rect', { x: x1 - 0.9, y: yc, width: 0.9, height: y1 - yc, class: 'chamfer' }, body);
+    }
+    if (e.style === S.SlopedFront)   // SlopedFront: the front below the crease, sloping away in shade
+      el('rect', { x: e.x + 0.25, y: e.y + 0.25 + (e.h - 0.5) * 0.45, width: e.w - 0.5, height: (e.h - 0.5) * 0.55, rx: 0.5, class: 'front' }, body);
+    if (e.style === S.StadiumDish) {   // StadiumDish: the dish, in shade at its upper edge
+      const dw = 0.8 * (e.w - 0.5), dh = 0.5 * (e.h - 0.5);
+      el('rect', { x: e.x + e.w / 2 - dw / 2, y: e.y + e.h / 2 - dh / 2, width: dw, height: dh, rx: dh / 2, fill: this.grad(darker(e.colour2 || 0xff3b3c40, 0.35), brighter(e.colour2 || 0xff3b3c40, 0.12)) }, body);
     }
     if (e.style === S.KeyboardCap)   // KeyboardCap: the dished top on the tapered skirt, a little toward the front
       el('rect', { x: e.x + 3.25, y: e.y + 3.85, width: e.w - 6.5, height: e.h - 6.2, rx: 0.8, class: 'top' }, body);
@@ -483,7 +508,7 @@ export class Panel {
       el('circle', { cx, cy, r, fill: this.grad('#262626', '#0c0c0c') }, g);
       turns.push(el('path', { d: spokes(cx, cy, r * 0.9, r * 0.98, 48), stroke: 'rgba(58,58,58,0.5)', 'stroke-width': Math.max(0.1, r * 0.02) }, g));
       el('circle', { cx, cy, r: r * capR, fill: this.grad(brighter(e.colour, 0.06), darker(e.colour, 0.12)), stroke: 'rgba(0,0,0,0.35)', 'stroke-width': Math.max(0.1, r * 0.024) }, g);
-      turns.push(el('line', { x1: cx, y1: cy - r * 0.1, x2: cx, y2: cy - r * (capR - 0.04), stroke: perceived(e.colour) > 0.6 ? '#2a2a2a' : '#f4f4f0', 'stroke-width': Math.max(0.3, r * 0.09), 'stroke-linecap': 'round' }, g));
+      if (!(e.style & S.PotNoPointer)) turns.push(el('line', { x1: cx, y1: cy - r * 0.1, x2: cx, y2: cy - r * (capR - 0.04), stroke: perceived(e.colour) > 0.6 ? '#2a2a2a' : '#f4f4f0', 'stroke-width': Math.max(0.3, r * 0.09), 'stroke-linecap': 'round' }, g));
     } else if (e.style & S.PotSkirted) {   // PotSkirted, the AMS knob, as the JUCE editor's KnobLook: a light turned skirt with the
       // index line engraved from its edge 0.2 of the way in, a knurled body 0.76 of the width, a chamfered spun top
       el('circle', { cx, cy: cy + r * 0.08, r, fill: 'rgba(0,0,0,0.4)' }, g);
@@ -533,7 +558,11 @@ export class Panel {
     const g = el('g', { class: 'encoder' }, parent);
     el('title', {}, g).textContent = e.text + (push ? ': drag or scroll to turn, click to push' : ': drag or scroll to turn');
     let pos = 0, show;   // detents turned; drawn as 24 a turn
-    if (e.style & S.EncoderKnurled) {   // EncoderKnurled: a polished top in a knurled aluminium band
+    if (e.style & S.EncoderSmooth) {   // EncoderSmooth: a plain cylinder, nothing on it showing the turn
+      el('circle', { cx, cy: cy + d * 0.035, r, fill: 'rgba(0,0,0,0.5)' }, g);
+      el('circle', { cx, cy, r, fill: this.grad(brighter(col, 0.15), darker(col, 0.25)) }, g);
+      show = () => {};
+    } else if (e.style & S.EncoderKnurled) {   // EncoderKnurled: a polished top in a knurled aluminium band
       el('circle', { cx, cy: cy + d * 0.035, r, fill: 'rgba(0,0,0,0.5)' }, g);
       el('circle', { cx, cy, r, fill: this.grad('#c8c8c4', '#6c6c68') }, g);
       const t = el('g', {}, g);
@@ -623,7 +652,7 @@ export class Panel {
   // a slide pot: vertical when h > w (top = max), else horizontal (right = max); the cap is the
   // short side by 0.75 of it, and its centre stops half a cap from each end (as the JUCE editor draws it)
   fader(parent, e) {
-    const vert = e.h > e.w, sh = vert ? e.w : e.h, cap = sh * 0.75, rg = this.range(e);
+    const vert = e.h > e.w, sh = vert ? e.w : e.h, cap = e.size > 0 ? e.size : sh * 0.75, rg = this.range(e);
     const len = (vert ? e.h : e.w) - cap, slot = Math.max(0.25, sh * 0.09);
     const g = el('g', { class: 'fader' }, parent);
     if (vert) el('rect', { x: e.x + e.w / 2 - slot / 2, y: e.y + cap * 0.3, width: slot, height: e.h - cap * 0.6, rx: slot / 2, fill: '#050505' }, g);
@@ -631,8 +660,13 @@ export class Panel {
     const knob = el('g', {}, g);
     const cw = vert ? e.w : cap, ch = vert ? cap : e.h;
     el('rect', { x: 0, y: sh * 0.06, width: cw, height: ch, rx: sh * 0.06, fill: 'rgba(0,0,0,0.45)' }, knob);
-    el('rect', { x: 0, y: 0, width: cw, height: ch, rx: sh * 0.06, fill: 'url(#kitFaderCap)', stroke: '#4a4a4a', 'stroke-width': Math.max(0.1, sh * 0.015) }, knob);
-    for (let i = -2; i <= 2; i++) {
+    if (e.style === this.S.fader.FaderWedge) {   // a wedge cap in its colour: flat over its upper 0.4, its front sloping away in shade
+      const col = e.colour || 0xffa8a8a2;
+      el('rect', { x: 0, y: 0, width: cw, height: ch, rx: sh * 0.06, fill: hex(col), stroke: darker(col, 0.6), 'stroke-width': Math.max(0.1, sh * 0.015) }, knob);
+      if (vert) el('rect', { x: 0, y: ch * 0.4, width: cw, height: ch * 0.6, fill: 'rgba(0,0,0,0.25)' }, knob);
+      else el('rect', { x: cw * 0.4, y: 0, width: cw * 0.6, height: ch, fill: 'rgba(0,0,0,0.25)' }, knob);
+    } else el('rect', { x: 0, y: 0, width: cw, height: ch, rx: sh * 0.06, fill: 'url(#kitFaderCap)', stroke: '#4a4a4a', 'stroke-width': Math.max(0.1, sh * 0.015) }, knob);
+    for (let i = -2; i <= 2 && e.style !== this.S.fader.FaderWedge; i++) {
       const t = i * cap * 0.12;
       if (vert) el('line', { x1: 0.2, y1: ch / 2 + t, x2: cw - 0.2, y2: ch / 2 + t, stroke: '#050505', 'stroke-width': Math.max(0.1, cap * 0.03) }, knob);
       else el('line', { x1: cw / 2 + t, y1: 0.2, x2: cw / 2 + t, y2: ch - 0.2, stroke: '#050505', 'stroke-width': Math.max(0.1, cap * 0.03) }, knob);

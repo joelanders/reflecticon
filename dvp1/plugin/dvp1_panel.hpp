@@ -56,6 +56,7 @@ inline kit::PanelLayout dvp1_layout() {
     L.width = 483.0f;
     L.height = 88.9f;
     L.face = 0xff1e2025;   // charcoal with a faint blue cast (photos)
+    L.brushed = false;     // painted, matte: no grain in the photos
     L.ink = 0xfff0f0ec;
     L.legend_weight = 700;   // the legends are a bold grotesque (Helvetica Bold in the photos)
     L.legend_face = kit::Grotesque;
@@ -182,15 +183,26 @@ inline kit::PanelLayout dvp1_layout() {
         add(e);
     }
     text(67.0f, 37.8f, "MIC/LINE");
-    plate(66.2f, 62.6f, 27.6f, 35.9f, 0xff77787b, 1.6f);   // the latching XLR socket: plate, ring, insert, pins
-    plate(66.2f, 62.6f, 26.9f, 35.2f, 0xffc6c7c9, 1.3f);
-    plate(66.2f, 64.8f, 18.0f, 18.0f, 0xff9c9da0, 9.0f);
-    plate(66.2f, 64.8f, 16.2f, 16.2f, 0xff0b0b0c, 8.1f);
-    plate(66.2f, 64.8f, 12.4f, 12.4f, 0xff2a2a2d, 6.2f);
+    // the latching XLR socket (94322320_3; the plate's metal as in the maker's photo, the Reverb unit's has aged
+    // darker): a metal plate, a dark gap round a plated ring, the black insert and its pins, the latch's tab with
+    // PUSH stamped in it, two black Phillips screws
+    plate(66.2f, 62.6f, 27.6f, 35.9f, 0xff8a8679, 1.6f);
+    plate(66.2f, 62.6f, 26.9f, 35.2f, 0xffb9b4aa, 1.3f);
+    plate(66.2f, 64.8f, 19.6f, 19.6f, 0xff0b0b0c, 9.8f);
+    plate(66.2f, 64.8f, 16.0f, 16.0f, 0xffc4c4c2, 8.0f);
+    plate(66.2f, 64.8f, 13.4f, 13.4f, 0xff151516, 6.7f);
     for (auto [px, py] : {std::pair{-3.0f, -1.7f}, std::pair{3.0f, -1.7f}, std::pair{0.0f, 3.0f}}) plate(66.2f + px, 64.8f + py, 2.3f, 2.3f, 0xff050505, 1.15f);
-    plate(66.2f, 50.2f, 7.4f, 4.0f, 0xffe2e2e2, 0.5f);   // the latch
-    text(66.2f, 50.2f, "PUSH", 1.0f, E::Centre, 0xff2a2a2a);
-    hole(56.0f, 47.4f, 1), hole(76.4f, 77.8f, 1);
+    plate(66.2f, 49.9f, 7.4f, 4.4f, 0xffa9a49a, 0.5f);   // the latch's tab
+    text(66.2f, 49.9f, "PUSH", 1.0f, E::Centre, 0xff6e6a60);
+    {
+        E e;   // the screws
+        e.kind = E::Hole, e.style = 2, e.colour = 0xff141414;
+        e.w = e.h = 5.5f;
+        for (auto [sx, sy] : {std::pair{57.0f, 49.55f}, std::pair{75.4f, 75.65f}}) {
+            e.x = sx - 2.75f, e.y = sy - 2.75f;
+            add(e);
+        }
+    }
     hline(80.0f, 103.7f, 66.9f, L.ink);   // MIC/LINE takes in the jack too
     text(98.5f, 37.8f, "LEVEL");
     knob(98.5f, 52.3f, "input", -1, kKnob);
@@ -225,7 +237,7 @@ inline kit::PanelLayout dvp1_layout() {
     }
 
     // ---- mode keys (black, an LED in each), chorus and unison (grey caps, an LED in each)
-    text(186.6f, 37.8f, "MODE", 2.3f);
+    text(186.6f, 37.8f, "MODE", 2.3f, E::Centre, 0xffa3a19c);   // printed grey, dimmer than the other legends (94322320_3)
     struct K {
         float cx, cy;
         int id, led;
@@ -250,7 +262,7 @@ inline kit::PanelLayout dvp1_layout() {
     text(338.9f, 6.55f, "VALUE", 1.6f, E::Centre, kBlue);
     {
         E w;
-        w.kind = E::Window;
+        w.kind = E::Window, w.style = E::WindowGlassPrint;   // the MIDI grid and the digit packages show through it
         w.x = 222.9f, w.y = 11.2f, w.w = 137.5f, w.h = 18.4f, w.colour = 0xff170b0b;
         add(w);
     }
@@ -274,9 +286,11 @@ inline kit::PanelLayout dvp1_layout() {
     }
 
     // ---- the model name in the maker's italic outline lettering (the maker's logo above it is
-    // left off). Drawn as outlines (each letter's edge and its counters' edges, o mm wide), not a font.
+    // left off). Drawn as outlines, not a font: each letter's edge a line about 0.8 mm across on its upright
+    // sides and 0.3 mm on its level ones, the counters closed to slits that show as filled bars, the V's notch
+    // the same (the photos: 94322320_4 straightened, 8.6 mm high, slanted about 26 degrees, 34 mm long).
     {
-        constexpr float H = 9.6f, slant = 0.32f, o = 0.42f, X0 = 372.9f, Y0 = 13.5f;
+        constexpr float H = 8.6f, slant = 0.48f, ax = 0.8f, ay = 0.3f, X0 = 370.2f, Y0 = 11.9f;
         auto arc = [](Poly& p, float cx, float cy, float r, float a0, float a1) {
             for (int i = 0; i <= 6; i++) {
                 const float a = (a0 + (a1 - a0) * float(i) / 6.0f) * pi / 180.0f;
@@ -298,7 +312,8 @@ inline kit::PanelLayout dvp1_layout() {
             }
             return a;
         };
-        auto inset = [](const Poly& p, float d) {   // p clockwise on the page; d > 0 moves its edges inwards
+        auto inset = [](const Poly& p) {   // p clockwise on the page; its edges moved inwards by a pen ax across and ay
+            // high (an edge with unit normal n moves by |(ax nx, ay ny)|), each corner where its two moved edges meet
             const size_t n = p.size();
             Poly q(n);
             for (size_t i = 0; i < n; i++) {
@@ -306,8 +321,14 @@ inline kit::PanelLayout dvp1_layout() {
                 const float l1 = std::hypot(b.first - a.first, b.second - a.second), l2 = std::hypot(c.first - b.first, c.second - b.second);
                 const float n1x = -(b.second - a.second) / l1, n1y = (b.first - a.first) / l1;
                 const float n2x = -(c.second - b.second) / l2, n2y = (c.first - b.first) / l2;
-                const float m = d / std::max(0.25f, 1.0f + n1x * n2x + n1y * n2y);
-                q[i] = {b.first + (n1x + n2x) * m, b.second + (n1y + n2y) * m};
+                const float d1 = std::hypot(ax * n1x, ay * n1y), d2 = std::hypot(ax * n2x, ay * n2y);
+                const float k = n1x * n2x + n1y * n2y, det = 1.0f - k * k;
+                float u = 0.5f * (d1 + d2) / std::max(0.25f, 1.0f + k), v = u;   // (nearly) straight on, or doubling back
+                if (det > 0.05f) u = (d1 - k * d2) / det, v = (d2 - k * d1) / det;
+                float mx = u * n1x + v * n2x, my = u * n1y + v * n2y;
+                const float m = std::hypot(mx, my), lim = 3.0f * std::max(d1, d2);
+                if (m > lim) mx *= lim / m, my *= lim / m;   // a sharp corner's point, cut short
+                q[i] = {b.first + mx, b.second + my};
             }
             return q;
         };
@@ -320,32 +341,30 @@ inline kit::PanelLayout dvp1_layout() {
             }
             d += "Z ";
         };
-        auto glyph = [&](float gx, const Poly& outer, const std::vector<Poly>& counters) {
-            auto place = [&](Poly p) {   // upright glyph millimetres -> the panel, sheared to the italic
-                for (auto& v : p) v = {X0 + gx + v.first + (H - v.second) * slant, Y0 + v.second};
-                if (area2(p) < 0) std::reverse(p.begin(), p.end());
-                return p;
-            };
-            const Poly P = place(outer);
-            emit(P, false), emit(inset(P, o), true);   // non-zero winding: the ring between them fills
-            for (auto& c : counters) {
-                const Poly C = place(c);
-                emit(inset(C, -o), false), emit(C, true);
-            }
+        auto place = [&](Poly p) {   // upright letter millimetres (0 at the D's left, H at the foot) -> the panel, sheared
+            for (auto& v : p) v = {X0 + v.first + (H - v.second) * slant, Y0 + v.second};
+            if (area2(p) < 0) std::reverse(p.begin(), p.end());
+            return p;
         };
-        glyph(0.0f, rrect(0, 0, 6.4f, H, 0.3f, 2.6f, 2.6f, 0.3f), {rrect(2.0f, 2.0f, 4.4f, H - 2.0f, 0.15f, 0.6f, 0.6f, 0.15f)});   // D
-        glyph(7.2f, {{0, 0}, {2.1f, 0}, {3.18f, 5.2f}, {3.42f, 5.2f}, {4.5f, 0}, {6.6f, 0}, {4.6f, H}, {2.0f, H}}, {});         // V
+        auto glyph = [&](const Poly& outer, const std::vector<Poly>& slits) {
+            const Poly P = place(outer);
+            emit(P, false), emit(inset(P), true);   // non-zero winding: the ring between them fills
+            for (auto& s : slits) emit(place(s), false);
+        };
+        auto pill = [&](float cx, float y0, float y1, float w) { return rrect(cx - w / 2, y0, cx + w / 2, y1, w / 2, w / 2, w / 2, w / 2); };
+        glyph(rrect(0, 0, 5.6f, H, 0.3f, 1.8f, 1.6f, 0.3f), {pill(2.65f, 1.45f, H - 1.6f, 0.85f)});                         // D
+        glyph({{5.95f, 0}, {12.55f, 0}, {10.6f, H}, {7.7f, H}}, {{{8.6f, 0}, {9.7f, 0}, {9.15f, 5.8f}, {8.55f, 5.8f}}});      // V
         {
             Poly p;   // P
-            arc(p, 0.3f, 0.3f, 0.3f, 180, 270), arc(p, 3.8f, 2.4f, 2.4f, 270, 360), arc(p, 3.8f, 3.6f, 2.4f, 0, 90);
-            p.push_back({2.0f, 6.0f}), p.push_back({2.0f, H}), p.push_back({0, H});
-            glyph(14.6f, p, {rrect(2.0f, 2.0f, 4.2f, 4.0f, 0.1f, 0.4f, 0.4f, 0.1f)});
+            arc(p, 13.25f, 0.3f, 0.3f, 180, 270), arc(p, 17.05f, 1.7f, 1.7f, 270, 360), arc(p, 17.25f, 3.55f, 1.5f, 0, 90);
+            p.push_back({15.7f, 5.05f}), p.push_back({15.7f, H}), p.push_back({12.95f, H});
+            glyph(p, {pill(15.75f, 1.25f, 3.3f, 0.8f)});
         }
-        glyph(21.7f, rrect(0, 3.95f, 3.2f, 5.65f, 0.3f, 0.3f, 0.3f, 0.3f), {});                                               // -
-        glyph(25.8f, {{1.0f, 0}, {3.8f, 0}, {3.8f, H}, {1.8f, H}, {1.8f, 2.5f}, {0, 2.5f}}, {});                                // 1
+        glyph({{19.9f, 4.1f}, {20.55f, 3.2f}, {23.95f, 3.2f}, {24.6f, 4.1f}, {23.95f, 5.0f}, {20.55f, 5.0f}}, {});            // -
+        glyph({{25.1f, 0}, {29.6f, 0}, {29.6f, H}, {26.6f, H}, {26.6f, 2.1f}, {25.1f, 1.3f}}, {});                             // 1
         path(d, X0, Y0, X0 + 29.6f + H * slant, Y0 + H, kBlue);
     }
-    text(370.6f, 25.4f, "DIGITAL VOICE PROCESSOR", 1.75f, E::Left);
+    text(369.9f, 22.8f, "DIGITAL VOICE PROCESSOR", 1.75f, E::Left);
 
     // ---- programmer: write switch, PROGRAM / PARAMETER / WRITE / BANK HOLD, number keys
     text(290.8f, 37.6f, "PROGRAMMER", 2.3f);
