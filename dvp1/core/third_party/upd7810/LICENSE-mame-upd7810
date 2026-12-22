@@ -3,6 +3,10 @@ Buchmueller, licensed under the BSD 3-Clause licence below (the notice is also a
 file). It was taken out of MAME by the Lemus project's machines/tr909/tools/port_upd7810.py, which
 replaces MAME's device framework with emu.h and applies the corrections marked "Lemus".
 
+Not everything here is MAME's: emu.h and the corrections marked "Lemus" are the Lemus project's own
+work (github.com/lemus-dev/lemus), licensed under the GNU Affero General Public License version 3,
+the same licence as this repository (its LICENSE). The BSD 3-Clause licence below covers MAME's code.
+
 BSD 3-Clause License
 
 Copyright (c) Juergen Buchmueller and the MAME contributors

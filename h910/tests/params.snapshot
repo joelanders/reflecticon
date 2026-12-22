@@ -1,0 +1,27 @@
+# h910's parameter table as saved sessions, presets and host automation see it.
+# Written by h910_params --update (shared/tests/param_snapshot.cpp, which says what may change).
+# param INDEX ID KIND MIN MAX DEFAULT [sync] [soft]; a Choice's names follow it, one a line.
+state_tag H910KIT
+settings_name ReflecticonH910
+inputs 1
+own_mix no
+midi_input no
+param 0 delayOnly Bool 0 1 0
+param 1 addl75 Bool 0 1 0
+param 2 addl15 Bool 0 1 0
+param 3 addl30 Bool 0 1 0
+param 4 addl60 Bool 0 1 0
+param 5 pitchControl Choice 0 3 0
+  choice 0 MAN
+  choice 1 A-F
+  choice 2 KYBD
+  choice 3 CV
+param 6 manual Float 0 10 5
+param 7 antiFeedback Float 0 10 3
+param 8 cvIn Float 0 7.5 0
+param 9 inputLevel Float 0 10 10
+param 10 feedback Float 0 10 0
+param 11 fbPhase Choice 0 1 0
+  choice 0 As drawn
+  choice 1 Reversed
+param 12 line Bool 0 1 1

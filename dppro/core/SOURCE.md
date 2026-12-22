@@ -52,8 +52,9 @@ impulse peaks 93, 100 and 184 samples late at 44.1, 48 and 96 kHz, the rate brid
 
 ## Third-party work
 
-- **Musashi** by Karl Stenerud (MIT), https://github.com/kstenerud/Musashi at fc7a6fc, with **SoftFloat 2b** by
-  John R. Hauser as Musashi carries it. Their notices: `musashi/LICENSE-musashi`, `musashi/softfloat/LICENSE-softfloat`.
+- **Musashi** by Karl Stenerud (MIT), https://github.com/kstenerud/Musashi at fc7a6fc. Its
+  notice: `musashi/LICENSE-musashi`. Its FPU and PMMU files (`m68kfpu.c`, `softfloat/`, `m68kmmu.h`) are left out:
+  the 68340 has neither unit, and SoftFloat 2b's terms (an indemnity) do not go with the AGPL.
 - **The ESP2 specification**: "ESP2, Ensoniq Signal Processor 2", Parts I-III (1995), by David Andreas, Jon Dattorro
   and J. William Mauchly, as published at https://freeverb3-vst.sourceforge.io/doc/ESP2.pdf (also on Dattorro's
   site). The ESP2 core is written from its Part I, and names it in its header; no other ESP2 emulator was

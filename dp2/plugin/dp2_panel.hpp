@@ -188,10 +188,11 @@ inline kit::PanelLayout dp2_layout() {
     text(67.0f, 12.8f, "processor", 2.9f, E::Left), L.elements.back().font = kit::lettering(kit::Grotesque, 700);
 
     // the power switch: a square push button, and its "on" (pushed in: a low box) and "off" (out: a tall box) marks
-    // (artwork)
-    path(36.6f, 23.4f, 44.0f, 33.1f, round_rect(36.6f, 23.4f, 44.0f, 33.1f, 0.4f), 0xff060606);
-    path(37.1f, 23.9f, 43.5f, 32.6f, round_rect(37.1f, 23.9f, 43.5f, 32.6f, 0.3f), 0xff3e4247);
-    path(37.4f, 23.9f, 43.2f, 24.5f, rect(37.4f, 23.9f, 43.2f, 24.5f), 0xff565a60);
+    // (artwork). The button is centred on its printed "power": it stands well out of the face, and both photographs see
+    // it from the right, its front face (5.5 mm wide) thrown 2.3 mm left of its foot and its right side showing beside it
+    path(38.35f, 23.4f, 44.85f, 33.1f, round_rect(38.35f, 23.4f, 44.85f, 33.1f, 0.4f), 0xff060606);
+    path(38.85f, 23.9f, 44.35f, 32.6f, round_rect(38.85f, 23.9f, 44.35f, 32.6f, 0.3f), 0xff3e4247);
+    path(39.15f, 23.9f, 44.05f, 24.5f, rect(39.15f, 23.9f, 44.05f, 24.5f), 0xff565a60);
     text(30.1f, 23.3f, "on", 2.4f, E::Right);
     text(30.1f, 32.6f, "off", 2.4f, E::Right);
     path(32.0f, 22.9f, 36.1f, 24.05f, outline(32.8f, 22.9f, 35.3f, 23.9f, kLine) + rect(32.0f, 23.7f, 36.1f, 24.05f), kWhite);
