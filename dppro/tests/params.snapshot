@@ -1,0 +1,220 @@
+# dppro's parameter table as saved sessions, presets and host automation see it.
+# Written by dppro_params --update (shared/tests/param_snapshot.cpp, which says what may change).
+# param INDEX ID KIND MIN MAX DEFAULT [sync] [soft]; a Choice's names follow it, one a line.
+state_tag DPPROKIT
+settings_name ReflecticonDPPro
+inputs 2
+own_mix no
+midi_input no
+param 0 effect Int 0 133 0
+param 1 lfo1Rate Int 0 52 0
+param 2 lfo1Shape Int 0 7 0
+param 3 lfo1Phase Int 0 8 0
+param 4 lfo2Rate Int 0 52 0
+param 5 lfo2Shape Int 0 7 0
+param 6 lfo2Phase Int 0 8 0
+param 7 algoA Int 0 41 0
+param 8 varA Int -1 63 0
+param 9 knob1 Int 0 127 0 soft
+param 10 mixA1 Float 0 1 0 soft
+param 11 mixA2 Float 0 1 0 soft
+param 12 mixA3 Float 0 1 0 soft
+param 13 mixA4 Float 0 1 0 soft
+param 14 mixA5 Float 0 1 0 soft
+param 15 mixA6 Float 0 1 0 soft
+param 16 mixA7 Float 0 1 0 soft
+param 17 mixA8 Float 0 1 0 soft
+param 18 parA01 Float 0 1 0 soft
+param 19 parA02 Float 0 1 0 soft
+param 20 parA03 Float 0 1 0 soft
+param 21 parA04 Float 0 1 0 soft
+param 22 parA05 Float 0 1 0 soft
+param 23 parA06 Float 0 1 0 soft
+param 24 parA07 Float 0 1 0 soft
+param 25 parA08 Float 0 1 0 soft
+param 26 parA09 Float 0 1 0 soft
+param 27 parA10 Float 0 1 0 soft
+param 28 parA11 Float 0 1 0 soft
+param 29 parA12 Float 0 1 0 soft
+param 30 parA13 Float 0 1 0 soft
+param 31 parA14 Float 0 1 0 soft
+param 32 parA15 Float 0 1 0 soft
+param 33 parA16 Float 0 1 0 soft
+param 34 parA17 Float 0 1 0 soft
+param 35 parA18 Float 0 1 0 soft
+param 36 parA19 Float 0 1 0 soft
+param 37 parA20 Float 0 1 0 soft
+param 38 parA21 Float 0 1 0 soft
+param 39 parA22 Float 0 1 0 soft
+param 40 parA23 Float 0 1 0 soft
+param 41 parA24 Float 0 1 0 soft
+param 42 parA25 Float 0 1 0 soft
+param 43 parA26 Float 0 1 0 soft
+param 44 parA27 Float 0 1 0 soft
+param 45 parA28 Float 0 1 0 soft
+param 46 parA29 Float 0 1 0 soft
+param 47 parA30 Float 0 1 0 soft
+param 48 parA31 Float 0 1 0 soft
+param 49 parA32 Float 0 1 0 soft
+param 50 parA33 Float 0 1 0 soft
+param 51 parA34 Float 0 1 0 soft
+param 52 parA35 Float 0 1 0 soft
+param 53 parA36 Float 0 1 0 soft
+param 54 parA37 Float 0 1 0 soft
+param 55 parA38 Float 0 1 0 soft
+param 56 parA39 Float 0 1 0 soft
+param 57 parA40 Float 0 1 0 soft
+param 58 parA41 Float 0 1 0 soft
+param 59 parA42 Float 0 1 0 soft
+param 60 parA43 Float 0 1 0 soft
+param 61 parA44 Float 0 1 0 soft
+param 62 parA45 Float 0 1 0 soft
+param 63 parA46 Float 0 1 0 soft
+param 64 parA47 Float 0 1 0 soft
+param 65 parA48 Float 0 1 0 soft
+param 66 parA49 Float 0 1 0 soft
+param 67 tweakA1 Int -1 48 -1
+param 68 tweakA2 Int -1 48 -1
+param 69 tweakA3 Int -1 48 -1
+param 70 tweakA4 Int -1 48 -1
+param 71 tweakA5 Int -1 48 -1
+param 72 tweakA6 Int -1 48 -1
+param 73 tweakA7 Int -1 48 -1
+param 74 tweakA8 Int -1 48 -1
+param 75 modA1Src Int 0 12 12
+param 76 modA1SrcMin Int 0 127 0
+param 77 modA1SrcMax Int 0 127 127
+param 78 modA1Map Int 0 9 0
+param 79 modA1Dest Float 0 1 0 soft
+param 80 modA1Method Int 0 1 0
+param 81 modA1DestMin Float 0 1 0 soft
+param 82 modA1DestMax Float 0 1 0 soft
+param 83 modA2Src Int 0 12 12
+param 84 modA2SrcMin Int 0 127 0
+param 85 modA2SrcMax Int 0 127 127
+param 86 modA2Map Int 0 9 0
+param 87 modA2Dest Float 0 1 0 soft
+param 88 modA2Method Int 0 1 0
+param 89 modA2DestMin Float 0 1 0 soft
+param 90 modA2DestMax Float 0 1 0 soft
+param 91 modA3Src Int 0 12 12
+param 92 modA3SrcMin Int 0 127 0
+param 93 modA3SrcMax Int 0 127 127
+param 94 modA3Map Int 0 9 0
+param 95 modA3Dest Float 0 1 0 soft
+param 96 modA3Method Int 0 1 0
+param 97 modA3DestMin Float 0 1 0 soft
+param 98 modA3DestMax Float 0 1 0 soft
+param 99 modA4Src Int 0 12 12
+param 100 modA4SrcMin Int 0 127 0
+param 101 modA4SrcMax Int 0 127 127
+param 102 modA4Map Int 0 9 0
+param 103 modA4Dest Float 0 1 0 soft
+param 104 modA4Method Int 0 1 0
+param 105 modA4DestMin Float 0 1 0 soft
+param 106 modA4DestMax Float 0 1 0 soft
+param 107 algoB Int 0 41 0
+param 108 varB Int -1 63 0
+param 109 knob2 Int 0 127 0 soft
+param 110 mixB1 Float 0 1 0 soft
+param 111 mixB2 Float 0 1 0 soft
+param 112 mixB3 Float 0 1 0 soft
+param 113 mixB4 Float 0 1 0 soft
+param 114 mixB5 Float 0 1 0 soft
+param 115 mixB6 Float 0 1 0 soft
+param 116 mixB7 Float 0 1 0 soft
+param 117 mixB8 Float 0 1 0 soft
+param 118 parB01 Float 0 1 0 soft
+param 119 parB02 Float 0 1 0 soft
+param 120 parB03 Float 0 1 0 soft
+param 121 parB04 Float 0 1 0 soft
+param 122 parB05 Float 0 1 0 soft
+param 123 parB06 Float 0 1 0 soft
+param 124 parB07 Float 0 1 0 soft
+param 125 parB08 Float 0 1 0 soft
+param 126 parB09 Float 0 1 0 soft
+param 127 parB10 Float 0 1 0 soft
+param 128 parB11 Float 0 1 0 soft
+param 129 parB12 Float 0 1 0 soft
+param 130 parB13 Float 0 1 0 soft
+param 131 parB14 Float 0 1 0 soft
+param 132 parB15 Float 0 1 0 soft
+param 133 parB16 Float 0 1 0 soft
+param 134 parB17 Float 0 1 0 soft
+param 135 parB18 Float 0 1 0 soft
+param 136 parB19 Float 0 1 0 soft
+param 137 parB20 Float 0 1 0 soft
+param 138 parB21 Float 0 1 0 soft
+param 139 parB22 Float 0 1 0 soft
+param 140 parB23 Float 0 1 0 soft
+param 141 parB24 Float 0 1 0 soft
+param 142 parB25 Float 0 1 0 soft
+param 143 parB26 Float 0 1 0 soft
+param 144 parB27 Float 0 1 0 soft
+param 145 parB28 Float 0 1 0 soft
+param 146 parB29 Float 0 1 0 soft
+param 147 parB30 Float 0 1 0 soft
+param 148 parB31 Float 0 1 0 soft
+param 149 parB32 Float 0 1 0 soft
+param 150 parB33 Float 0 1 0 soft
+param 151 parB34 Float 0 1 0 soft
+param 152 parB35 Float 0 1 0 soft
+param 153 parB36 Float 0 1 0 soft
+param 154 parB37 Float 0 1 0 soft
+param 155 parB38 Float 0 1 0 soft
+param 156 parB39 Float 0 1 0 soft
+param 157 parB40 Float 0 1 0 soft
+param 158 parB41 Float 0 1 0 soft
+param 159 parB42 Float 0 1 0 soft
+param 160 parB43 Float 0 1 0 soft
+param 161 parB44 Float 0 1 0 soft
+param 162 parB45 Float 0 1 0 soft
+param 163 parB46 Float 0 1 0 soft
+param 164 parB47 Float 0 1 0 soft
+param 165 parB48 Float 0 1 0 soft
+param 166 parB49 Float 0 1 0 soft
+param 167 tweakB1 Int -1 48 -1
+param 168 tweakB2 Int -1 48 -1
+param 169 tweakB3 Int -1 48 -1
+param 170 tweakB4 Int -1 48 -1
+param 171 tweakB5 Int -1 48 -1
+param 172 tweakB6 Int -1 48 -1
+param 173 tweakB7 Int -1 48 -1
+param 174 tweakB8 Int -1 48 -1
+param 175 modB1Src Int 0 12 12
+param 176 modB1SrcMin Int 0 127 0
+param 177 modB1SrcMax Int 0 127 127
+param 178 modB1Map Int 0 9 0
+param 179 modB1Dest Float 0 1 0 soft
+param 180 modB1Method Int 0 1 0
+param 181 modB1DestMin Float 0 1 0 soft
+param 182 modB1DestMax Float 0 1 0 soft
+param 183 modB2Src Int 0 12 12
+param 184 modB2SrcMin Int 0 127 0
+param 185 modB2SrcMax Int 0 127 127
+param 186 modB2Map Int 0 9 0
+param 187 modB2Dest Float 0 1 0 soft
+param 188 modB2Method Int 0 1 0
+param 189 modB2DestMin Float 0 1 0 soft
+param 190 modB2DestMax Float 0 1 0 soft
+param 191 modB3Src Int 0 12 12
+param 192 modB3SrcMin Int 0 127 0
+param 193 modB3SrcMax Int 0 127 127
+param 194 modB3Map Int 0 9 0
+param 195 modB3Dest Float 0 1 0 soft
+param 196 modB3Method Int 0 1 0
+param 197 modB3DestMin Float 0 1 0 soft
+param 198 modB3DestMax Float 0 1 0 soft
+param 199 modB4Src Int 0 12 12
+param 200 modB4SrcMin Int 0 127 0
+param 201 modB4SrcMax Int 0 127 127
+param 202 modB4Map Int 0 9 0
+param 203 modB4Dest Float 0 1 0 soft
+param 204 modB4Method Int 0 1 0
+param 205 modB4DestMin Float 0 1 0 soft
+param 206 modB4DestMax Float 0 1 0 soft
+param 207 routing Int 0 5 0
+param 208 bypassA Bool 0 1 0
+param 209 soloA Bool 0 1 0
+param 210 bypassB Bool 0 1 0
+param 211 soloB Bool 0 1 0

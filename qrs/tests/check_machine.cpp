@@ -5,7 +5,7 @@
 //   3. an impulse through the host at 48 kHz: reverb delay, the 1st reflection (swapped to the right),
 //      freeze holds, mute clears;
 //   4. the hardware panel: layout, a [+] key, the knob, a memory recall;
-//   5. the kit's host checks (block sizes, no allocation, a change reaches the machine, instances);
+//   5. the kit's checks every machine runs (shared/tests/host_checks.hpp run_standard_checks);
 //   6. a live change while audio runs; 7. what it costs;
 //   8. ROM handling, on images made at run time from the user's ROMs by flipping bits (no ROM bytes
 //      here): the dump, the chip, partial and extra rot, swapped slots, wrong size, MY/DY changes;
@@ -358,15 +358,20 @@ int main(int argc, char** argv) {
         }
     }
 
-    std::printf("5. host checks\n");
-    fails += kit_test::run_host_checks(t, roms, Room, 5.0f, 0.0);
-    fails += kit_test::run_names_check(t, roms, 0.05);   // settings whose values are names are lists
-    fails += kit_test::run_panel_adopt_check(t, roms, 2 * qrsplug::PRoom + 2, Room);
-    fails += kit_test::run_panel_override_check(t, roms, 2 * qrsplug::PRoom + 2, Room, 0.0f);
-    fails += kit_test::run_tail_check(t, roms, {{"largest room, 10 s", {6, 60, 5, 5}},
-                                                 {"largest room, low end x10", {6, 46, 5, 10}},
-                                                 {"smallest room, 10 s, high end longest", {0, 60, 7, 5}}});
-    fails += kit_test::run_session_start_check(t, roms, Room, 5.0f);
+    std::printf("5. the kit's checks every machine runs\n");
+    {
+        kit_test::Spec spec;
+        spec.change_param = Room, spec.change_to = 5.0f;
+        spec.names_settle = 0.05;
+        spec.tail_settings = {{"largest room, 10 s", {6, 60, 5, 5}},
+                              {"largest room, low end x10", {6, 46, 5, 10}},
+                              {"smallest room, 10 s, high end longest", {0, 60, 7, 5}}};
+        spec.panel_key = kit_test::Spec::Key{{2 * qrsplug::PRoom + 2}, Room, 0.0};
+        spec.panel_override = kit_test::Spec::Override{{2 * qrsplug::PRoom + 2}, Room, 0.0f, 0.0};
+        spec.skip["latency"] = "no setting passes the input straight through (the outputs are the reverb and the reflections "
+                               "only); the reported latency is checked against the reflections' onsets in 3, 9 and 10";
+        fails += kit_test::run_standard_checks(t, roms, spec);
+    }
 
     std::printf("6. a live change while audio runs\n");
     {

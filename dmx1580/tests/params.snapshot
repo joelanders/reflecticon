@@ -1,0 +1,41 @@
+# dmx1580's parameter table as saved sessions, presets and host automation see it.
+# Written by dmx1580_params --update (shared/tests/param_snapshot.cpp, which says what may change).
+# param INDEX ID KIND MIN MAX DEFAULT [sync] [soft]; a Choice's names follow it, one a line.
+state_tag DX1580KIT
+settings_name ReflecticonDMX1580
+inputs 2
+own_mix no
+midi_input no
+param 0 delayA Int 0 1638 250 sync
+param 1 delayB Int 0 1638 375 sync
+param 2 pitchA Float 0.5 2 1
+param 3 pitchB Float 0.5 2 1
+param 4 inA Float -30 12 0
+param 5 inB Float -30 12 0
+param 6 fbGainA Float 0 100 0
+param 7 fbGainB Float 0 100 0
+param 8 fbFilterA Float 0 100 0
+param 9 fbFilterB Float 0 100 0
+param 10 out Float -30 6 0
+param 11 vco Bool 0 1 0
+param 12 vcoSpeed Float 0.05 20 1 sync
+param 13 vcoDepth Float 0 20 0
+param 14 phaseA Bool 0 1 0
+param 15 monoIn Bool 0 1 0
+param 16 mixOut Bool 0 1 0
+param 17 lockin Bool 0 1 0
+param 18 trigger Bool 0 1 0
+param 19 ram Choice 0 3 3
+  choice 0 4K words
+  choice 1 16K words
+  choice 2 32K words
+  choice 3 64K words
+param 20 boards Choice 0 1 1
+  choice 0 one
+  choice 1 two
+param 21 analog Bool 0 1 1
+param 22 smooth Bool 0 1 0
+param 23 converters Choice 0 2 0
+  choice 0 ideal
+  choice 1 typical unit
+  choice 2 worn unit

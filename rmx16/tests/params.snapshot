@@ -1,0 +1,34 @@
+# rmx16's parameter table as saved sessions, presets and host automation see it.
+# Written by rmx16_params --update (shared/tests/param_snapshot.cpp, which says what may change).
+# param INDEX ID KIND MIN MAX DEFAULT [sync] [soft]; a Choice's names follow it, one a line.
+state_tag RMX16KIT
+settings_name ReflecticonRMX16
+inputs 1
+own_mix no
+midi_input no
+param 0 program Choice 0 16 0
+  choice 0 AMBIENCE
+  choice 1 HALL A1
+  choice 2 HALL B3
+  choice 3 HALL C1
+  choice 4 ROOM A0
+  choice 5 ROOM A1
+  choice 6 ROOM B1
+  choice 7 PLATE A1
+  choice 8 PLATE B1
+  choice 9 IMAGE P1
+  choice 10 NONLIN 2
+  choice 11 REVERSE1
+  choice 12 REVERSE2
+  choice 13 CHORUS 1
+  choice 14 ECHO
+  choice 15 DELAY
+  choice 16 FREEZE
+param 1 predelay Int 0 999 0 sync
+param 2 decay Float 0 9.9 4
+param 3 lf Int -9 9 0
+param 4 hf Int -9 0 -4
+param 5 swap Bool 0 1 0
+param 6 converter Bool 0 1 1
+param 7 input Float -30 12 0
+param 8 output Float -30 6 0
