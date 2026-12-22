@@ -1,0 +1,92 @@
+# h3000's parameter table as saved sessions, presets and host automation see it.
+# Written by h3000_params --update (shared/tests/param_snapshot.cpp, which says what may change).
+# param INDEX ID KIND MIN MAX DEFAULT [sync] [soft]; a Choice's names follow it, one a line.
+state_tag H3000KIT
+settings_name ReflecticonH3000
+inputs 2
+own_mix no
+midi_input yes
+param 0 program Int 0 511 0
+param 1 bypass Choice 0 1 0
+  choice 0 off
+  choice 1 on
+param 2 par01 Float 0 1 0 soft
+param 3 par02 Float 0 1 0 soft
+param 4 par03 Float 0 1 0 soft
+param 5 par04 Float 0 1 0 soft
+param 6 par05 Float 0 1 0 soft
+param 7 par06 Float 0 1 0 soft
+param 8 par07 Float 0 1 0 soft
+param 9 par08 Float 0 1 0 soft
+param 10 par09 Float 0 1 0 soft
+param 11 par10 Float 0 1 0 soft
+param 12 par11 Float 0 1 0 soft
+param 13 par12 Float 0 1 0 soft
+param 14 par13 Float 0 1 0 soft
+param 15 par14 Float 0 1 0 soft
+param 16 par15 Float 0 1 0 soft
+param 17 par16 Float 0 1 0 soft
+param 18 par17 Float 0 1 0 soft
+param 19 par18 Float 0 1 0 soft
+param 20 par19 Float 0 1 0 soft
+param 21 par20 Float 0 1 0 soft
+param 22 par21 Float 0 1 0 soft
+param 23 par22 Float 0 1 0 soft
+param 24 par23 Float 0 1 0 soft
+param 25 par24 Float 0 1 0 soft
+param 26 par25 Float 0 1 0 soft
+param 27 par26 Float 0 1 0 soft
+param 28 par27 Float 0 1 0 soft
+param 29 par28 Float 0 1 0 soft
+param 30 par29 Float 0 1 0 soft
+param 31 par30 Float 0 1 0 soft
+param 32 par31 Float 0 1 0 soft
+param 33 par32 Float 0 1 0 soft
+param 34 par33 Float 0 1 0 soft
+param 35 par34 Float 0 1 0 soft
+param 36 par35 Float 0 1 0 soft
+param 37 par36 Float 0 1 0 soft
+param 38 par37 Float 0 1 0 soft
+param 39 par38 Float 0 1 0 soft
+param 40 par39 Float 0 1 0 soft
+param 41 par40 Float 0 1 0 soft
+param 42 par41 Float 0 1 0 soft
+param 43 par42 Float 0 1 0 soft
+param 44 par43 Float 0 1 0 soft
+param 45 par44 Float 0 1 0 soft
+param 46 par45 Float 0 1 0 soft
+param 47 par46 Float 0 1 0 soft
+param 48 par47 Float 0 1 0 soft
+param 49 par48 Float 0 1 0 soft
+param 50 par49 Float 0 1 0 soft
+param 51 par50 Float 0 1 0 soft
+param 52 par51 Float 0 1 0 soft
+param 53 par52 Float 0 1 0 soft
+param 54 par53 Float 0 1 0 soft
+param 55 par54 Float 0 1 0 soft
+param 56 par55 Float 0 1 0 soft
+param 57 par56 Float 0 1 0 soft
+param 58 par57 Float 0 1 0 soft
+param 59 par58 Float 0 1 0 soft
+param 60 par59 Float 0 1 0 soft
+param 61 par60 Float 0 1 0 soft
+param 62 par61 Float 0 1 0 soft
+param 63 par62 Float 0 1 0 soft
+param 64 par63 Float 0 1 0 soft
+param 65 par64 Float 0 1 0 soft
+param 66 par65 Float 0 1 0 soft
+param 67 par66 Float 0 1 0 soft
+param 68 par67 Float 0 1 0 soft
+param 69 par68 Float 0 1 0 soft
+param 70 par69 Float 0 1 0 soft
+param 71 par70 Float 0 1 0 soft
+param 72 par71 Float 0 1 0 soft
+param 73 par72 Float 0 1 0 soft
+param 74 par73 Float 0 1 0 soft
+param 75 par74 Float 0 1 0 soft
+param 76 par75 Float 0 1 0 soft
+param 77 par76 Float 0 1 0 soft
+param 78 par77 Float 0 1 0 soft
+param 79 par78 Float 0 1 0 soft
+param 80 par79 Float 0 1 0 soft
+param 81 par80 Float 0 1 0 soft
