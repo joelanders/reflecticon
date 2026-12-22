@@ -3,22 +3,22 @@
 This started as an emulation of one reverb machine from the service manual schematics: the 1978 Lexicon 224 (and 224x and 224xl).
 
 I've since added sixteen more early reverbs and delay units:
-* AMS RMX16
-* AMS DMX 15-80s
-* Klark Teknik DN780
-* Ursa Major StarGate 323
-* Quantec QRS
-* Ursa Major Space Station SST-282
-* Eventide SP2016
-* Behringer REV2496 V-Verb
-* Sony DRE-2000
-* Ensoniq DP/4
-* Ensoniq DP/2
-* Ensoniq DP/Pro
-* Korg DVP-1 (a voice processor)
-* Eventide H949 Harmonizer
-* Eventide H910 Harmonizer
-* TC Electronic TC 2290
+* [AMS RMX16](#ams-rmx16)
+* [AMS DMX 15-80s](#ams-dmx-15-80s)
+* [Klark Teknik DN780](#klark-teknik-dn780)
+* [Ursa Major StarGate 323](#ursa-major-stargate-323)
+* [Quantec QRS](#quantec-qrs)
+* [Ursa Major Space Station SST-282](#ursa-major-space-station-sst-282)
+* [Eventide SP2016](#eventide-sp2016)
+* [Behringer REV2496 V-Verb](#behringer-rev2496-v-verb)
+* [Sony DRE-2000](#sony-dre-2000)
+* [Ensoniq DP/4](#ensoniq-dp4)
+* [Ensoniq DP/2](#ensoniq-dp2)
+* [Ensoniq DP/Pro](#ensoniq-dppro)
+* [Korg DVP-1](#korg-dvp-1) (a voice processor)
+* [Eventide H949 Harmonizer](#eventide-h949-harmonizer)
+* [Eventide H910 Harmonizer](#eventide-h910-harmonizer)
+* [TC Electronic TC 2290](#tc-electronic-tc-2290)
 
 The Lexicon 224 has a web demo (you still need to supply the ROMs): https://joelanders.github.io/reflecticon/
 
@@ -48,39 +48,101 @@ The plugin's hardware view (the 224's control head, and the 224XL's LARC):
 
 The other machines:
 
-<img width="750" alt="AMS RMX16" src="https://github.com/user-attachments/assets/aa502184-47ad-4d3f-b6a9-ab110889b6e4" />
+#### AMS RMX16
 
-<img width="750" alt="AMS DMX 15-80s" src="https://github.com/user-attachments/assets/a40a5d18-6895-49f2-92eb-0377299dd37c" />
+<img width="750" alt="AMS RMX16" src="https://github.com/user-attachments/assets/15916a50-e88b-433b-9000-13aaf2bc6a3c" />
 
-<img width="750" alt="Klark Teknik DN780" src="https://github.com/user-attachments/assets/23a9f53b-4052-4ea6-8cf2-a0a3f5a3bfde" />
+<img width="750" alt="AMS RMX16, easy controls" src="https://github.com/user-attachments/assets/086f13cf-b8c1-416e-9efb-8063a6226aea" />
 
-<img width="750" alt="Ursa Major StarGate 323" src="https://github.com/user-attachments/assets/3927fccf-d8ca-4546-b5b1-eb27a39d312d" />
+#### AMS DMX 15-80s
 
-<img width="750" alt="Quantec QRS" src="https://github.com/user-attachments/assets/1bb567a1-1c72-4a94-8b7e-eac09a281059" />
+<img width="750" alt="AMS DMX 15-80s" src="https://github.com/user-attachments/assets/f4f95e38-3b15-4ffc-be17-c2afdd4eaf2b" />
 
-<img width="750" alt="Ursa Major Space Station SST-282" src="https://github.com/user-attachments/assets/9ab14f80-dd69-4a79-9d64-def8f04d4755" />
+<img width="750" alt="AMS DMX 15-80s, easy controls" src="https://github.com/user-attachments/assets/2b28f899-6759-454e-b701-6d4805c3832b" />
 
-<img width="750" alt="Eventide SP2016" src="https://github.com/user-attachments/assets/0a522bd1-50e4-4021-b183-ed9b73fab882" />
+#### Klark Teknik DN780
 
-<img width="750" alt="Behringer REV2496 V-Verb" src="https://github.com/user-attachments/assets/5af11a52-8665-47a3-add7-28842642341f" />
+<img width="750" alt="Klark Teknik DN780" src="https://github.com/user-attachments/assets/17b84b20-d8cb-4149-81e4-bfd18e6a654e" />
 
-<img width="750" alt="V-Verb, easy controls" src="https://github.com/user-attachments/assets/c68565ca-c1b0-42a8-8906-f812a51c5ba8" />
+<img width="750" alt="Klark Teknik DN780, easy controls" src="https://github.com/user-attachments/assets/c0eaf0f1-2b71-470c-b5a6-29164812cb1e" />
 
-<img width="300" alt="Sony DRE-2000" src="https://github.com/user-attachments/assets/dc247d5a-a0f9-4e67-96f7-1677f20ab853" />
+#### Ursa Major StarGate 323
 
-<img width="750" alt="Ensoniq DP/4" src="https://github.com/user-attachments/assets/32c1996a-475d-4964-9a45-8bfc47cc58fe" />
+<img width="750" alt="Ursa Major StarGate 323" src="https://github.com/user-attachments/assets/69584c99-5b3f-409b-952b-ed4ff2244d09" />
 
-<img width="750" alt="Ensoniq DP/2" src="https://github.com/user-attachments/assets/816f0cef-0064-4b7e-9480-7cdf8b1dc642" />
+<img width="750" alt="Ursa Major StarGate 323, easy controls" src="https://github.com/user-attachments/assets/861c7bde-1dab-4700-9efe-542aa309d1bb" />
 
-<img width="750" alt="Ensoniq DP/Pro" src="https://github.com/user-attachments/assets/49e2cf63-4dae-42aa-892c-49535a3b9bcd" />
+#### Quantec QRS
 
-<img width="750" alt="Korg DVP-1" src="https://github.com/user-attachments/assets/52bfde3f-b065-4392-a9b4-5964aea2a34c" />
+<img width="750" alt="Quantec QRS" src="https://github.com/user-attachments/assets/a690fa9f-a1b2-4b1d-b48a-6af28cacea3a" />
 
-<img width="750" alt="Eventide H949 Harmonizer" src="https://github.com/user-attachments/assets/25de8438-46a7-45a1-ad40-d8df8eb80c39" />
+<img width="750" alt="Quantec QRS, easy controls" src="https://github.com/user-attachments/assets/4141cb54-dd50-4612-b284-d5fb40537a12" />
 
-<img width="750" alt="Eventide H910 Harmonizer" src="https://github.com/user-attachments/assets/1ccce8e4-6d64-4dee-9679-eac9d810cad4" />
+#### Ursa Major Space Station SST-282
 
-<img width="750" alt="TC Electronic TC 2290" src="https://github.com/user-attachments/assets/d1bce8ab-0463-4c0e-862e-2d0fd9f51415" />
+<img width="750" alt="Ursa Major Space Station SST-282" src="https://github.com/user-attachments/assets/a2b0222e-ef37-4ae8-8c5f-7de19642c91c" />
+
+<img width="750" alt="Ursa Major Space Station SST-282, easy controls" src="https://github.com/user-attachments/assets/498c774f-b9cc-44c7-ba79-43f9550946f5" />
+
+#### Eventide SP2016
+
+<img width="750" alt="Eventide SP2016" src="https://github.com/user-attachments/assets/216df18e-2beb-4f66-adf8-1aa6f8fa916c" />
+
+<img width="750" alt="Eventide SP2016, easy controls" src="https://github.com/user-attachments/assets/039dda0d-5a87-40d3-8047-4c81afea11f2" />
+
+#### Behringer REV2496 V-Verb
+
+<img width="750" alt="Behringer REV2496 V-Verb" src="https://github.com/user-attachments/assets/5d591249-63a7-44a0-89af-7b48910febda" />
+
+<img width="750" alt="Behringer REV2496 V-Verb, easy controls" src="https://github.com/user-attachments/assets/c2348e85-2abe-4cd1-a9fb-921791123aca" />
+
+#### Sony DRE-2000
+
+<img width="300" alt="Sony DRE-2000" src="https://github.com/user-attachments/assets/5693e6b6-e0c4-4ffc-9be9-91bd2f327367" />
+
+<img width="750" alt="Sony DRE-2000, easy controls" src="https://github.com/user-attachments/assets/b2c868c8-c02a-477d-bd27-06117d9f2878" />
+
+#### Ensoniq DP/4
+
+<img width="750" alt="Ensoniq DP/4" src="https://github.com/user-attachments/assets/b47acb20-fcca-4831-8c81-d8c1845e03e5" />
+
+<img width="750" alt="Ensoniq DP/4, easy controls" src="https://github.com/user-attachments/assets/ac63e129-e620-40b8-84d3-1a6dcd93ab61" />
+
+#### Ensoniq DP/2
+
+<img width="750" alt="Ensoniq DP/2" src="https://github.com/user-attachments/assets/c056f61b-b97e-4eb0-9d5c-e73dab27f016" />
+
+<img width="750" alt="Ensoniq DP/2, easy controls" src="https://github.com/user-attachments/assets/2e1427c3-387e-4ff7-939f-74192555f300" />
+
+#### Ensoniq DP/Pro
+
+<img width="750" alt="Ensoniq DP/Pro" src="https://github.com/user-attachments/assets/0fb64740-6274-422e-999e-09de54b9e01f" />
+
+<img width="750" alt="Ensoniq DP/Pro, easy controls" src="https://github.com/user-attachments/assets/5adee4aa-ee46-4023-b7eb-65a1f0984f72" />
+
+#### Korg DVP-1
+
+<img width="750" alt="Korg DVP-1" src="https://github.com/user-attachments/assets/6db93169-1b24-4437-9b58-a9810d26d7e6" />
+
+<img width="750" alt="Korg DVP-1, easy controls" src="https://github.com/user-attachments/assets/45eabdfe-704d-4f09-a963-3c3db9c05a9e" />
+
+#### Eventide H949 Harmonizer
+
+<img width="750" alt="Eventide H949 Harmonizer" src="https://github.com/user-attachments/assets/c05ac7f6-113a-43c5-a9f2-0873a6f76ba9" />
+
+<img width="750" alt="Eventide H949 Harmonizer, easy controls" src="https://github.com/user-attachments/assets/bc9a9929-42ff-4226-a786-5b5a329befe1" />
+
+#### Eventide H910 Harmonizer
+
+<img width="750" alt="Eventide H910 Harmonizer" src="https://github.com/user-attachments/assets/f73a296f-808c-499f-a734-f52446e937d2" />
+
+<img width="750" alt="Eventide H910 Harmonizer, easy controls" src="https://github.com/user-attachments/assets/da4bc741-9a07-406c-95c0-3fe49f992aef" />
+
+#### TC Electronic TC 2290
+
+<img width="750" alt="TC Electronic TC 2290" src="https://github.com/user-attachments/assets/b8dc22ee-93a8-45e0-90eb-b28a36559f21" />
+
+<img width="750" alt="TC Electronic TC 2290, easy controls" src="https://github.com/user-attachments/assets/7494213d-cc01-42c3-adca-59d1651e8271" />
 
 ## What's inside each one
 
