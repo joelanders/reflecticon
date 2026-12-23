@@ -183,6 +183,10 @@ public:
         std::lock_guard<std::mutex> g(readouts_m_);
         return panel_;
     }
+    uint32_t adopt_serial() const {   // the panel's last offer (PanelState::adopt_serial)
+        std::lock_guard<std::mutex> g(readouts_m_);
+        return panel_.adopt_serial;
+    }
     // Take settings from the panel (PanelState::adopt) into the host parameters: `write` sets them
     // (on this thread, e.g. through the plugin's parameter objects) while the worker leaves the
     // parameters alone. A machine that already holds them is not asked to type them back: what was
