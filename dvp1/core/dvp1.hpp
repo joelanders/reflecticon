@@ -12,7 +12,7 @@
 // Debug logging goes to `log` when it is set (the scenario harness in ../emu uses it).
 #pragma once
 #include "third_party/upd7810/upd7810.h"
-#include "tms32010.h"
+#include "../../shared/chips/tms32010/tms32010.h"
 
 #include <cstdint>
 #include <functional>

@@ -1,4 +1,5 @@
 #include "kit_editor.hpp"
+#include <limits>
 #include "../core/routing.hpp"
 
 namespace kit {
@@ -336,14 +337,14 @@ void StepCombo::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheel
     if (n != 0) onStep ? onStep(n) : step(n);
 }
 
-void StepCombo::fill(const std::vector<std::string>& names, const Columns& columns, int tail) {
+void StepCombo::fill(const std::vector<std::string>& names, const Columns& columns, int tail, const Columns& heads) {
     clear(juce::dontSendNotification);
     groups_.clear();
     widths_.clear();
     tail_ = tail, row_ = 0;
     const bool cols = columns.size() == names.size() && !names.empty();
     std::vector<size_t> order;   // the items gathered under their headings (kit::grouped); their ids stay k + 1
-    if (cols) order = grouped(columns);
+    if (cols) order = grouped(columns, heads);
     else
         for (size_t k = 0; k < names.size(); k++) order.push_back(k);
     for (size_t at = 0; at < order.size(); at++) {
@@ -460,6 +461,16 @@ void StepCombo::showPopup() {
     juce::ComboBox::showPopup();
 }
 
+// The menu's window kept out of the accessibility tree. JUCE's menu highlights its first item when an accessibility
+// client focuses the window while no item is highlighted (MenuWindow's focus action, selectNextItem), as happens
+// between rows: in Live the highlight jumped back to the first preset while the mouse moved, and went to the row
+// under it only once the mouse stopped. Hovering, clicking and the arrow keys work as before. The cost: screen
+// readers (VoiceOver) cannot read these menus; the boxes themselves stay readable. Not confirmed in Live yet.
+void ListLook::preparePopupMenuWindow(juce::Component& window) {
+    LookAndFeel_V4::preparePopupMenuWindow(window);
+    window.setAccessible(false);
+}
+
 juce::PopupMenu::Options ListLook::getOptionsForComboBoxPopupMenu(juce::ComboBox& box, juce::Label& label) {
     auto o = LookAndFeel_V4::getOptionsForComboBoxPopupMenu(box, label).withMaximumNumColumns(kMaxColumns);
     // laid out in columns: the menu placed whole on the screen, not slid to line its ticked item up with the box
@@ -552,7 +563,7 @@ Editor::Editor(Processor& p) : AudioProcessorEditor(p), proc_(p) {
         addAndMakeVisible(r->readout);
         if (prm.kind == Param::Choice) {
             r->combo = std::make_unique<StepCombo>();
-            r->combo->fill(prm.choices, prm.choice_columns);
+            r->combo->fill(prm.choices, prm.choice_columns, 0, proc_.info().column_order);
             r->ca = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(proc_.params, prm.id, *r->combo);
             r->steps = r->combo->getNumItems() >= kStepItems;
         } else if (prm.kind == Param::Bool && prm.momentary) {
@@ -788,6 +799,9 @@ void Editor::setPage(int page) {
     layoutSize();
 }
 
+// Info::steady_window, once a machine runs: with no ROMs the editor stays compact (the ROM button, Bypass, Mix)
+bool Editor::steadyWindow() const { return proc_.info().steady_window && proc_.host().has_machine(); }
+
 // The layout is made at a native size (one per mode) and drawn scaled to the window: the window
 // keeps the native proportions, between half and three times the native size.
 void Editor::layoutSize() {
@@ -800,6 +814,11 @@ void Editor::layoutSize() {
         const int g = int(groups_.size());
         nativeW_ = g ? 2 * kPad + columns() * boxW() + (columns() - 1) * kGap : kW;
         nativeH_ = chromeH() + easyHeight();
+        if (steadyWindow()) {
+            nativeW_ = std::max({nativeW_, keepW_, proc_.info().easy_min_w});
+            nativeH_ = std::max({nativeH_, keepH_, proc_.info().easy_min_h});
+            keepW_ = nativeW_, keepH_ = nativeH_;
+        }
     }
     const float scale = std::clamp(proc_.editorScale, 0.5f, 3.0f);
     setResizeLimits(nativeW_ / 2, nativeH_ / 2, nativeW_ * 3, nativeH_ * 3);
@@ -950,7 +969,7 @@ void Editor::updateStrip(const Readouts& r) {
 int Editor::columns() const {
     const auto gs = shownGroups();
     for (int g : gs)
-        if (isWide(g)) return 2;   // a wide box takes two columns: no third
+        if (isWide(g)) return proc_.info().wide_columns == 3 ? 3 : 2;   // a wide box takes them all
     const int n = int(gs.size()), two = std::min(2, n);
     if (!proc_.info().hide_unused || n < 3) return two;
     int shared = 0;
@@ -1102,11 +1121,43 @@ size_t Editor::wideSplit(int g, int* leftH, int* rightH) const {
     return s;
 }
 
+std::vector<size_t> Editor::wideSplits(int g, int* tallest) const {
+    if (columns() != 3) {
+        int l = 0, r = 0;
+        const size_t s = wideSplit(g, &l, &r);
+        if (tallest) *tallest = std::max(l, r);
+        return {s};
+    }
+    // three columns: the breaks that make the tallest column shortest, the left columns the fuller on a tie. A
+    // short list may take columns up to about ten rows to keep its sub-headings' runs whole (a break inside a run
+    // counting as two rows more: "levels" not split over two columns); a long one is balanced as it is (the page's
+    // height is the limit there)
+    const auto rows = boxRows(g);
+    const size_t n = rows.size();
+    auto mid = [&](size_t k) { return k > 0 && k < n && rows[k]->section == rows[k - 1]->section ? 2 * kRowH : 0; };
+    int lowest = std::numeric_limits<int>::max();
+    for (size_t i = 0; i <= n; i++)
+        for (size_t j = i; j <= n; j++)
+            lowest = std::min(lowest, std::max({segmentH(rows, 0, i), segmentH(rows, i, j), segmentH(rows, j, n)}));
+    const int room = std::max(lowest, 10 * kRowH + 3 * kSubH);
+    size_t b1 = n, b2 = n;
+    int best = std::numeric_limits<int>::max(), bestH = 0;
+    for (size_t i = 0; i <= n; i++)
+        for (size_t j = i; j <= n; j++) {
+            const int h = std::max({segmentH(rows, 0, i), segmentH(rows, i, j), segmentH(rows, j, n)});
+            if (h > room) continue;
+            const int cost = (lowest < room ? h + mid(i) + (j > i ? mid(j) : 0) : h);
+            if (cost < best || (cost == best && (i > b1 || (i == b1 && j > b2)))) best = cost, bestH = h, b1 = i, b2 = j;
+        }
+    if (tallest) *tallest = n ? bestH : 0;
+    return {b1, b2};
+}
+
 int Editor::boxBodyH(int g) const {
     if (isWide(g)) {
-        int l = 0, r = 0;
-        wideSplit(g, &l, &r);
-        return std::max(l, r);
+        int h = 0;
+        wideSplits(g, &h);
+        return h;
     }
     const auto rows = boxRows(g);
     return segmentH(rows, 0, rows.size());
@@ -1343,15 +1394,19 @@ void Editor::layoutNative() {
                     place(*r, in.removeFromTop(kRowH), soft ? kSoftNameW : kBoxNameW);
                 }
             };
-            // a wide box: down its left half, then its right, each half lined up with a column's boxes
-            const size_t split = isWide(g) ? wideSplit(g) : members.size();
-            column(box.withWidth(bw).reduced(kBoxInset, 0), 0, split);
-            if (split < members.size()) column(box.withTrimmedLeft(bw + kGap).reduced(kBoxInset, 0), split, members.size());
+            // a wide box: down its left column, then the next, each lined up with a column's boxes
+            std::vector<size_t> at{0};
+            if (isWide(g))
+                for (size_t s : wideSplits(g)) at.push_back(s);
+            at.push_back(members.size());
+            for (size_t c = 0; c + 1 < at.size(); c++)
+                if (c == 0 || at[c] < at[c + 1])
+                    column(box.withTrimmedLeft(int(c) * (bw + kGap)).withWidth(bw).reduced(kBoxInset, 0), at[c], at[c + 1]);
         };
         if (proc_.info().hide_unused) {
             int h = 0;
             for (auto& p : stacked(h))
-                fill({rows.getX() + std::max(0, p.col) * (bw + kGap), rows.getY() + p.y, p.col < 0 ? 2 * bw + kGap : bw, p.h},
+                fill({rows.getX() + std::max(0, p.col) * (bw + kGap), rows.getY() + p.y, p.col < 0 ? columns() * bw + (columns() - 1) * kGap : bw, p.h},
                      p.group);
             rows.removeFromTop(h);
         }
@@ -1363,7 +1418,7 @@ void Editor::layoutNative() {
             first = false;
             auto area = rows.removeFromTop(kBoxHead + most + kBoxFoot);
             for (int g : gr) {
-                auto box = area.removeFromLeft(isWide(g) ? 2 * bw + kGap : bw);
+                auto box = area.removeFromLeft(isWide(g) ? columns() * bw + (columns() - 1) * kGap : bw);
                 area.removeFromLeft(kGap);
                 fill(box, g);
             }
@@ -1380,6 +1435,10 @@ void Editor::layoutNative() {
         }
     }
     b.removeFromTop(12);
+    if (steadyWindow()) {   // the bar at the window's foot, wherever the rows end
+        b = juce::Rectangle<int>(nativeW_, nativeH_).reduced(kPad);
+        b = b.removeFromBottom(28 + 8 + 20);
+    }
     auto bar = b.removeFromTop(28);
     if (romsShown_) {
         romsButton_.setBounds(bar.removeFromRight(140));
@@ -1460,7 +1519,7 @@ void Editor::timerCallback() {
             static const std::vector<float> kNone;   // values that do not match the names are not used
             const auto& vals = want && ch->values.size() == ch->names.size() ? ch->values : kNone;
             if (want && (row.namesShown != ch->names || row.valuesShown != vals || row.columnsShown != ch->columns)) {
-                row.named->fill(ch->names, ch->columns);
+                row.named->fill(ch->names, ch->columns, 0, info.column_order);
                 row.namesShown = ch->names;
                 row.valuesShown = vals;
                 row.columnsShown = ch->columns;
@@ -1628,8 +1687,16 @@ void Editor::refreshPresets() {
                 m.items.push_back(int(k)), shown.push_back(presetList_[k].name), columns.push_back(presetList_[k].column);
         bool any = false;   // in columns only if a preset has one
         for (const auto& c : columns) any = any || !c.empty();
+        if (any) {   // in the menu's order, so its arrows and wheel step through the presets as the menu lists them
+            const auto order = grouped(columns, proc_.info().column_order);
+            std::vector<int> items;
+            std::vector<std::string> sh;
+            Columns co;
+            for (size_t k : order) items.push_back(m.items[k]), sh.push_back(shown[k]), co.push_back(columns[k]);
+            m.items = std::move(items), shown = std::move(sh), columns = std::move(co);
+        }
         const bool here = chooser && i == 0;   // the separator and ROM chooser below the first menu's presets
-        m.box.fill(shown, any ? columns : Columns{}, here ? 2 : 0);
+        m.box.fill(shown, any ? columns : Columns{}, here ? 2 : 0, proc_.info().column_order);
         if (here) {
             if (!m.items.empty()) m.box.addSeparator();
             m.box.addItem("Choose other ROMs...", kChooseRomsItem);
