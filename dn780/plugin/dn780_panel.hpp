@@ -133,7 +133,8 @@ inline kit::PanelLayout dn780_layout() {
     };
     // the keys: square charcoal caps with a stadium-shaped dish in the top, the legend in it (all three photos).
     // The seven blank parameter keys are a lighter grey than the others in every photo.
-    constexpr uint32_t kCap = 0xff303135, kCapLight = 0xff4a4b4f;
+    // static: MSVC refuses an automatic variable as a default argument (C2587)
+    static constexpr uint32_t kCap = 0xff303135, kCapLight = 0xff4a4b4f;
     auto key = [&](float cx, float cy, int id, const char* legend, const char* hot, float w = 16.4f, float h = 8.2f,
                    uint32_t cap = kCap) {
         E e;

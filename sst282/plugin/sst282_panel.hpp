@@ -123,7 +123,8 @@ inline kit::PanelLayout sst282_layout() {
 
     // printed artwork: each stroke its own filled Path (so overlaps never cancel)
     char buf[512];
-    constexpr float lw = 0.6f;   // the printed line weight (~3 px in the photo)
+    // static: MSVC refuses an automatic variable as a default argument (C2587)
+    static constexpr float lw = 0.6f;   // the printed line weight (~3 px in the photo)
     auto path = [&](float x0, float y0, float x1, float y1) {
         E e;
         e.kind = E::Path;

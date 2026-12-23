@@ -6,12 +6,19 @@
 # m68k_in.c at build time.
 add_executable(dppro_m68kmake core/musashi/m68kmake.c)
 set_target_properties(dppro_m68kmake PROPERTIES C_VISIBILITY_PRESET default)
+# MSVC 14.44 at /O2 drops a bit from every opcode mask the generator writes, and m68k_init then runs off the end of
+# the table (the plugin crashed on Windows as soon as it had its ROMs): no optimiser here, and check_ops.cmake stops
+# the build if the table is not the expected one.
+if(MSVC)
+    target_compile_options(dppro_m68kmake PRIVATE /Od)
+endif()
 set(DPPRO_GEN ${CMAKE_CURRENT_BINARY_DIR}/musashi)
 add_custom_command(
     OUTPUT ${DPPRO_GEN}/m68kops.c ${DPPRO_GEN}/m68kops.h
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DPPRO_GEN}
     COMMAND dppro_m68kmake ${DPPRO_GEN} ${CMAKE_CURRENT_SOURCE_DIR}/core/musashi/m68k_in.c
-    DEPENDS dppro_m68kmake ${CMAKE_CURRENT_SOURCE_DIR}/core/musashi/m68k_in.c
+    COMMAND ${CMAKE_COMMAND} -DOPS=${DPPRO_GEN}/m68kops.c -P ${CMAKE_CURRENT_SOURCE_DIR}/core/check_ops.cmake
+    DEPENDS dppro_m68kmake ${CMAKE_CURRENT_SOURCE_DIR}/core/musashi/m68k_in.c ${CMAKE_CURRENT_SOURCE_DIR}/core/check_ops.cmake
     COMMENT "Musashi: generating the 680x0 opcode tables")
 set(DPPRO_C_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/core/musashi/m68kcpu.c
