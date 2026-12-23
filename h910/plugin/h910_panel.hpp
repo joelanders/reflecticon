@@ -114,14 +114,15 @@ inline kit::PanelLayout h910_layout() {
     pot("feedback", 160.1f);
     text(177.0f, 54.5f, "MAX", 2.2f, 0.36f);
 
-    // the PITCH RATIO readout: one maroon window, HARMONIZER and PITCH RATIO printed on its glass, held by two
+    // the PITCH RATIO readout: one maroon window, PITCH RATIO printed on its glass, held by two
     // black Phillips screws beside the digits
     {
         E w;
         w.kind = E::Window, w.x = 191.2f, w.y = 12.2f, w.w = 75.0f, w.h = 44.4f, w.colour = 0xff250b12, w.style = E::WindowGlassPrint;
         L.elements.push_back(w);
-        text(229.0f, 19.1f, "HARMONIZER", 4.0f, 0.165f);
-        text(229.6f, 52.1f, "PITCH RATIO", 3.1f, 0.175f);
+        // on the unit PITCH RATIO is under the digits (y 52.1) and the product name above them; with the name left
+        // off it is moved up, level with the headings beside the window
+        text(229.6f, 20.5f, "PITCH RATIO", 3.1f, 0.175f);
         for (int i = 0; i < 3; i++) {
             E d;
             d.kind = E::Digit, d.id = i, d.x = 212.8f + 11.35f * float(i), d.y = 31.4f, d.w = 6.4f, d.h = 8.1f, d.size = 2.2f, d.colour = crimson;
