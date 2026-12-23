@@ -106,8 +106,8 @@ Assumed, not from a unit:
   at the input level's 0 dB stays the plugin's +-1.0 (+4 dBm there is 1 dB under it, the manual's THD
   condition), so the 16 dB sits after the mix MDAC; bypass stays unity. Measured: unity within 0.5 dB at -8 dB,
   +15.5 dB at 0 dB. Until 2026-12-21 the model had no such gain and the driver turned the masters to 0 dB at boot
-  to make up for it. A session saved before ("H3") with its masters still
-  all at 0 dB loads with them at -8 dB, so it sounds as it did.
+  to make up for it. A session saved before ("H3", or the battery RAM alone) loads with its
+  two output masters 16 dB lower, so it is as loud as it was, its input levels untouched.
 - **Soft functions** (`menus.hpp`, `functions_first`, `add_functions`): a program that sets up soft functions
   ("feedback = 85.00" on 541 ECHO RAMP, owner's manual p. 9) opens on them. They are found by pressing PARAMETER
   until a page comes round again: if the first screen never does, it was the soft functions, and the menus start at

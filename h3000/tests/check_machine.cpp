@@ -209,6 +209,31 @@ int main(int argc, char** argv) {
             m2->prepare(48000, 512);
             check(m2->readouts().param[size_t(Program)] == "209 Bright Room", "209 back: " + m2->readouts().param[size_t(Program)]);
         }
+        // the four master levels ($0284-$0287: in, in, out, out, signed dB): the reset's -8 dB, and the levels of a
+        // session from before the output gain ("H3"), which had none of its 16 dB
+        const size_t masters = 0x284, tag = bat.size() - 4;
+        check(bat.compare(tag, 2, "H4") == 0 && bat.compare(masters, 4, std::string(4, char(-8))) == 0,
+              "saved as H4, the masters at the reset's -8 dB");
+        auto level = [&](const char* tagged, int in, int out) {   // 102 at 1 kHz: out over in, dB
+            std::string s = bat;
+            s.replace(tag, 2, tagged);
+            s[masters] = s[masters + 1] = char(in), s[masters + 2] = s[masters + 3] = char(out);
+            auto a = t.boot(roms, s, &err);
+            if (!a) return -999.0;
+            a->prepare(48000, 512);
+            auto w = defaults();
+            w[size_t(Program)] = float(p102);
+            a->set_params(w);
+            settle(*a);
+            std::vector<float> l;
+            run(*a, 1.0, 1000.0, 0.1f);
+            run(*a, 0.5, 1000.0, 0.1f, &l);
+            return 20.0 * std::log10(std::max(rms(l), 1e-9) / (0.1 / std::sqrt(2.0)));
+        };
+        const double now = level("H4", -8, -8), old0 = level("H3", 0, 0), old3 = level("H3", 0, -3), old8 = level("H3", -8, -8);
+        char b[200];
+        std::snprintf(b, sizeof b, "levels in/out: H4 -8/-8 %.1f dB; H3 0/0 %.1f, 0/-3 %.1f, -8/-8 %.1f", now, old0, old3, old8);
+        check(std::abs(now) < 3.0 && std::abs(old0 - now) < 0.5 && std::abs(old3 - now + 3.0) < 0.5 && std::abs(old8 - now + 16.0) < 1.0, b);   // (8-bit level steps, half a dB down there)
     }
 
     std::printf("6. the running program's parameters\n");

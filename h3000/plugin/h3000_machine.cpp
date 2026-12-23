@@ -172,8 +172,10 @@ public:
         std::string battery = bat ? state.substr(0, h3000::Engine::kBattery) : std::string();
         // A session from before the output gain (board.hpp kOutGain): the driver had turned the four master levels
         // (battery RAM $0284-$0287, signed dB) from the reset's -8 dB to 0 dB to make up for a model 16 dB short.
-        // Masters still all at 0 dB go back to -8 dB, so the session sounds as loud as it did; others are the user's.
-        if (old_gain && battery.compare(kMasters, 4, std::string(4, '\0')) == 0) battery.replace(kMasters, 4, 4, char(0xF8));
+        // Every such session takes the 16 dB off its two output masters (the last two), wherever they stood, so it
+        // is as loud as it was; the input masters stay, so its converters and gates see the level they did.
+        if (old_gain && !battery.empty())
+            for (size_t k = kMasters + 2; k < kMasters + 4; k++) battery[k] = char(int8_t(std::max(-128, int(int8_t(battery[k])) - 16)));
         if (!engine_.boot(r, bat ? reinterpret_cast<const uint8_t*>(battery.data()) : nullptr, bat ? h3000::Engine::kBattery : 0)) {
             *err = "the OS did not start (not the H3000 SE 2.16 ROM set?)";
             return false;
