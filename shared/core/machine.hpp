@@ -39,7 +39,9 @@ struct Param {
     bool tempo_sync = false;            // a time (ms) or rate (Hz) the host tempo may set (tempo_sync())
     double sync_unit = 1;               // tempo_sync: real ms (or Hz) in one ms (or Hz) of the unit's own count
     float (*sync_code)(double ms, float by) = nullptr;   // tempo_sync on a coded time (tempo_sync_code())
-    std::string sync_by;                // ... the parameter whose value picks the code's table (the program)
+    double (*sync_ms)(float code, float by) = nullptr;   // ... and the unit's ms a code gives, back again
+    float (*sync_max)(float by) = nullptr;   // tempo_sync: the most the unit takes where a setting limits it (tempo_sync_max())
+    std::string sync_by;                // ... the parameter whose value picks the code's table, or the limit (the program)
     bool sync_listed = false;           // tempo_sync on a time the machine lists itself (tempo_sync_listed())
     bool soft = false;                  // a slot the machine's setting gives its meaning (soft()): named by
                                         // Readouts::label
@@ -70,7 +72,7 @@ inline void momentary(std::vector<Param>& params, std::initializer_list<std::pai
 }
 
 // Times in ms, or rates in Hz (one cycle per note), that may follow the host tempo: each gets a
-// Sync menu (off or a note value). `unit`: how many real ms (or Hz) one of the unit's own is, where
+// Sync menu (Free or a note value). `unit`: how many real ms (or Hz) one of the unit's own is, where
 // its count is not a true millisecond: the DRE-2000's ms is 32 frames at 31,468.75 Hz, so
 // unit = 32000 / 31468.75 (1.0169), and a quarter note at 120 BPM sets it to 492, which lasts 500 ms.
 inline void tempo_sync(std::vector<Param>& params, std::initializer_list<const char*> ids, double unit = 1.0) {
@@ -82,13 +84,23 @@ inline void tempo_sync(std::vector<Param>& params, std::initializer_list<const c
 // Times the unit keeps as codes, not ms (a predelay knob's 16 steps, a firmware byte): `code(ms, by)`
 // gives the code whose time comes nearest `ms`, in the unit's own ms (`unit` as tempo_sync's), where
 // `by` is the value of the parameter `by_id` when the code's table depends on it (the program), 0 when
-// none is named.
+// none is named. `ms_of(code, by)` is the way back: the time a code gives.
 inline void tempo_sync_code(std::vector<Param>& params, std::initializer_list<const char*> ids,
-                            float (*code)(double ms, float by), const char* by_id = nullptr, double unit = 1.0) {
+                            float (*code)(double ms, float by), double (*ms_of)(float code, float by),
+                            const char* by_id = nullptr, double unit = 1.0) {
     tempo_sync(params, ids, unit);
     for (auto* id : ids)
         for (auto& p : params)
-            if (p.id == id) p.sync_code = code, p.sync_by = by_id ? by_id : "";
+            if (p.id == id) p.sync_code = code, p.sync_ms = ms_of, p.sync_by = by_id ? by_id : "";
+}
+
+// Synced times the unit holds to less than the parameter's range on some values of the parameter `by_id`
+// (a program's longest predelay, the memory fitted): `most(by)` gives the limit for its value.
+inline void tempo_sync_max(std::vector<Param>& params, std::initializer_list<const char*> ids, float (*most)(float by),
+                           const char* by_id) {
+    for (auto* id : ids)
+        for (auto& p : params)
+            if (p.id == id) p.sync_max = most, p.sync_by = by_id;
 }
 
 // A soft slot that is a time in some of the machine's settings and not in others (the delay of one
@@ -104,13 +116,39 @@ inline void tempo_sync_listed(Param& p) { p.tempo_sync = true, p.sync_listed = t
 // (ms) is the note's length, a rate (Hz) one cycle per note, in the unit's own count (sync_unit, or
 // `unit` where the machine's setting gives it: Readouts::sync_unit), or the code nearest that time
 // (sync_code, given `by`, the value of sync_by); within the parameter's range and below `top` where
-// the machine's setting sets a lower limit (Readouts::Choice::top), whole for an Int or a Choice.
+// the machine's setting sets a lower limit (Readouts::Choice::top, sync_max), whole for an Int or a Choice.
+inline double synced_wanted(const Param& p, double bpm, double beats, double unit) {
+    return (p.unit == "Hz" ? bpm / 60.0 / beats : 60000.0 / bpm * beats) / (unit > 0 ? unit : p.sync_unit);
+}
+inline double synced_top(const Param& p, float by, float top) {
+    double hi = top >= p.min && top < p.max ? double(top) : double(p.max);
+    if (p.sync_max) hi = std::clamp(double(p.sync_max(by)), double(p.min), hi);
+    return hi;
+}
 inline float synced_value(const Param& p, double bpm, double beats, float by = 0, double unit = 0, float top = -1) {
-    const double x = (p.unit == "Hz" ? bpm / 60.0 / beats : 60000.0 / bpm * beats) / (unit > 0 ? unit : p.sync_unit);
-    const double hi = top >= p.min && top < p.max ? double(top) : double(p.max);
-    float v = float(std::clamp(p.sync_code ? double(p.sync_code(x, by)) : x, double(p.min), hi));
+    const double x = synced_wanted(p, bpm, beats, unit);
+    float v = float(std::clamp(p.sync_code ? double(p.sync_code(x, by)) : x, double(p.min), synced_top(p, by, top)));
     if (p.kind == Param::Int || p.kind == Param::Choice) v = std::round(v);
     return v;
+}
+// Whether `x` lies past the ends lo and hi by more than the rounding to a step there (half of it: `lo_step`
+// and `hi_step`, the steps next to each end).
+inline bool past_ends(double x, double lo, double hi, double lo_step, double hi_step) {
+    return x < lo - lo_step / 2 - 1e-6 || x > hi + hi_step / 2 + 1e-6;
+}
+// Whether the unit reaches the note at all: false where synced_value() stopped at the end of the range
+// (the T2 of a DRE-2000 at 499 ms for a half note), not where it only rounded to the unit's nearest step.
+inline bool synced_fits(const Param& p, double bpm, double beats, float by = 0, double unit = 0, float top = -1) {
+    const double x = synced_wanted(p, bpm, beats, unit), lo = p.min, hi = synced_top(p, by, top);
+    if (p.sync_code && p.sync_ms) {
+        const double a = p.sync_ms(float(lo), by), b = p.sync_ms(float(hi), by);
+        double up = 0, down = 0;   // the steps next to each end, past codes that give the end's own time (the DN780's ADT: a code pair a ms)
+        for (double c = lo + 1; c <= hi && !(up > 0); c++) up = p.sync_ms(float(c), by) - a;
+        for (double c = hi - 1; c >= lo && !(down > 0); c--) down = b - p.sync_ms(float(c), by);
+        return !past_ends(x, a, b, up, down);
+    }
+    if (p.kind == Param::Int || p.kind == Param::Choice) return !past_ends(x, lo, hi, 1, 1);
+    return !past_ends(x, lo, hi, lo * 0.01, hi * 0.01);   // a Float: within half a percent
 }
 // A listed time (tempo_sync_listed()): the index of the entry in `times` (rising) nearest `x`, or -1
 // when there are none.
@@ -130,6 +168,13 @@ inline float listed_value(const Param& p, const std::vector<float>& values, cons
     const int k = values.size() == times.size() ? nearest_listed(times, x) : -1;
     return k < 0 ? std::nanf("") : values[size_t(k)];
 }
+// Whether the list reaches the note, as synced_fits(). A list of none has nothing to miss.
+inline bool listed_fits(const Param& p, const std::vector<float>& times, double bpm, double beats) {
+    const size_t n = times.size();
+    if (n == 0) return true;
+    const double x = p.unit == "Hz" ? bpm / 60.0 / beats : 60000.0 / bpm * beats;
+    return !past_ends(x, times[0], times[n - 1], n > 1 ? double(times[1]) - times[0] : 0, n > 1 ? double(times[n - 1]) - times[n - 2] : 0);
+}
 // The listed entry a value stands for: the index of the value nearest `v` in `values` (rising), or -1.
 inline int listed_entry(const std::vector<float>& values, float v) { return nearest_listed(values, v); }
 
@@ -140,6 +185,11 @@ inline float nearest_code(const double (&ms_of)[N], double ms) {
     for (size_t i = 1; i < N; i++)
         if (std::abs(ms_of[i] - ms) < std::abs(ms_of[best] - ms)) best = i;
     return float(best);
+}
+// ... and the time of a code in it (for sync_ms).
+template <size_t N>
+inline double code_ms(const double (&ms_of)[N], float code) {
+    return ms_of[size_t(std::clamp(int(std::lround(code)), 0, int(N) - 1))];
 }
 
 // Soft parameters: slots whose meaning the machine's current setting gives (an algorithm's parameter
@@ -260,6 +310,9 @@ struct Readouts {
     // (Param::sync_listed) only NaN counts: its list is not known now, and Choice::sync_times is not
     // to be read.
     std::vector<double> sync_unit;
+    // Optional, per parameter: the highest value a synced time takes now where Choice::top does not say it (a limit
+    // of the unit's own that leaves the control its whole range: the DN780's predelay by room size); -1: none.
+    std::vector<float> sync_top;
     // Info::units: how the processors are joined now, as shared/core/routing.hpp reads it ("In:A>B:Out"), or "" (no
     // drawing); per Units::Unit, what its card says where its program's list is not shown ("joined to C"), or "".
     std::string routing;

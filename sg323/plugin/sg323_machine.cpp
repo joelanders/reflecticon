@@ -358,7 +358,8 @@ kit::Info make_info() {
         {"unit", "Unit", K::Choice, 0, 1, 0, {"design values", "ravettel's unit"}, ""},
     };
     // the knob's step nearest a note
-    kit::tempo_sync_code(i.params, {"predelay"}, [](double ms, float) { return kit::nearest_code(kPredelay, ms); });
+    kit::tempo_sync_code(i.params, {"predelay"}, [](double ms, float) { return kit::nearest_code(kPredelay, ms); },
+                         [](float code, float) { return kit::code_ms(kPredelay, code); });
     kit::group(i.params, "Reverb", {{"room", "Room"}, {"predelay", "Predelay"}, {"decay", "Decay time"},
                                     {"lfEq", "LF decay"}, {"hfDecay", "HF decay"}});
     kit::group(i.params, "In / Out", {{"inputLevel", "Input"}, {"directMix", "Direct"}, {"reverbMix", "Reverb"}});

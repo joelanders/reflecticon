@@ -664,8 +664,8 @@ int main(int argc, char** argv) {
         static const double steps[4] = {0, 10, 20, 40};
         std::vector<kit::Param> cs{{"c", "c", kit::Param::Choice, 0, 3, 0, {"0", "10", "20", "40"}, ""},
                                    {"k", "k", kit::Param::Int, 0, 255, 0, {}, ""}};
-        kit::tempo_sync_code(cs, {"c"}, [](double ms, float) { return kit::nearest_code(steps, ms); });
-        kit::tempo_sync_code(cs, {"k"}, [](double ms, float by) { return float(ms / (by + 1)); }, "c", 2.0);
+        kit::tempo_sync_code(cs, {"c"}, [](double ms, float) { return kit::nearest_code(steps, ms); }, [](float c, float) { return kit::code_ms(steps, c); });
+        kit::tempo_sync_code(cs, {"k"}, [](double ms, float by) { return float(ms / (by + 1)); }, [](float k, float by) { return double(k) * (by + 1); }, "c", 2.0);
         check(cs[0].tempo_sync && kit::synced_value(cs[0], 120, 0.125) == 3 && kit::synced_value(cs[0], 600, 0.125) == 1,
               "a knob's steps: 1/32 at 120 BPM (62.5 ms) is the 40 ms step, at 600 BPM (12.5 ms) the 10 ms step");
         check(cs[1].sync_by == "c" && cs[1].sync_unit == 2.0 && kit::synced_value(cs[1], 120, 1, 1) == 125 &&
@@ -686,6 +686,26 @@ int main(int argc, char** argv) {
                   kit::listed_value(slot, vals, times, 120, 0.125) == 0.625f && kit::listed_value(slot, vals, times, 120, 16) == 1 &&
                   kit::listed_value(slot, vals, times, 25000, 0.25) == 0.125f,
               "a listed time: 1/4 at 120 BPM (500 ms) is the 520 ms value, 1/32 (62.5 ms) the 40 ms one, 4/1 the last, 0.6 ms the 1 ms one");
+        // whether the note is within reach (the editor's red readout): rounding to a step is, the range's end is not
+        check(kit::synced_fits(ms, 120, 1) && !kit::synced_fits(ms, 120, 4) && !kit::synced_fits(ms, 120, 1, 0, 0, 400) &&
+                  kit::synced_fits(ms, 120, 1, 0, 2.0, 400) && kit::synced_fits(ms, 133, 0.5),
+              "fits: 1/4 at 120 BPM in 999 ms does, 1/1 does not, nor 1/4 under a limit of 400, but in 2 ms steps it does");
+        check(kit::synced_fits(hz, 120, 1) && !kit::synced_fits(hz, 120, 64) && !kit::synced_fits(hz, 300, 0.125),
+              "fits, a rate: 2 Hz does; past either end of the range does not");
+        check(kit::synced_fits(cs[0], 1000, 0.75) && kit::synced_fits(cs[0], 1000, 0.5) && !kit::synced_fits(cs[0], 1000, 1) &&
+                  !kit::synced_fits(cs[1], 120, 2, 0) && kit::synced_fits(cs[1], 120, 2, 1),
+              "fits, a code: 45 ms does in a table that ends 20, 40; 60 does not; a byte by its table");
+        std::vector<kit::Param> pair{{"c", "c", kit::Param::Int, 0, 255, 0, {}, ""}};   // two codes a ms, as the DN780's ADT
+        kit::tempo_sync_code(pair, {"c"}, [](double ms, float) { return float(ms * 2); }, [](float c, float) { return double(int(c) / 2); });
+        check(kit::synced_fits(pair[0], 60000 / 127.4, 1) && !kit::synced_fits(pair[0], 60000 / 127.6, 1),
+              "fits, a code whose last two give one time: rounding to it does, more than half a step past it does not");
+        std::vector<kit::Param> lim{{"p", "p", kit::Param::Int, 0, 999, 0, {}, "ms"}};
+        kit::tempo_sync(lim, {"p"});
+        kit::tempo_sync_max(lim, {"p"}, [](float by) { return by > 0 ? 300.0f : 999.0f; }, "q");
+        check(kit::synced_value(lim[0], 120, 1, 1) == 300 && !kit::synced_fits(lim[0], 120, 1, 1) && kit::synced_fits(lim[0], 120, 1, 0),
+              "a limit by another parameter: 1/4 at 120 BPM stops at 300 and does not fit; where the limit is 999 it does");
+        check(kit::listed_fits(slot, times, 120, 1) && !kit::listed_fits(slot, times, 120, 16) && kit::listed_fits(slot, {}, 120, 1),
+              "fits, a listed time: 500 ms does, 8 s past the last entry does not");
         check(std::isnan(kit::listed_value(slot, {}, {}, 120, 1)) && kit::listed_entry(vals, 0.87f) == 7 && kit::listed_entry(vals, 0.94f) == 8,
               "none listed: no value; a value stands for the listed entry nearest it");
     }

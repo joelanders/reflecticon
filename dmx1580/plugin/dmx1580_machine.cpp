@@ -325,6 +325,7 @@ kit::Info make_info() {
         {"converters", "Converters", K::Choice, 0, 2, 0, {"ideal", "typical unit", "worn unit"}, ""},
     };
     kit::tempo_sync(i.params, {"delayA", "delayB", "vcoSpeed"});
+    kit::tempo_sync_max(i.params, {"delayA", "delayB"}, [](float ram) { return float(kWords[std::clamp(int(std::lround(ram)), 0, 3)] / 40); }, "ram");
     kit::group(i.params, "Channel A", {{"delayA", "Delay"}, {"pitchA", "Pitch"}, {"inA", "Input"},
                                        {"fbGainA", "F/B Gain"}, {"fbFilterA", "F/B Filter"}, {"phaseA", "Phase out"}});
     kit::group(i.params, "Channel B", {{"delayB", "Delay"}, {"pitchB", "Pitch"}, {"inB", "Input"},

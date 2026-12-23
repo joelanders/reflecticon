@@ -284,6 +284,7 @@ kit::Info make_info() {
         {"output", "Output", K::Float, kOutMin, kOutMax, 0, {}, "dB"},
     };
     kit::tempo_sync(i.params, {"predelay"});
+    kit::tempo_sync_max(i.params, {"predelay"}, [](float prog) { return float(kProgs[std::clamp(int(std::lround(prog)), 0, 16)].pre_max); }, "program");
     kit::group(i.params, "Reverb", {{"program", "Program"}, {"predelay", "Predelay"}, {"decay", "Decay"},
                                     {"lf", "Decay LF"}, {"hf", "Decay HF"}});
     kit::group(i.params, "In / Out", {{"input", "Input"}, {"output", "Output"}, {"converter", "Converter"},

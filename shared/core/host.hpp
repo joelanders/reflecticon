@@ -115,12 +115,13 @@ public:
         return readouts_.choices;
     }
     // A tempo-synced parameter's step and limit as the machine's setting has them now
-    // (Readouts::sync_unit, Readouts::Choice::top): {0, -1} when it gives none. Not the audio thread.
+    // (Readouts::sync_unit, Readouts::Choice::top, sync_top): {0, -1} when it gives none. Not the audio thread.
     std::pair<double, float> sync_limits(size_t i) const {
         std::lock_guard<std::mutex> g(readouts_m_);
         const double u = i < readouts_.sync_unit.size() ? readouts_.sync_unit[i] : 0.0;
         const auto& c = readouts_.choices;
-        const float top = c && i < c->size() ? float((*c)[i].top) : -1.0f;
+        float top = c && i < c->size() ? float((*c)[i].top) : -1.0f;
+        if (const float st = i < readouts_.sync_top.size() ? readouts_.sync_top[i] : -1.0f; st >= 0) top = top >= 0 ? std::min(top, st) : st;
         return {u, top};
     }
     std::vector<Preset> presets() const {

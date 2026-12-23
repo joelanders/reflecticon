@@ -68,12 +68,14 @@ public:
     void adoptPanelSettings();
 
     // ---- tempo sync (Param::tempo_sync) ----
-    // The note values of a Sync menu, index 0 = off; and their length in quarter notes.
+    // The note values of a Sync menu, index 0 = Free (the control sets it); and their length in quarter notes.
     static const juce::StringArray& syncChoices();
     static double syncBeats(int choice);
     static juce::String syncId(const Param& p) { return juce::String(p.id) + "Sync"; }
     // The note value parameter i follows, or 0 when it follows its own control.
     int syncChoice(size_t i) const;
+    // Whether that note is within the machine's reach at this tempo; false: it plays the nearest end of its range.
+    bool syncFits(size_t i) const;
     // Work out the values the machine gets (any thread); the host's next poll applies them.
     void updateSynced();
     // The machine's step and limit for each synced parameter, from its readouts (message thread; the
@@ -118,6 +120,7 @@ private:
         std::atomic<double> unit{0.0};            // the machine's step and limit for it now (Host::sync_limits)
         std::atomic<float> top{-1.0f};
         std::atomic<float> value{0.0f};
+        std::atomic<bool> fits{true};             // the note is within the machine's reach (syncFits())
         std::atomic<bool> held{false};            // value is one to wait at while the step is not known (a session's, or the last sent)
         // Param::sync_listed: its times from the machine's list (Readouts::Choice::sync_times), worked out by the
         // timer (refreshSyncLimits())
