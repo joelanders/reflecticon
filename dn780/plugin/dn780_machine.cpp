@@ -27,6 +27,7 @@ enum P { Program, Predelay, Pattern, Level, LF, HF, Decay, Size, Calibrated, Inp
 
 // v2.2 ROM layout (notes/2026-11-10-0244-v22-param-map.md)
 constexpr size_t kClampTable = 0x1CA0;   // 12 x 14 bytes for E039 0A-15: 7 maxima, 7 minima (E031-E037)
+constexpr size_t kSizeRecords = 0x4A9D;  // reverbs: 12 records of 57 bytes per program; the last byte is the longest predelay
 constexpr size_t kHexDigits = 0x38F3;    // 16 segment bytes for 0-F
 
 bool is_reverb(int prog) { return prog >= 0x0A && prog <= 0x0D; }
@@ -160,6 +161,10 @@ public:
         std::string dec = trim(digits({3, 1}));
         std::string size = trim(digits({11, 8}));
         o.param[Program] = kPrograms[prog_ - kFirstProgram];
+        if (rev) {   // the firmware holds the predelay to the room size's limit (L1544)
+            o.sync_top.assign(NumParams, -1.0f);
+            o.sync_top[Predelay] = float(engine_.firmware().rom()[kSizeRecords + 0x2AC * size_t(prog_ - 0x0A) + 57 * size_t(std::min<int>(bytes_[6], 11)) + 56]);
+        }
         o.param[Predelay] = pre + (pre.find('.') != std::string::npos ? " s" : " ms");
         {   // what the digit means depends on the program (the manual, pp. 19, 23-27)
             const std::string pat = trim(digits({12}));

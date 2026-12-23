@@ -141,7 +141,10 @@ inline bool synced_fits(const Param& p, double bpm, double beats, float by = 0, 
     const double x = synced_wanted(p, bpm, beats, unit), lo = p.min, hi = synced_top(p, by, top);
     if (p.sync_code && p.sync_ms) {
         const double a = p.sync_ms(float(lo), by), b = p.sync_ms(float(hi), by);
-        return !past_ends(x, a, b, p.sync_ms(float(std::min(lo + 1, hi)), by) - a, b - p.sync_ms(float(std::max(hi - 1, lo)), by));
+        double up = 0, down = 0;   // the steps next to each end, past codes that give the end's own time (the DN780's ADT: a code pair a ms)
+        for (double c = lo + 1; c <= hi && !(up > 0); c++) up = p.sync_ms(float(c), by) - a;
+        for (double c = hi - 1; c >= lo && !(down > 0); c--) down = b - p.sync_ms(float(c), by);
+        return !past_ends(x, a, b, up, down);
     }
     if (p.kind == Param::Int || p.kind == Param::Choice) return !past_ends(x, lo, hi, 1, 1);
     return !past_ends(x, lo, hi, lo * 0.01, hi * 0.01);   // a Float: within half a percent
@@ -293,6 +296,9 @@ struct Readouts {
     // (Param::sync_listed) only NaN counts: its list is not known now, and Choice::sync_times is not
     // to be read.
     std::vector<double> sync_unit;
+    // Optional, per parameter: the highest value a synced time takes now where Choice::top does not say it (a limit
+    // of the unit's own that leaves the control its whole range: the DN780's predelay by room size); -1: none.
+    std::vector<float> sync_top;
     // Info::units: how the processors are joined now, as shared/core/routing.hpp reads it ("In:A>B:Out"), or "" (no
     // drawing); per Units::Unit, what its card says where its program's list is not shown ("joined to C"), or "".
     std::string routing;

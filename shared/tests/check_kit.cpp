@@ -675,6 +675,10 @@ int main(int argc, char** argv) {
         check(kit::synced_fits(cs[0], 1000, 0.75) && kit::synced_fits(cs[0], 1000, 0.5) && !kit::synced_fits(cs[0], 1000, 1) &&
                   !kit::synced_fits(cs[1], 120, 2, 0) && kit::synced_fits(cs[1], 120, 2, 1),
               "fits, a code: 45 ms does in a table that ends 20, 40; 60 does not; a byte by its table");
+        std::vector<kit::Param> pair{{"c", "c", kit::Param::Int, 0, 255, 0, {}, ""}};   // two codes a ms, as the DN780's ADT
+        kit::tempo_sync_code(pair, {"c"}, [](double ms, float) { return float(ms * 2); }, [](float c, float) { return double(int(c) / 2); });
+        check(kit::synced_fits(pair[0], 60000 / 127.4, 1) && !kit::synced_fits(pair[0], 60000 / 127.6, 1),
+              "fits, a code whose last two give one time: rounding to it does, more than half a step past it does not");
         std::vector<kit::Param> lim{{"p", "p", kit::Param::Int, 0, 999, 0, {}, "ms"}};
         kit::tempo_sync(lim, {"p"});
         kit::tempo_sync_max(lim, {"p"}, [](float by) { return by > 0 ? 300.0f : 999.0f; }, "q");

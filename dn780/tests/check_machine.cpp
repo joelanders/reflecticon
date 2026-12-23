@@ -113,6 +113,25 @@ int main(int argc, char** argv) {
         std::printf("  %s panel() digits in kit order: predelay [%s], decay [%s]\n", ok ? "ok  " : "FAIL", pre.c_str(), dec.c_str());
         fails += !ok;
     }
+    {   // a synced predelay knows the firmware's limit, which the room size sets: Chamber's 990 ms at 8 m, 375 at 90 m
+        std::string err;
+        auto m = t.boot(roms, "", &err);
+        m->prepare(48000, 512);
+        auto at = [&](float prog, float size) {
+            m->set_params({prog, 255, 8, 4, 4, 5, 6, size, 0, 5});
+            return m->readouts();
+        };
+        auto fits = [&](const kit::Readouts& r, float prog, double bpm, double beats) {
+            return kit::synced_fits(t.info.params[1], bpm, beats, prog, 0, r.sync_top.empty() ? -1.0f : r.sync_top[1]);
+        };
+        const auto small = at(2, 0), big = at(2, 11), hall = at(0, 11), adt = at(8, 1);
+        const bool ok = small.param[1] == "990 ms" && big.param[1] == "375 ms" && hall.param[1] == "740 ms" && fits(small, 2, 120, 1) &&
+                        !fits(big, 2, 120, 1) && fits(big, 2, 160, 1) && !fits(hall, 0, 75, 1) && fits(hall, 0, 80, 1) && adt.sync_top.empty() &&
+                        fits(adt, 8, 115, 0.25) && !fits(adt, 8, 114, 0.25);
+        std::printf("  %s the longest predelay by room size: Chamber %s / %s, Hall %s; notes past it do not fit; ADT to %s\n", ok ? "ok  " : "FAIL",
+                    small.param[1].c_str(), big.param[1].c_str(), hall.param[1].c_str(), adt.param[1].c_str());
+        fails += !ok;
+    }
     {
         kit_test::Params p(t.info);
         kit::Host host(t, p.ptrs());
