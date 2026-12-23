@@ -348,7 +348,12 @@ inline kit::PanelLayout h3000_layout() {
 
     frame(187.3f, 238.0f, 286.0f, 501.0f);    // the input levels
     frame(302.2f, 238.5f, 1155.0f, 498.5f);   // the display and its keys
-    frame(1171.0f, 238.0f, 1669.3f, 462.0f);  // the knob and keypad
+    // the knob and keypad. On the unit this frame ends at 462, with the product name printed under it; the name is left
+    // off, so the frame runs down to its neighbours' line, and the keypad is spread to run from the top of the power
+    // switch to the foot of LINE (kTop, kFoot), the knob centred on it. PROGRAM and PARAMETER are moved 1.3 and 0.7 mm
+    // out from where the photograph has them, to the same two lines
+    constexpr float kPxMm = 326.0f / 88.9f, kTop = 261.0f, kFoot = 428.5f + 17.3f / 2 * kPxMm;
+    frame(1171.0f, 238.0f, 1669.3f, 498.5f);
     frame(1685.2f, 238.0f, 1780.3f, 498.5f);  // power and line
 
     // the input bargraphs (callout 13): two columns of ten segments, cream diffusers in the face, each lit from behind;
@@ -370,7 +375,7 @@ inline kit::PanelLayout h3000_layout() {
     key(238.5f, 430.5f, 17.3f, 17.3f, Key::KLevels, E::DarkPad, "l");   // callout 9
     label(238.0f, 472.5f, "LEVELS", 2.55f, 10.1f);
 
-    // the model, traced: MODEL H3000 SE over the display's frame, ULTRA-HARMONIZER® under the keypad's
+    // the model, traced: MODEL H3000 SE over the display's frame
     {
         struct Run {
             char c;
@@ -384,16 +389,6 @@ inline kit::PanelLayout h3000_layout() {
         lettering({{'M', 860, 883}, {'O', 888, 910}, {'D', 916, 936}, {'E', 942, 957}, {'L', 964, 979}, {'H', 999, 1018},
                    {'3', 1024, 1039}, {'0', 1044, 1059}, {'0', 1065, 1080}, {'0', 1086, 1101}, {'S', 1112, 1129}, {'E', 1134, 1150}},
                   209.5f, 231.5f, 0.6f);
-        lettering({{'U', 1189, 1214}, {'L', 1224, 1243}, {'T', 1241, 1263}, {'R', 1270, 1293}, {'A', 1299, 1326}, {'-', 1328, 1336},
-                   {'H', 1344, 1369}, {'A', 1376, 1403}, {'R', 1410, 1434}, {'M', 1443, 1473}, {'O', 1481, 1512}, {'N', 1519, 1545},
-                   {'I', 1555, 1558}, {'Z', 1563, 1588}, {'E', 1595, 1618}, {'R', 1625, 1649}},
-                  470.5f, 498.5f, 0.7f);
-        // the registration mark: a ring with an R in it
-        const float cx = X(1658.5f), cy = Y(476.0f), r = 1.5f;
-        Strokes m{0.28f, {}};
-        m.ring(cx, cy, r - 0.14f, r - 0.14f);
-        m.glyph('R', cx - 0.55f, cx + 0.6f, cy - 0.75f, cy + 0.75f);
-        path(cx - r, cy - r, cx + r, cy + r, m.d, kInk);
     }
 
     // the display (callout 11): the LCD's glass filling the window
@@ -417,7 +412,8 @@ inline kit::PanelLayout h3000_layout() {
     }
     // PROGRAM, FUNCTION, PARAMETER (callouts 1-3): oblong keys, their legends under them
     {
-        const float py[3] = {283.0f, 362.0f, 440.5f}, lx[3] = {1096.0f, 1095.0f, 1094.5f}, ly[3] = {310.0f, 388.5f, 467.5f},
+        const float py[3] = {kTop + 4.7f * kPxMm, 362.0f, kFoot - 4.7f * kPxMm}, lx[3] = {1096.0f, 1095.0f, 1094.5f},
+                    ly[3] = {py[0] + 27.0f, 388.5f, py[2] + 27.0f},
                     lw[3] = {13.25f, 12.75f, 16.1f};
         const int id[3] = {Key::KProgram, Key::KFunction, Key::KParameter};
         const char *legend[3] = {"PROGRAM", "FUNCTION", "PARAMETER"}, *hot[3] = {"p", "f", "m"};
@@ -433,12 +429,12 @@ inline kit::PanelLayout h3000_layout() {
         E k;
         constexpr float d = 48.0f * 1.1f;   // with room for its shadow
         k.kind = E::Encoder, k.id = Key::kKnobDown, k.style = E::EncoderSpinner, k.colour = 0xff060708;
-        k.x = X(1294.5f) - d / 2, k.y = Y(356.5f) - d / 2, k.w = d, k.h = d;
+        k.x = X(1294.5f) - d / 2, k.y = Y((kTop + kFoot) / 2) - d / 2, k.w = d, k.h = d;
         add(k);
     }
     // the keypad (callouts 5-8): cream caps 8.9 x 7.8 mm, each in a black well 0.6 mm wider all round
     {
-        const float kx[4] = {1476.25f, 1529.25f, 1582.25f, 1635.75f}, ky[4] = {279.0f, 328.0f, 376.5f, 425.5f};
+        const float kx[4] = {1476.25f, 1529.25f, 1582.25f, 1635.75f};
         const int pad[4][4] = {{Key::KNum1, Key::KNum2, Key::KNum3, Key::KUp},
                                {Key::KNum4, Key::KNum5, Key::KNum6, Key::KDown},
                                {Key::KNum7, Key::KNum8, Key::KNum9, Key::KCxl},
@@ -449,6 +445,8 @@ inline kit::PanelLayout h3000_layout() {
                                     {"\xe2\x80\xa2", "0", "\xe2\x80\x93", "ENT"}};
         const char* hot[4][4] = {{"1", "2", "3", "UP"}, {"4", "5", "6", "DOWN"}, {"7", "8", "9", ""}, {".", "0", "-", "\r"}};
         constexpr float w = 8.9f, h = 7.8f, m = 0.6f;
+        constexpr float ky0 = kTop + (h / 2 + m) * kPxMm, ky3 = kFoot - (h / 2 + m) * kPxMm;
+        const float ky[4] = {ky0, ky0 + (ky3 - ky0) / 3, ky0 + (ky3 - ky0) * 2 / 3, ky3};
         std::string wells;
         for (int r = 0; r < 4; r++)
             for (int c = 0; c < 4; c++) wells += rect(X(kx[c]) - w / 2 - m, Y(ky[r]) - h / 2 - m, X(kx[c]) + w / 2 + m, Y(ky[r]) + h / 2 + m);
