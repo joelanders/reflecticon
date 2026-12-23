@@ -109,6 +109,7 @@ private:
     int maxBlock_ = 0;
     bool hardware_ = false;
     uint32_t adoptedSerial_ = 0;
+    std::atomic<uint32_t> settledSerial_{0};   // the last panel offer the parameters have taken (an offline render waits for it)
     struct Synced {   // a time the host tempo may set: what the machine gets instead of the control
         size_t index = 0;
         const std::atomic<float>* knob = nullptr;

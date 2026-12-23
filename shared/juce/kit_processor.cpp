@@ -205,6 +205,7 @@ void Processor::boot(const std::string& state) {
         return;
     }
     host_->install(std::move(m));
+    settledSerial_.store(0);
     adoptedSerial_ = 0;   // a new machine counts its offers from 0 (PanelState::adopt_serial)
     host_->refresh_readouts();   // its readouts, not the machine's before it
     {   // a new machine: the lists the last one had are no history for its own (a session's, restored)
@@ -268,7 +269,10 @@ void Processor::refreshSyncLimits() {
     bool read = false;
     for (auto& s : synced_) {
         const auto [unit, top] = host_->sync_limits(s->index);
-        s->unit.store(unit), s->top.store(top);
+        // An offline render runs far ahead of the timer that takes what a loaded memory set (adoptPanelSettings()). A step
+        // known again after a load waits for that, or the note worked out in it is sent over the memory's own time.
+        const bool wait = isNonRealtime() && !s->listed && std::isnan(s->unit.load()) && host_->adopt_serial() != settledSerial_.load();
+        s->unit.store(wait ? std::nan("") : unit), s->top.store(top);
         if (!s->listed) continue;
         if (!read) lists = host_->choices(), read = true;
         if (std::isnan(unit) || !lists) {   // its list not known now (a load on its way): the value waits
@@ -341,7 +345,10 @@ void Processor::adoptPanelSettings() {
     const PanelState ps = host_->panel();
     if (ps.adopt_serial == adoptedSerial_) return;
     adoptedSerial_ = ps.adopt_serial;
-    if (ps.adopt.empty()) return;
+    if (ps.adopt.empty()) {
+        settledSerial_.store(ps.adopt_serial);
+        return;
+    }
     host_->adopt([&] {
         for (size_t i = 0; i < ps.adopt.size() && i < type_.info.params.size(); i++) {
             if (std::isnan(ps.adopt[i])) continue;
@@ -375,6 +382,7 @@ void Processor::adoptPanelSettings() {
         // a tempo-synced parameter reaches the host as its synced value, which the timer refreshes: refresh
         // it now, or the host takes the old value as adopted and the machine is set back to it until the
         // next tick (the TC 2290 typed its old delay over one set on the panel)
+        settledSerial_.store(ps.adopt_serial);
         refreshSyncLimits();
         updateSynced();
     }, &ps.adopt);
@@ -430,8 +438,10 @@ void Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&
         if (auto* ph = getPlayHead())
             if (auto pos = ph->getPosition())
                 if (auto bpm = pos->getBpm(); bpm && *bpm > 1.0) bpm_.store(*bpm);
+        if (isNonRealtime()) refreshSyncLimits();   // the timer's part, in step with the render
         updateSynced();
     }
+    if (isNonRealtime()) host_->render_block(n);
     // in chunks of the prepared block (a host may exceed it); the inputs are copied or mixed into
     // scratch_ first, since the outputs overwrite the buffer in place
     for (int at = 0; at < n; at += maxBlock_) {
