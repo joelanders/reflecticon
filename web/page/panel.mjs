@@ -18,7 +18,7 @@ export const DRAWN = {
   frame: ['FrameOutline', 'FramePlate', 'FrameInset', 'FrameBlock'],
   window: ['WindowRound', 'WindowGlassPrint'],
   text: ['Centre', 'Left', 'Right'],
-  key: ['DarkSquare', 'KeypadCream', 'LightSquare', 'ColourSquare', 'Printed', 'DarkRound', 'AmsFunction', 'KeyboardCap', 'SquareDisc', 'SlopedFront', 'StadiumDish'],
+  key: ['DarkSquare', 'KeypadCream', 'LightSquare', 'ColourSquare', 'Printed', 'DarkRound', 'AmsFunction', 'KeyboardCap', 'SquareDisc', 'SlopedFront', 'StadiumDish', 'DarkPad'],
   led: ['LedRound', 'LedBar', 'LedClear', 'LedHidden', 'LedHiddenBar', 'LedClearBar', 'LedTriangle', 'LedLegend'],
   digit: ['Seven', 'Sign'],
   alpha: ['AlphaDots'],
@@ -26,7 +26,7 @@ export const DRAWN = {
   switch: ['SwitchDownOn', 'SwitchUpOn', 'SlideLeftOn', 'SlideRightOn', 'ThrowRightOn', 'ThrowLeftOn'],
   hole: ['HoleSlot', 'HoleScrew', 'HolePhillips'],
   path: [], fader: ['FaderRidged', 'FaderWedge'], pixels: [],
-  encoder: ['EncoderPush', 'EncoderDimple', 'EncoderSpun', 'EncoderFlat', 'EncoderKnurled', 'EncoderSmooth'],
+  encoder: ['EncoderPush', 'EncoderDimple', 'EncoderSpun', 'EncoderFlat', 'EncoderKnurled', 'EncoderSmooth', 'EncoderSpinner'],
 };
 // what the export (layout.enums) and DRAWN disagree on, as messages; [] = none
 export function driftFrom(enums) {
@@ -396,6 +396,7 @@ export class Panel {
     if (e.style === S.SquareDisc) g.style.setProperty('--cap', hex(e.colour2, 0x5c5e64)), g.style.setProperty('--ink', hex(e.colour, 0xe9e3c9));
     if (e.style === S.DarkRound && e.colour) g.style.setProperty('--ink', hex(e.colour));
     if (e.style === S.SlopedFront || e.style === S.StadiumDish) g.style.setProperty('--cap', hex(e.colour2, e.style === S.SlopedFront ? 0x9c9a92 : 0x3b3c40)), g.style.setProperty('--ink', hex(e.colour, 0x151515));
+    if (e.style === S.KeypadCream && e.colour2) g.style.setProperty('--cap', hex(e.colour2));
     const printed = e.style === S.Printed;   // a flat membrane key: the layout's artwork under it is its face
     const rx = e.style === S.DarkRound ? (e.h - 0.5) * 0.45 : 0.5;   // DarkRound: round ends (the DP Pro)
     if (!printed) el('rect', { x: e.x + 0.25, y: e.y + 0.65, width: e.w - 0.5, height: e.h - 0.5, rx, class: 'shadow' }, g);
@@ -417,6 +418,13 @@ export class Panel {
     if (e.style === S.StadiumDish) {   // StadiumDish: the dish, in shade at its upper edge
       const dw = 0.8 * (e.w - 0.5), dh = 0.5 * (e.h - 0.5);
       el('rect', { x: e.x + e.w / 2 - dw / 2, y: e.y + e.h / 2 - dh / 2, width: dw, height: dh, rx: dh / 2, fill: this.grad(darker(e.colour2 || 0xff3b3c40, 0.35), brighter(e.colour2 || 0xff3b3c40, 0.12)) }, body);
+    }
+    if (e.style === S.DarkPad) {   // DarkPad: a raised round pad, a stadium on an oblong cap, its rounded edge lit along the top
+      const m = Math.min(e.w, e.h) - 0.5, rd = 0.35 * m, w = e.w - 0.5 - m + 2 * rd, h = e.h - 0.5 - m + 2 * rd;
+      const x = e.x + (e.w - w) / 2, y = e.y + (e.h - h) / 2, q = 0.45, ra = rd - q, sx = ra * Math.sin(0.85), cy = ra * Math.cos(0.85);
+      el('rect', { x, y: y + 0.4, width: w, height: h, rx: rd, fill: 'rgba(0,0,0,0.45)' }, body);
+      el('rect', { x, y, width: w, height: h, rx: rd, class: 'pad' }, body);
+      el('path', { d: `M${x + rd - sx},${y + rd - cy}A${ra},${ra} 0 0 1 ${x + rd},${y + q}H${x + w - rd}A${ra},${ra} 0 0 1 ${x + w - rd + sx},${y + rd - cy}`, fill: 'none', stroke: 'rgba(255,255,255,0.35)', 'stroke-width': 0.4 }, body);
     }
     if (e.style === S.KeyboardCap)   // KeyboardCap: the dished top on the tapered skirt, a little toward the front
       el('rect', { x: e.x + 3.25, y: e.y + 3.85, width: e.w - 6.5, height: e.h - 6.2, rx: 0.8, class: 'top' }, body);
@@ -562,6 +570,18 @@ export class Panel {
       el('circle', { cx, cy: cy + d * 0.035, r, fill: 'rgba(0,0,0,0.5)' }, g);
       el('circle', { cx, cy, r, fill: this.grad(brighter(col, 0.15), darker(col, 0.25)) }, g);
       show = () => {};
+    } else if (e.style & S.EncoderSpinner) {   // EncoderSpinner: a flat black cap in a bright turned rim, a dished spinner post going round on it
+      el('circle', { cx, cy: cy + d * 0.035, r, fill: 'rgba(0,0,0,0.5)' }, g);
+      el('circle', { cx, cy, r, fill: this.grad('#f4f4f0', '#a8a8a4') }, g);
+      el('circle', { cx, cy, r: r - d * 0.035, fill: this.grad(brighter(col, 0.15), darker(col, 0.3)) }, g);
+      const sp = el('g', {}, g);
+      el('circle', { cx: d * 0.01, cy: d * 0.03, r: d * 0.135, fill: 'rgba(0,0,0,0.6)' }, sp);
+      el('circle', { cx: 0, cy: 0, r: d * 0.135, fill: this.grad(darker(col, 0.5), brighter(col, 0.5)) }, sp);
+      el('ellipse', { cx: 0, cy: d * 0.08, rx: d * 0.03, ry: d * 0.0175, fill: 'rgba(255,255,255,0.35)' }, sp);
+      show = () => {   // at rest at one o'clock
+        const a = pos * Math.PI / 12 + 0.47;
+        sp.setAttribute('transform', `translate(${cx + Math.sin(a) * d * 0.295} ${cy - Math.cos(a) * d * 0.295})`);
+      };
     } else if (e.style & S.EncoderKnurled) {   // EncoderKnurled: a polished top in a knurled aluminium band
       el('circle', { cx, cy: cy + d * 0.035, r, fill: 'rgba(0,0,0,0.5)' }, g);
       el('circle', { cx, cy, r, fill: this.grad('#c8c8c4', '#6c6c68') }, g);

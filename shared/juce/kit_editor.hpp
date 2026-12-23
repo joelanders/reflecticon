@@ -51,6 +51,12 @@ private:
     int tail_ = 0, row_ = 0;
 };
 
+#if JUCE_MAC
+// Until this menu's window is deleted, no other window of the plugin's is told of mouse moves: the one under the menu
+// would have it light a wrong row at each (kit_menu_mac.mm).
+void quietWindowsUnder(juce::Component& menu);
+#endif
+
 // The editor's look (LookAndFeel_V4): a list's menu in its columns (StepCombo::fill), its rows as tall as
 // the screen lets them be; a list without columns too long for the screen in JUCE's even ones. A
 // column's heading is one row tall, in PopupMenu::headerTextColourId.

@@ -149,6 +149,7 @@ const char* name(E::KeyStyle v) {
     case E::SquareDisc: return "SquareDisc";
     case E::SlopedFront: return "SlopedFront";
     case E::StadiumDish: return "StadiumDish";
+    case E::DarkPad: return "DarkPad";
     }
     return nullptr;
 }
@@ -229,13 +230,14 @@ const char* name(E::EncoderStyle v) {
     case E::EncoderFlat: return "EncoderFlat";
     case E::EncoderKnurled: return "EncoderKnurled";
     case E::EncoderSmooth: return "EncoderSmooth";
+    case E::EncoderSpinner: return "EncoderSpinner";
     }
     return nullptr;
 }
 // The values below 256 an enum names, {"name": value, ...}. (The enums' values are small; panel.mjs's check
 // sees a style above them as unknown.)
 constexpr int kNamed = 256;
-static_assert(E::Encoder < 32 && E::StadiumDish < kNamed && E::EncoderSmooth < kNamed && E::PotNoPointer < kNamed &&
+static_assert(E::Encoder < 32 && E::DarkPad < kNamed && E::EncoderSpinner < kNamed && E::PotNoPointer < kNamed &&
                   E::LedLegend < kNamed && E::ThrowLeftOn < kNamed,
               "a panel enum outgrew the range kit_web.cpp names");
 template <class T>

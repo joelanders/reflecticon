@@ -333,7 +333,11 @@ public:
         } else {
             switch (e_.style) {
             case E::DarkRound: body = juce::Colour(down ? 0xff0c0b0b : 0xff1e1c1c); break;
-            case E::KeypadCream: body = juce::Colour(down ? 0xffc9c2a2 : 0xffe9e2c3); edge = juce::Colour(0xff8f8a70); break;
+            case E::KeypadCream:   // the RMX16's cream unless the key gives its own (the H3000's)
+                if (e_.colour2 == 0) body = juce::Colour(down ? 0xffc9c2a2 : 0xffe9e2c3), edge = juce::Colour(0xff8f8a70);
+                else body = argb(e_.colour2, 0).darker(down ? 0.15f : 0.0f), edge = argb(e_.colour2, 0).darker(0.6f);
+                break;
+            case E::DarkPad: body = juce::Colour(down ? 0xff0a0a0b : 0xff1a1b1c); break;
             case E::LightSquare: body = juce::Colour(down ? 0xffb8b8b4 : 0xffdcdcd8); edge = juce::Colour(0xff8a8a86); break;
             case E::KeyboardCap: body = juce::Colour(down ? 0xffb0b0ac : 0xffd0d0cc); edge = juce::Colour(0xff7a7a76); break;
             case E::AmsFunction: body = juce::Colour(down ? 0xff111111 : 0xff232323); break;
@@ -405,6 +409,23 @@ public:
                 juce::ColourGradient dg(body.darker(0.35f), dish.getX(), dish.getY(), body.brighter(0.12f), dish.getX(), dish.getBottom(), false);
                 g.setGradientFill(dg);
                 g.fillRoundedRectangle(dish, dish.getHeight() / 2);
+            }
+            if (e_.style == E::DarkPad) {   // the raised pad (round, or a stadium on an oblong cap): its rounded edge lit along the top
+                const float m = std::min(r.getWidth(), r.getHeight()), rd = 0.35f * m;
+                const auto pad = r.withSizeKeepingCentre(r.getWidth() - m + 2 * rd, r.getHeight() - m + 2 * rd);
+                g.setColour(juce::Colours::black.withAlpha(0.45f));   // its shadow on the cap
+                g.fillRoundedRectangle(pad.translated(0.0f, 0.4f * s), rd);
+                g.setColour(body.brighter(0.04f));
+                g.fillRoundedRectangle(pad, rd);
+                const float q = 0.45f * s, ra = rd - q;   // the arc, inside the pad's edge
+                juce::Path rim;
+                rim.addCentredArc(pad.getX() + rd, pad.getY() + rd, ra, ra, 0.0f, -0.85f, 0.0f, true);
+                rim.lineTo(pad.getRight() - rd, pad.getY() + q);
+                rim.addCentredArc(pad.getRight() - rd, pad.getY() + rd, ra, ra, 0.0f, 0.0f, 0.85f);
+                g.setColour(juce::Colours::white.withAlpha(down ? 0.15f : 0.35f));
+                g.strokePath(rim, juce::PathStrokeType(std::max(0.8f, 0.4f * s)));
+                g.setColour(juce::Colours::white.withAlpha(0.2f));   // the cap's top edge
+                g.drawLine(r.getX() + 0.8f * s, r.getY() + 0.5f * s, r.getRight() - 0.8f * s, r.getY() + 0.5f * s, std::max(0.6f, 0.1f * s));
             }
             if (e_.style == E::DarkRound) {   // the glossy cap's upper edge catches the light (the DP Pro photos)
                 const auto hl = r.reduced(r.getHeight() * 0.3f, r.getHeight() * 0.1f).withHeight(r.getHeight() * 0.2f);
@@ -739,6 +760,28 @@ public:
             g.fillEllipse(r);
             g.setColour(juce::Colours::white.withAlpha(0.08f));   // the top's rounded edge
             g.drawEllipse(r.reduced(d * 0.02f), std::max(0.6f, d * 0.015f));
+            return;
+        }
+        if (e_.style & E::EncoderSpinner) {   // a flat black cap in a bright turned rim, a dished spinner post going round on it
+            g.setColour(juce::Colours::black.withAlpha(0.5f));
+            g.fillEllipse(r.translated(0.0f, d * 0.035f));
+            juce::ColourGradient rim(juce::Colour(0xfff4f4f0), c.x, r.getY(), juce::Colour(0xffa8a8a4), c.x, r.getBottom(), false);
+            g.setGradientFill(rim);
+            g.fillEllipse(r);
+            const auto top = r.reduced(d * 0.035f);
+            juce::ColourGradient cg(col.brighter(0.15f), c.x, top.getY(), col.darker(0.3f), c.x, top.getBottom(), false);
+            g.setGradientFill(cg);
+            g.fillEllipse(top);
+            const float a = ang + 0.47f;   // at rest at one o'clock
+            const juce::Point<float> sc(c.x + std::sin(a) * d * 0.295f, c.y - std::cos(a) * d * 0.295f);
+            const auto sp = juce::Rectangle<float>(d * 0.27f, d * 0.27f).withCentre(sc);
+            g.setColour(juce::Colours::black.withAlpha(0.6f));
+            g.fillEllipse(sp.translated(d * 0.01f, d * 0.03f));
+            juce::ColourGradient sg(col.darker(0.5f), sc.x, sp.getY(), col.brighter(0.5f), sc.x, sp.getBottom(), false);
+            g.setGradientFill(sg);
+            g.fillEllipse(sp);
+            g.setColour(juce::Colours::white.withAlpha(0.45f));   // the light caught low in the dish
+            g.fillEllipse(juce::Rectangle<float>(d * 0.06f, d * 0.035f).withCentre({sc.x, sc.y + d * 0.08f}));
             return;
         }
         if (e_.style & E::EncoderKnurled) {   // turned aluminium: a polished top in a knurled band; the knurling shows the turn

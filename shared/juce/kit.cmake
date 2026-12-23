@@ -74,6 +74,7 @@ function(add_machine_plugin target)
         ${KIT_JUCE_DIR}/kit_editor.cpp
         ${KIT_JUCE_DIR}/kit_panel.cpp
         ${KIT_JUCE_DIR}/../core/panel_bake.cpp
+        $<$<PLATFORM_ID:Darwin>:${KIT_JUCE_DIR}/kit_menu_mac.mm>
         ${A_SOURCES})
     target_include_directories(${target} PRIVATE ${KIT_JUCE_DIR} ${A_INCLUDE_DIRS})
     target_compile_definitions(${target}
