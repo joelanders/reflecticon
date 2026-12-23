@@ -1,4 +1,4 @@
-// Eventide H910 Harmonizer: the HA920 analog board, from the drawn values (sheets T19-T21) and the
+// Eventide H910: the HA920 analog board, from the drawn values (sheets T19-T21) and the
 // alignment section (T2-T4) of the technical manual.
 //
 // A C++ port of the H910 research project's eventide-h910/emu/ha920.py, statement for statement. Stages are

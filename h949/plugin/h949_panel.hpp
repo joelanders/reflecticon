@@ -5,7 +5,7 @@
 // LEVEL LEDs, the function switches' red / green LEDs and the CONTROL MODE LEDs.
 //
 // The printed artwork the kit has no element for (the rounded section outlines, the brackets, the pulse
-// symbols, the extended lettering of HARMONIZER and MODEL H 949) is drawn as Path shapes built here.
+// symbols, the lettering of MODEL H 949) is drawn as Path shapes built here.
 #pragma once
 #include "../../shared/core/panel.hpp"
 #include <algorithm>
@@ -184,67 +184,6 @@ inline float slant_width(float t, float run, float rise) {
     return tw;
 }
 
-// A letter of HARMONIZER: a bold extended sans, solid shapes in the box (x, y, w, h), strokes t thick.
-inline Pen bold_letter(char c, float x, float y, float w, float h, float t) {
-    Pen p;
-    const float xc = x + w / 2;
-    switch (c) {
-    case 'H':
-        p.rect(x, y, t, h), p.rect(x + w - t, y, t, h), p.rect(x, y + h / 2 - t / 2, w, t);
-        break;
-    case 'I': p.rect(x, y, w, h); break;
-    case 'E':
-        p.rect(x, y, t, h), p.rect(x, y, w, t), p.rect(x, y + h / 2 - t / 2, w * 0.94f, t), p.rect(x, y + h - t, w, t);
-        break;
-    case 'O': {
-        const float r = std::min(w, h) * 0.42f, ri = r - t * 0.75f;
-        p.rrect(x, y, w, h, r, r, r, r);
-        p.rrect(x + t, y + t, w - 2 * t, h - 2 * t, ri, ri, ri, ri, false);
-        break;
-    }
-    case 'R': {
-        const float hb = h / 2 + t / 2, r = hb * 0.48f, ri = std::max(0.15f, r - t * 0.8f);
-        p.rect(x, y, t, h);
-        p.rrect(x, y, w, hb, 0, r, r, 0);
-        p.rrect(x + t, y + t, w - 2 * t, hb - 2 * t, 0, ri, ri, 0, false);
-        const float xa = x + w * 0.36f, tw = slant_width(t, x + w - xa, h - hb + t);
-        p.poly({{xa, y + hb - t}, {xa + tw, y + hb - t}, {x + w, y + h}, {x + w - tw, y + h}});
-        break;
-    }
-    case 'A': {
-        const float tw = slant_width(t, w / 2 + t / 2, h);
-        p.poly({{x, y + h}, {xc - tw / 2, y}, {xc + tw / 2, y}, {x + tw, y + h}});
-        p.poly({{x + w - tw, y + h}, {xc - tw / 2, y}, {xc + tw / 2, y}, {x + w, y + h}});
-        auto cl = [&](float yy) { return x + tw / 2 + (y + h - yy) / h * (xc - x - tw / 2); };
-        auto cr = [&](float yy) { return x + w - tw / 2 - (y + h - yy) / h * (x + w - tw / 2 - xc); };
-        const float yb = y + h * 0.6f, tc = t * 0.85f;
-        p.poly({{cl(yb), yb}, {cr(yb), yb}, {cr(yb + tc), yb + tc}, {cl(yb + tc), yb + tc}});
-        break;
-    }
-    case 'M': {
-        const float yv = y + h * 0.72f, tw = slant_width(t, w / 2 + t / 2, yv - y);
-        p.rect(x, y, t, h), p.rect(x + w - t, y, t, h);
-        p.poly({{x, y}, {x + tw, y}, {xc + tw / 2, yv}, {xc - tw / 2, yv}});
-        p.poly({{x + w - tw, y}, {x + w, y}, {xc + tw / 2, yv}, {xc - tw / 2, yv}});
-        break;
-    }
-    case 'N': {
-        const float tw = slant_width(t, w, h);
-        p.rect(x, y, t, h), p.rect(x + w - t, y, t, h);
-        p.poly({{x, y}, {x + tw, y}, {x + w, y + h}, {x + w - tw, y + h}});
-        break;
-    }
-    case 'Z': {
-        const float tw = slant_width(t, w, h);
-        p.rect(x, y, w, t), p.rect(x, y + h - t, w, t);
-        p.poly({{x + w - tw, y}, {x + w, y}, {x + tw, y + h}, {x, y + h}});
-        break;
-    }
-    default: break;
-    }
-    return p;
-}
-
 // A character of MODEL H 949: a light extended sans, lines t wide in the box (x, y, w, h); one Pen per line.
 inline std::vector<Pen> light_char(char c, float x, float y, float w, float h, float t) {
     std::vector<Pen> out;
@@ -384,19 +323,12 @@ inline kit::PanelLayout h949_layout() {
             L.elements.push_back(h);
         }
 
-    // The maker's name before HARMONIZER is left off, as on every kit panel, and HARMONIZER is centred on
-    // the panel in its place. Its letters as measured (left and right edges in mm where the unit prints
-    // them, after the name; 4.05 mm tall, strokes ~0.95 mm), moved over as one word.
+    // the model name (the maker's name and the product name along the top are left off)
     {
         struct Glyph {
             char c;
             float x0, x1;
         };
-        const Glyph hz[] = {{'H', 245.36f, 249.95f}, {'A', 255.02f, 260.10f}, {'R', 264.68f, 269.27f}, {'M', 274.10f, 280.14f},
-                            {'O', 284.73f, 289.80f}, {'N', 294.63f, 299.46f}, {'I', 304.30f, 305.25f}, {'Z', 310.09f, 314.43f},
-                            {'E', 319.26f, 323.13f}, {'R', 327.96f, 332.55f}};
-        const float shift = L.width / 2 - (hz[0].x0 + hz[9].x1) / 2;
-        for (auto& g : hz) shape(art::bold_letter(g.c, g.x0 + shift, 3.95f, g.x1 - g.x0, 4.05f, 0.95f));
         const Glyph md[] = {{'M', 395.75f, 400.1f}, {'O', 400.5f, 404.9f},  {'D', 405.25f, 409.25f},
                             {'E', 409.6f, 412.4f},  {'L', 412.8f, 414.9f},  {'H', 416.25f, 419.9f},
                             {'9', 421.65f, 425.1f}, {'4', 425.4f, 428.3f},  {'9', 428.5f, 431.95f}};

@@ -10,7 +10,7 @@ add_machine_plugin(h949
     MANUFACTURER_CODE Rflx
     PLUGIN_CODE H949
     VST3_CATEGORIES Fx "Pitch Shift" Delay
-    RELEASE_ROMS "Eventide H949 Harmonizer: the ten 32-byte PROM images IC43, IC46-IC52, IC60 and IC61, binary"
+    RELEASE_ROMS "Eventide H949: the ten 32-byte PROM images IC43, IC46-IC52, IC60 and IC61, binary"
     WEB
     MIDI_INPUT
     SOURCES

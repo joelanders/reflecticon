@@ -1,4 +1,4 @@
-// Eventide H949 Harmonizer: the HD921 CPU board at micro-instruction level, from its ten PROMs.
+// Eventide H949: the HD921 CPU board at micro-instruction level, from its ten PROMs.
 //
 // A C++ port of the H949 research project's Python model (eventide-h949/tools/h949uc.py: the PROM decode;
 // eventide-h949/emu/h949.py: the CPU), statement for statement, so that the two agree to rounding (the

@@ -16,8 +16,8 @@ I've since added seventeen more early reverbs and delay units:
 * Ensoniq DP/2
 * Ensoniq DP/Pro
 * Korg DVP-1 (a voice processor)
-* Eventide H949 Harmonizer
-* Eventide H910 Harmonizer
+* Eventide H949
+* Eventide H910
 * TC Electronic TC 2290
 * Eventide H3000 Ultra-Harmonizer
 
@@ -77,9 +77,9 @@ The other machines:
 
 <img width="750" alt="Korg DVP-1" src="https://github.com/user-attachments/assets/52bfde3f-b065-4392-a9b4-5964aea2a34c" />
 
-<img width="750" alt="Eventide H949 Harmonizer" src="https://github.com/user-attachments/assets/25de8438-46a7-45a1-ad40-d8df8eb80c39" />
+<img width="750" alt="Eventide H949" src="https://github.com/user-attachments/assets/25de8438-46a7-45a1-ad40-d8df8eb80c39" />
 
-<img width="750" alt="Eventide H910 Harmonizer" src="https://github.com/user-attachments/assets/1ccce8e4-6d64-4dee-9679-eac9d810cad4" />
+<img width="750" alt="Eventide H910" src="https://github.com/user-attachments/assets/1ccce8e4-6d64-4dee-9679-eac9d810cad4" />
 
 <img width="750" alt="TC Electronic TC 2290" src="https://github.com/user-attachments/assets/d1bce8ab-0463-4c0e-862e-2d0fd9f51415" />
 
@@ -130,11 +130,11 @@ The other machines:
   * Audio: two TMS32010s
   * Pitch: each of five voices has one read pointer with linear interpolation. Every 256 samples the DSP looks for "marks": zero crossings that best match a short template, so the marks all land at the same point in the waveform's cycle. When the pointer reaches a mark it jumps to an earlier or later mark, which is a whole number of periods away, so the splice lines up, with only a 3-sample crossfade
   * Vocoder: repeats grains of the input at the period of the note played
-* Eventide H949 Harmonizer
+* Eventide H949
   * Control: TTL logic, no microprocessor
   * Audio: an Am2901 bit-slice processor running 80 micro-steps per sample from PROMs
   * Pitch: two read pointers sweep a 25 ms window. The processor puts their samples in a FIFO, and a VCO pops them at the pitch ratio, so the output clock sets the pitch. Algorithm 1 crossfades the two pointers with a triangle so a pointer is silent when it wraps (smooth, but colours the sound). Algorithm 2 plays one pointer and cuts to the other (cleaner, but glitches more often the further from 1:1)
-* Eventide H910 Harmonizer
+* Eventide H910
   * Control: none, and no ROMs: hard-wired 74C/74S logic with an ECL clock
   * Audio: the same logic, writing at a fixed rate and reading on a VCO clock
   * Pitch: when the read pointer wraps it jumps 1024 samples, wherever the waveform happens to be. Two outputs, one 512 samples behind the other, are crossfaded with a triangle (done in the DAC's reference voltages) so each jump happens while that output is faded out

@@ -198,8 +198,8 @@ inline kit::PanelLayout tc2290_layout() {
     // rack-ear slots and the screws holding the panel
     slot(9.35f, 6.2f), slot(473.65f, 6.2f), slot(9.35f, 82.7f), slot(473.65f, 82.7f);
     screw(28.2f, 16.85f), screw(28.2f, 72.3f), screw(454.7f, 16.85f), screw(454.7f, 72.3f);
-    // the model strip along the top
-    text(39.9f, 4.55f, "TC 2290 DYNAMIC DIGITAL DELAY + EFFECTS CONTROL PROCESSOR", 4.8f, E::Left);
+    // the model strip along the top (the maker's initials before 2290 left off)
+    text(39.9f, 4.55f, "2290 DYNAMIC DIGITAL DELAY + EFFECTS CONTROL PROCESSOR", 4.8f, E::Left);
     L.elements.back().font = kit::lettering(kit::Grotesque, 700), L.elements.back().tracking = -0.007f;
 
     // INPUT: the PPM strip, DELAY ON, the INPUT GAIN knob
